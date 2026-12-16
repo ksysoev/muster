@@ -1,0 +1,160 @@
+# muster design
+
+This document says where muster is going, so later phases can be planned from the repository alone. The GitHub milestones `Muster: 1` to `Muster: 5` carry the same direction in short form. Keep the two consistent.
+
+Back to the [README](../README.md).
+
+## The problem with the `work-backlog` skill
+
+muster does what the `work-backlog` skill (`skills/work-backlog/` in `ksysoev/dotfiles`) does today. The skill works, but its design limits it:
+
+- **An LLM makes the decisions.** A model follows prose to decide what to start, when a PR may merge and when a worker is stuck. The same situation can produce different decisions, and a mistake cannot be reproduced or tested.
+- **State sits in loose files.** Progress is spread over notes files and shell scripts. There is no single record of what happened, so resuming after a crash depends on what the model reads back.
+- **GitHub and Claude Code are hard-wired.** Another ticket system, forge or agent means rewriting the skill.
+- **There is no UI.** The only view of a run is the model's own output.
+
+## Principles
+
+1. **Observe, decide and act are separate.** Observing (reading trackers, forges, workers and the clock) produces events. Deciding is a pure function of events. Acting executes commands.
+2. **Replaying the same event log gives the same commands.** Every decision can be reproduced and tested without the outside world.
+3. **Plugins report facts and never decisions.** A tracker says "this issue has label `needs-triage` and is blocked by #4". Core decides what that means.
+4. **LLM output is an input recorded as an event, never control flow.** If an advisor classifies an issue or drafts an answer, the result is stored as an event and the reducer treats it like any other fact.
+5. **muster never answers a permission prompt.** Approving a tool call is the user's decision. No command, endpoint or advisor can do it.
+6. **The CLI is a client of the API.** Once the API exists, the CLI has no powers a frontend lacks.
+
+## Architecture
+
+The core is a pure function:
+
+```
+Reduce(state, event) -> (state, commands)
+```
+
+Everything that touches the world sits behind a port, an interface the core defines:
+
+| Port | Responsibility |
+|---|---|
+| `Tracker` | Lists and reads tasks, comments on them, moves them between states. GitHub issues first. |
+| `Forge` | Reads pull requests and their checks, and merges them. GitHub first. |
+| `Runtime` | Starts, observes and messages workers. Claude Code background sessions first. |
+| `Advisor` | Optional LLM help for triage and for answering worker questions. Absent in phase 1. |
+| `Store` | Appends events and replays them. A JSONL file first. |
+| `Clock` | Time, so that timeouts and stall detection can be tested and replayed. |
+
+A run is a loop:
+
+```mermaid
+flowchart LR
+    Ports[Tracker, Forge, Runtime, Clock] -->|observe| Log[(Event log)]
+    Log --> Reduce[Reduce]
+    Reduce -->|commands| Exec[Executor]
+    Exec -->|act| Ports
+    Exec -->|results as events| Log
+```
+
+Observations and command results are appended to the log. The reducer reads events and returns the new state and the commands to run. The executor runs the commands through the ports and records what happened as further events.
+
+### Command idempotency and crash recovery
+
+Each command has a stable ID derived from the state that produced it, for example the issue number and the attempt. The executor records that a command started and that it finished. After a crash, muster replays the log and finds commands that started and did not finish. It re-runs them, so every port operation must be safe to repeat or must be able to check whether it already happened (for example, look for an existing PR before opening one). A command that cannot be checked is reported to the user and not guessed.
+
+## Storage
+
+- State is an **append-only JSONL event log**, replayed into memory at startup. The `Store` port appends events and streams them back.
+- **One writer** at a time, guarded by a file lock next to the log. A second process fails at startup instead of interleaving writes.
+- **No database and no cgo.** The binary builds with `CGO_ENABLED=0`.
+- Phase 1 keeps the log at `$XDG_STATE_HOME/muster/<repo-slug>[-<milestone-slug>]/events.jsonl`. Running `muster run` again resumes from it.
+- Snapshots (to avoid replaying a long log) and other stores can be added later behind the `Store` port, without changing the core.
+
+## Plugins
+
+From phase 3, trackers can be plugins: out-of-process programs that speak **JSON-RPC 2.0 over stdio**. The built-in GitHub tracker implements the same interface, so it is the first test of the contract.
+
+### Tracker contract (v1)
+
+| Method | Purpose |
+|---|---|
+| `initialize` | Exchange protocol version and capabilities, pass configuration. |
+| `list` | Return the tasks of the backlog. |
+| `get` | Return one task with its details. |
+| `comment` | Add a comment to a task. |
+| `transition` | Move a task to another state, for example by changing labels. |
+| `watch` (optional) | Stream changes, so core need not poll. |
+
+### Task facts
+
+A task is a set of raw facts: an ID, a title, a body, the tracker's own state, labels, the IDs of the tasks that block it, a milestone or group, and timestamps. A tracker does not say whether a task is ready.
+
+### Why core maps facts to states
+
+Core turns facts into states such as ready, blocked and needs-triage, using rules in configuration. Two reasons:
+
+- The decision logic stays in one pure, tested place, as principle 3 requires. A plugin author cannot change when a task is started.
+- Labels differ between teams. With the mapping in config, one plugin serves every convention.
+
+A plugin that fails or times out is reported as a failure and never as an empty backlog, so a broken tracker cannot make muster conclude that all work is done.
+
+## API
+
+From phase 2, `muster serve` hosts runs and exposes a local API:
+
+- **HTTP+JSON on a Unix socket** with mode 0600. Optional TCP is protected by a bearer token.
+- **Server-Sent Events** for changes. A client reads a snapshot that carries a sequence number, then opens the event stream from that number. A client that disconnects resumes from its last sequence number and misses nothing.
+- **An OpenAPI spec is the source of truth.** Server, CLI client and frontends follow from it.
+- **Actions:** start a run, change `parallel`, pause, resume, stop after the current wave, skip an issue and answer a worker's question.
+- **No endpoint approves a permission prompt** (principle 5).
+- The CLI is an API client. `muster run` and `muster status` talk to the daemon the same way a Neovim plugin does.
+
+## Frontends
+
+The first planned frontend is a Neovim plugin (phase 4) on top of the API:
+
+- a **statusline** component, for example `3 running · 1 waiting for CI · 2 need you`;
+- a **panel buffer** with the status table;
+- **actions** on the item under the cursor: open the PR, run the attach command in a terminal, answer a question, skip an issue.
+
+## Package layout
+
+The layout follows the author's Go template (`ksysoev/go-templ`, `http_api`): cobra, viper, `log/slog`, mockery and golangci-lint v2. Packages marked "planned" do not exist yet and may move as phase 1 is built.
+
+```
+cmd/muster/         entry point
+pkg/cmd/            cobra commands, configuration, logging
+pkg/core/           (planned) state, events, commands, Reduce and the ports
+pkg/store/          (planned) JSONL event log and file lock
+pkg/tracker/github/ (planned) Tracker on top of gh
+pkg/forge/github/   (planned) Forge on top of gh
+pkg/runtime/claude/ (planned) Runtime for Claude Code background sessions
+pkg/api/            (planned, phase 2) HTTP handlers, OpenAPI spec and client
+pkg/plugin/         (planned, phase 3) plugin host and Go SDK
+docs/               this document
+```
+
+## Phases
+
+### Phase 1: local orchestrator
+
+A foreground `muster run`, matching the `work-backlog` skill. It reads a repository's backlog, runs up to `--parallel` Claude Code workers (`claude --bg --worktree` running `/implement-issue <n>`), merges passing PRs, sends failing PRs back to their worker twice, and shows progress through `muster status`. Delivers the event log, the reducer, the GitHub and Claude Code adapters, the merge gate and the attention items.
+
+**What phase 1 leaves out on purpose:**
+
+- the daemon and the API;
+- plugins;
+- the advisor: issues labeled `needs-triage` are never started and are shown to the user, and every worker question goes to the user;
+- overlap detection between parallel issues.
+
+### Phase 2: daemon and API
+
+`muster serve` hosts runs and the API described above. The CLI becomes an API client. Delivers the OpenAPI spec, the snapshot and event stream, and the run actions.
+
+### Phase 3: plugin host and tracker protocol
+
+The JSON-RPC plugin host, a public Go SDK, a protocol document with JSON Schema, `muster plugin test` conformance checks and one example plugin. The built-in GitHub tracker moves onto the same interface.
+
+### Phase 4: Neovim plugin
+
+The statusline, panel buffer and actions described under Frontends, built on the phase 2 API.
+
+### Phase 5: more runtimes and advisors, forge plugins
+
+The `Advisor` port (LLM triage and answers, recorded as events, with `advisor: none` available), further runtimes such as Codex and Kiro CLI, and forges such as GitLab through the plugin mechanism.
