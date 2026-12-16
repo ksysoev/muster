@@ -1,0 +1,14 @@
+disable-version-string: true
+resolve-type-alias: false
+with-expecter: true
+mock-build-tags: "!compile"
+inpackage: true
+issue-845-fix: true
+filename: "{{.InterfaceName | snakecase }}_mock.go"
+dir: "{{.InterfaceDir}}"
+mockname: "Mock{{.InterfaceName}}"
+# Add packages and interfaces here as they appear, e.g.:
+# packages:
+#   github.com/ksysoev/muster/pkg/core:
+#     interfaces:
+#       someRepo:
