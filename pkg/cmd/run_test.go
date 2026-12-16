@@ -1,0 +1,349 @@
+package cmd
+
+import (
+	"bytes"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// TestMain removes the developer's own MUSTER_* variables so tests start from a clean environment.
+func TestMain(m *testing.M) {
+	for _, key := range knownKeys {
+		_ = os.Unsetenv(envPrefix + "_" + strings.ToUpper(key))
+	}
+
+	os.Exit(m.Run())
+}
+
+// runCmd executes "muster run" with args and returns its output and error.
+func runCmd(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+
+	cmd := InitCommand(BuildInfo{Version: "dev", AppName: "app"})
+
+	var out bytes.Buffer
+
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs(append([]string{"run", "--log-level=error"}, args...))
+
+	err := cmd.Execute()
+
+	return out.String(), err
+}
+
+func writeConfig(t *testing.T, name, data string) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), name)
+	require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+
+	return path
+}
+
+func TestRun_Defaults(t *testing.T) {
+	out, err := runCmd(t)
+
+	require.NoError(t, err)
+	assert.Contains(t, out, "repo: (repository of the current directory)\n")
+	assert.Contains(t, out, "milestone: (none)\n")
+	assert.Contains(t, out, "parallel: 1\n")
+	assert.Contains(t, out, "rounds: (chosen by the worker)\n")
+	assert.Contains(t, out, "update_every: 10\n")
+	assert.Contains(t, out, "idle_exit: 0\n")
+	assert.Contains(t, out, "permission_mode: auto\n")
+	assert.Contains(t, out, "no_merge: false\n")
+	assert.Contains(t, out, "notify_command: (none)\n")
+}
+
+func TestRun_AllFlags(t *testing.T) {
+	out, err := runCmd(t, "ksysoev/muster", "--milestone", "v1", "--parallel", "3", "--rounds", "2",
+		"--update-every", "15", "--idle-exit", "60", "--permission-mode", "dontAsk", "--no-merge")
+
+	require.NoError(t, err)
+	assert.Contains(t, out, "repo: ksysoev/muster\n")
+	assert.Contains(t, out, "milestone: v1\n")
+	assert.Contains(t, out, "parallel: 3\n")
+	assert.Contains(t, out, "rounds: 2\n")
+	assert.Contains(t, out, "update_every: 15\n")
+	assert.Contains(t, out, "idle_exit: 60\n")
+	assert.Contains(t, out, "permission_mode: dontAsk\n")
+	assert.Contains(t, out, "no_merge: true\n")
+}
+
+func TestRun_Validation(t *testing.T) {
+	tests := []struct {
+		wantErr string // empty means valid
+		name    string
+		args    []string
+	}{
+		{name: "parallel min", args: []string{"--parallel=1"}},
+		{name: "parallel max", args: []string{"--parallel=5"}},
+		{name: "parallel below", args: []string{"--parallel=0"}, wantErr: "parallel 0: must be a whole number from 1 to 5"},
+		{name: "parallel above", args: []string{"--parallel=6"}, wantErr: "parallel 6: must be a whole number from 1 to 5"},
+		{name: "update-every min", args: []string{"--update-every=5"}},
+		{name: "update-every max", args: []string{"--update-every=30"}},
+		{name: "update-every below", args: []string{"--update-every=4"}, wantErr: "update_every 4: must be a whole number from 5 to 30"},
+		{name: "update-every above", args: []string{"--update-every=31"}, wantErr: "update_every 31: must be a whole number from 5 to 30"},
+		{name: "idle-exit min", args: []string{"--idle-exit=0"}},
+		{name: "idle-exit max", args: []string{"--idle-exit=720"}},
+		{name: "idle-exit below", args: []string{"--idle-exit=-1"}, wantErr: "idle_exit -1: must be a whole number from 0 to 720"},
+		{name: "idle-exit above", args: []string{"--idle-exit=721"}, wantErr: "idle_exit 721: must be a whole number from 0 to 720"},
+		{name: "rounds min", args: []string{"--rounds=1"}},
+		{name: "rounds zero", args: []string{"--rounds=0"}, wantErr: "rounds 0: must be a whole number of at least 1"},
+		{name: "rounds negative", args: []string{"--rounds=-2"}, wantErr: "rounds -2: must be a whole number of at least 1"},
+		{name: "mode auto", args: []string{"--permission-mode=auto"}},
+		{name: "mode manual", args: []string{"--permission-mode=manual"}},
+		{name: "mode acceptEdits", args: []string{"--permission-mode=acceptEdits"}},
+		{name: "mode dontAsk", args: []string{"--permission-mode=dontAsk"}},
+		{name: "mode bypassPermissions", args: []string{"--permission-mode=bypassPermissions"}, wantErr: "must be one of auto, manual, acceptEdits, dontAsk"},
+		{name: "mode plan", args: []string{"--permission-mode=plan"}, wantErr: "must be one of auto, manual, acceptEdits, dontAsk"},
+		{name: "mode empty", args: []string{"--permission-mode="}, wantErr: "must be one of auto, manual, acceptEdits, dontAsk"},
+		{name: "parallel text", args: []string{"--parallel=abc"}, wantErr: "parallel \"abc\": must be a whole number from 1 to 5"},
+		{name: "parallel fraction", args: []string{"--parallel=2.5"}, wantErr: "parallel \"2.5\": must be a whole number from 1 to 5"},
+		{name: "update-every text", args: []string{"--update-every=x"}, wantErr: "update_every \"x\": must be a whole number from 5 to 30"},
+		{name: "idle-exit text", args: []string{"--idle-exit=x"}, wantErr: "idle_exit \"x\": must be a whole number from 0 to 720"},
+		{name: "rounds text", args: []string{"--rounds=x"}, wantErr: "rounds \"x\": must be a whole number of at least 1"},
+		{name: "two repos", args: []string{"a/b", "c/d"}, wantErr: "accepts at most 1 arg"},
+		{name: "bad repo", args: []string{"nonsense"}, wantErr: "must be owner/repo or a GitHub URL"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := runCmd(t, tt.args...)
+
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+
+				return
+			}
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.wantErr)
+		})
+	}
+}
+
+func TestParseRepo(t *testing.T) {
+	tests := []struct {
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{in: "ksysoev/muster", want: "ksysoev/muster"},
+		{in: "https://github.com/ksysoev/muster", want: "ksysoev/muster"},
+		{in: "https://github.com/ksysoev/muster/", want: "ksysoev/muster"},
+		{in: "https://github.com/ksysoev/muster.git", want: "ksysoev/muster"},
+		{in: "http://github.com/ksysoev/muster", want: "ksysoev/muster"},
+		{in: "https://github.com/ksysoev/muster/pull/3", want: "ksysoev/muster"},
+		{in: "https://example.com/ksysoev/muster", wantErr: true},
+		{in: "https://github.com/ksysoev", wantErr: true},
+		{in: "ksysoev", wantErr: true},
+		{in: "a/b/c", wantErr: true},
+		{in: "/b", wantErr: true},
+		{in: "a b/c", wantErr: true},
+		{in: "../..", wantErr: true},
+		{in: "./.", wantErr: true},
+		{in: "a/..", wantErr: true},
+		{in: "https://github.com/../..", wantErr: true},
+		{in: "", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			got, err := parseRepo(tt.in)
+
+			if tt.wantErr {
+				require.Error(t, err)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestRun_Precedence(t *testing.T) {
+	file := writeConfig(t, "c.yaml", "parallel: 2\nupdate_every: 20\nidle_exit: 30\nnotify_command: notify-send\n")
+
+	// default < file
+	out, err := runCmd(t, "--config", file)
+	require.NoError(t, err)
+	assert.Contains(t, out, "parallel: 2\n")
+	assert.Contains(t, out, "update_every: 20\n")
+	assert.Contains(t, out, "idle_exit: 30\n")
+	assert.Contains(t, out, "notify_command: (set)\n")
+
+	// file < env
+	t.Setenv("MUSTER_PARALLEL", "3")
+	t.Setenv("MUSTER_UPDATE_EVERY", "25")
+
+	out, err = runCmd(t, "--config", file)
+	require.NoError(t, err)
+	assert.Contains(t, out, "parallel: 3\n")
+	assert.Contains(t, out, "update_every: 25\n")
+	assert.Contains(t, out, "idle_exit: 30\n")
+
+	// env < flag
+	out, err = runCmd(t, "--config", file, "--parallel", "4")
+	require.NoError(t, err)
+	assert.Contains(t, out, "parallel: 4\n")
+	assert.Contains(t, out, "update_every: 25\n")
+}
+
+func TestRun_EnvOnly(t *testing.T) {
+	t.Setenv("MUSTER_PERMISSION_MODE", "manual")
+	t.Setenv("MUSTER_NO_MERGE", "true")
+	t.Setenv("MUSTER_ROUNDS", "3")
+	t.Setenv("MUSTER_MILESTONE", "7")
+	t.Setenv("MUSTER_NOTIFY_COMMAND", "say")
+
+	out, err := runCmd(t)
+
+	require.NoError(t, err)
+	assert.Contains(t, out, "permission_mode: manual\n")
+	assert.Contains(t, out, "no_merge: true\n")
+	assert.Contains(t, out, "rounds: 3\n")
+	assert.Contains(t, out, "milestone: 7\n")
+	assert.Contains(t, out, "notify_command: (set)\n")
+}
+
+func TestRun_ValidatesEveryLayer(t *testing.T) {
+	t.Run("env", func(t *testing.T) {
+		t.Setenv("MUSTER_PARALLEL", "9")
+
+		_, err := runCmd(t)
+		require.ErrorContains(t, err, "parallel 9: must be a whole number from 1 to 5")
+	})
+
+	t.Run("file", func(t *testing.T) {
+		_, err := runCmd(t, "--config", writeConfig(t, "c.yaml", "permission_mode: bypassPermissions\n"))
+		require.ErrorContains(t, err, "bypassPermissions")
+	})
+
+	t.Run("file non-integer", func(t *testing.T) {
+		_, err := runCmd(t, "--config", writeConfig(t, "c.yaml", "update_every: 7.5\n"))
+		require.ErrorContains(t, err, "update_every")
+	})
+
+	t.Run("env bad bool", func(t *testing.T) {
+		t.Setenv("MUSTER_NO_MERGE", "maybe")
+
+		_, err := runCmd(t)
+		require.ErrorContains(t, err, "no_merge")
+	})
+}
+
+func TestRun_JSONConfig(t *testing.T) {
+	out, err := runCmd(t, "--config", writeConfig(t, "c.json", `{"parallel": 5, "no_merge": true, "rounds": 2}`))
+
+	require.NoError(t, err)
+	assert.Contains(t, out, "parallel: 5\n")
+	assert.Contains(t, out, "no_merge: true\n")
+	assert.Contains(t, out, "rounds: 2\n")
+}
+
+func TestRun_UnknownConfigKeyWarns(t *testing.T) {
+	var logs bytes.Buffer
+
+	prev := slog.Default()
+
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	// setup() replaces the default logger, so call the loader directly.
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+
+	cmd := newRunCommand(&cmdFlags{})
+	file := writeConfig(t, "c.yaml", "unknown_key: 2\nparallel: 2\n")
+
+	cfg, err := loadRunConfig(file, cmd.Flags(), nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, 2, cfg.Parallel)
+	assert.Contains(t, logs.String(), "level=WARN")
+	assert.Contains(t, logs.String(), "key=unknown_key")
+	assert.NotContains(t, logs.String(), "key=parallel")
+}
+
+func TestRun_MissingConfigFile(t *testing.T) {
+	_, err := runCmd(t, "--config", filepath.Join(t.TempDir(), "missing.yaml"))
+
+	require.Error(t, err)
+}
+
+func TestRun_HelpDocumentsOptions(t *testing.T) {
+	out, err := runCmd(t, "--help")
+
+	require.NoError(t, err)
+
+	for _, want := range []string{
+		"--milestone", "--parallel", "--rounds", "--update-every", "--idle-exit", "--permission-mode", "--no-merge",
+		"(1 to 5) (default 1)", "(5 to 30) (default 10)", "default 0)", `(default "auto")`,
+		"default: no milestone filter", "default: off", "default: the worker chooses", "auto, manual, acceptEdits, dontAsk",
+		"MUSTER_", "notify_command", "Precedence: flag, environment, config file, default",
+	} {
+		assert.Contains(t, out, want)
+	}
+
+	assert.Contains(t, out, "owner/repo")
+}
+
+func TestRun_PrecedenceCases(t *testing.T) {
+	file := writeConfig(t, "c.yaml", "parallel: 2\npermission_mode: manual\nno_merge: true\n")
+
+	t.Run("flag over file", func(t *testing.T) {
+		out, err := runCmd(t, "--config", file, "--parallel", "4", "--permission-mode", "dontAsk")
+		require.NoError(t, err)
+		assert.Contains(t, out, "parallel: 4\n")
+		assert.Contains(t, out, "permission_mode: dontAsk\n")
+	})
+
+	t.Run("string setting env over file", func(t *testing.T) {
+		t.Setenv("MUSTER_PERMISSION_MODE", "acceptEdits")
+
+		out, err := runCmd(t, "--config", file)
+		require.NoError(t, err)
+		assert.Contains(t, out, "permission_mode: acceptEdits\n")
+	})
+
+	t.Run("flag equal to default still beats env", func(t *testing.T) {
+		t.Setenv("MUSTER_PARALLEL", "3")
+
+		out, err := runCmd(t, "--parallel", "1")
+		require.NoError(t, err)
+		assert.Contains(t, out, "parallel: 1\n")
+	})
+
+	t.Run("no-merge=false beats env and file", func(t *testing.T) {
+		t.Setenv("MUSTER_NO_MERGE", "true")
+
+		out, err := runCmd(t, "--config", file, "--no-merge=false")
+		require.NoError(t, err)
+		assert.Contains(t, out, "no_merge: false\n")
+	})
+
+	t.Run("file bool yes is rejected", func(t *testing.T) {
+		_, err := runCmd(t, "--config", writeConfig(t, "c.yaml", "no_merge: maybe\n"))
+		require.ErrorContains(t, err, "no_merge")
+	})
+}
+
+func TestRun_EveryKeyHasFlagExceptNotify(t *testing.T) {
+	cmd := newRunCommand(&cmdFlags{})
+
+	for _, key := range knownKeys {
+		if key == keyNotifyCommand {
+			continue
+		}
+
+		assert.NotNil(t, cmd.Flags().Lookup(flagName(key)), key)
+	}
+}

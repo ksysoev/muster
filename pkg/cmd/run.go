@@ -1,0 +1,339 @@
+package cmd
+
+import (
+	"fmt"
+	"io"
+	"log/slog"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+	"github.com/spf13/viper"
+)
+
+const (
+	envPrefix = "MUSTER"
+
+	minParallel, maxParallel       = 1, 5
+	minUpdateEvery, maxUpdateEvery = 5, 30
+	minIdleExit, maxIdleExit       = 0, 720
+
+	defaultParallel       = 1
+	defaultUpdateEvery    = 10
+	defaultIdleExit       = 0
+	defaultPermissionMode = "auto"
+)
+
+// Setting keys. They are the keys of the config file and, upper-cased with the MUSTER_ prefix, the environment variables.
+const (
+	keyMilestone      = "milestone"
+	keyParallel       = "parallel"
+	keyRounds         = "rounds"
+	keyUpdateEvery    = "update_every"
+	keyIdleExit       = "idle_exit"
+	keyPermissionMode = "permission_mode"
+	keyNoMerge        = "no_merge"
+	keyNotifyCommand  = "notify_command"
+)
+
+// permissionModes are the values accepted by --permission-mode.
+var permissionModes = []string{"auto", "manual", "acceptEdits", "dontAsk"}
+
+// knownKeys are the keys a config file may hold.
+var knownKeys = []string{
+	keyMilestone, keyParallel, keyRounds, keyUpdateEvery, keyIdleExit, keyPermissionMode, keyNoMerge, keyNotifyCommand,
+}
+
+var repoNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+// runConfig is the validated configuration of "muster run".
+type runConfig struct {
+	// Rounds is the number of review rounds per issue, or nil to let the worker choose.
+	Rounds *int
+	// Repo is "owner/repo", or empty when the repository of the current directory is to be used.
+	Repo string
+	// Milestone is a milestone title or number, or empty for no milestone filter.
+	Milestone      string
+	PermissionMode string
+	// NotifyCommand is the command run with a message when something needs the user. Empty means none.
+	NotifyCommand string
+	Parallel      int
+	UpdateEvery   int
+	IdleExit      int
+	NoMerge       bool
+}
+
+// newRunCommand creates the "run" subcommand.
+func newRunCommand(flags *cmdFlags) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "run [owner/repo|URL]",
+		Short: "Work through a repository's backlog",
+		Long: "Work through a repository's backlog.\n\n" +
+			"The repository is given as owner/repo or a GitHub URL. Without one, the repository of the current directory is used.\n\n" +
+			"Every option can also be set in the config file (--config, keys in snake_case such as update_every)\n" +
+			"and in the environment (MUSTER_ plus the upper-cased key, such as MUSTER_UPDATE_EVERY).\n" +
+			"Precedence: flag, environment, config file, default. The config file also holds notify_command,\n" +
+			"a command run with a message when something needs you.",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cmd.SilenceUsage = true
+
+			if err := setup(flags); err != nil {
+				return err
+			}
+
+			cfg, err := loadRunConfig(flags.ConfigPath, cmd.Flags(), args)
+			if err != nil {
+				return err
+			}
+
+			printRunConfig(cmd.OutOrStdout(), cfg)
+
+			return nil
+		},
+	}
+
+	f := cmd.Flags()
+	f.String(flagName(keyMilestone), "", "only work on issues of this milestone, title or number (default: no milestone filter)")
+	f.Var(newIntText(defaultParallel), flagName(keyParallel),
+		fmt.Sprintf("number of workers running at once (%d to %d)", minParallel, maxParallel))
+	f.Var(newIntText(0), flagName(keyRounds), "review rounds per issue, a positive integer (default: the worker chooses by the size of the change)")
+	f.Var(newIntText(defaultUpdateEvery), flagName(keyUpdateEvery),
+		fmt.Sprintf("minutes between progress updates (%d to %d)", minUpdateEvery, maxUpdateEvery))
+	f.Var(newIntText(defaultIdleExit), flagName(keyIdleExit),
+		fmt.Sprintf("minutes to wait for new work once the queue is empty, 0 to finish at once (%d to %d, default 0)", minIdleExit, maxIdleExit))
+	f.String(flagName(keyPermissionMode), defaultPermissionMode,
+		fmt.Sprintf("permission mode of the workers (%s)", strings.Join(permissionModes, ", ")))
+	f.Bool(flagName(keyNoMerge), false, "do not merge pull requests that pass (default: off, passing pull requests are merged)")
+
+	return cmd
+}
+
+// flagName returns the command-line flag for a setting key.
+func flagName(key string) string {
+	return strings.ReplaceAll(key, "_", "-")
+}
+
+// loadRunConfig resolves the settings of "muster run" from flags, environment, the config file at configPath
+// (skipped when empty) and defaults, in that order of precedence, and validates them.
+// args holds the positional arguments; at most one is expected, the repository.
+// Unknown keys in the config file are logged as warnings.
+// It returns an error if the file cannot be read or a setting is invalid.
+func loadRunConfig(configPath string, flagSet *pflag.FlagSet, args []string) (*runConfig, error) {
+	v := viper.New()
+
+	if configPath != "" {
+		v.SetConfigFile(configPath)
+
+		if err := v.ReadInConfig(); err != nil {
+			return nil, fmt.Errorf("failed to read config: %w", err)
+		}
+
+		warnUnknownKeys(v.AllKeys(), configPath)
+	}
+
+	v.SetEnvPrefix(envPrefix)
+	v.AutomaticEnv()
+
+	for _, key := range knownKeys {
+		if flag := flagSet.Lookup(flagName(key)); flag != nil {
+			if err := v.BindPFlag(key, flag); err != nil {
+				return nil, fmt.Errorf("failed to bind flag %s: %w", flag.Name, err)
+			}
+		}
+	}
+
+	return buildRunConfig(v, args)
+}
+
+// warnUnknownKeys logs a warning for every key that is not a setting of "muster run".
+func warnUnknownKeys(keys []string, path string) {
+	for _, key := range keys {
+		if !slices.Contains(knownKeys, key) {
+			slog.Warn("Unknown key in config file", slog.String("key", key), slog.String("file", path))
+		}
+	}
+}
+
+// buildRunConfig reads and validates every setting from v.
+func buildRunConfig(v *viper.Viper, args []string) (*runConfig, error) {
+	cfg := &runConfig{
+		Milestone:     strings.TrimSpace(v.GetString(keyMilestone)),
+		NotifyCommand: strings.TrimSpace(v.GetString(keyNotifyCommand)),
+	}
+
+	var err error
+
+	if cfg.Repo, err = repoFromArgs(args); err != nil {
+		return nil, err
+	}
+
+	if cfg.Parallel, err = intSetting(v, keyParallel, minParallel, maxParallel); err != nil {
+		return nil, err
+	}
+
+	if cfg.UpdateEvery, err = intSetting(v, keyUpdateEvery, minUpdateEvery, maxUpdateEvery); err != nil {
+		return nil, err
+	}
+
+	if cfg.IdleExit, err = intSetting(v, keyIdleExit, minIdleExit, maxIdleExit); err != nil {
+		return nil, err
+	}
+
+	if v.IsSet(keyRounds) {
+		rounds, err := intSetting(v, keyRounds, 1, 0)
+		if err != nil {
+			return nil, err
+		}
+
+		cfg.Rounds = &rounds
+	}
+
+	cfg.PermissionMode = strings.TrimSpace(v.GetString(keyPermissionMode))
+	if !slices.Contains(permissionModes, cfg.PermissionMode) {
+		return nil, fmt.Errorf("invalid permission_mode %q: must be one of %s",
+			cfg.PermissionMode, strings.Join(permissionModes, ", "))
+	}
+
+	noMerge := strings.TrimSpace(v.GetString(keyNoMerge))
+	if noMerge != "" {
+		if cfg.NoMerge, err = strconv.ParseBool(noMerge); err != nil {
+			return nil, fmt.Errorf("invalid no_merge %q: must be true or false", noMerge)
+		}
+	}
+
+	return cfg, nil
+}
+
+// intSetting reads key as a whole number and checks it is at least lo and, when hi is not below lo, at most hi.
+// Values like "2.5" or "abc" are rejected, nothing is rounded or clamped.
+func intSetting(v *viper.Viper, key string, lo, hi int) (int, error) {
+	raw := strings.TrimSpace(v.GetString(key))
+
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s %q: %s", key, raw, rangeText(lo, hi))
+	}
+
+	if n < lo || (hi >= lo && n > hi) {
+		return 0, fmt.Errorf("invalid %s %d: %s", key, n, rangeText(lo, hi))
+	}
+
+	return n, nil
+}
+
+// rangeText describes the accepted whole numbers; hi below lo means no upper bound.
+func rangeText(lo, hi int) string {
+	if hi < lo {
+		return fmt.Sprintf("must be a whole number of at least %d", lo)
+	}
+
+	return fmt.Sprintf("must be a whole number from %d to %d", lo, hi)
+}
+
+// repoFromArgs returns the repository named by the positional arguments as "owner/repo",
+// or an empty string when there is none.
+func repoFromArgs(args []string) (string, error) {
+	if len(args) == 0 {
+		return "", nil
+	}
+
+	return parseRepo(args[0])
+}
+
+// parseRepo accepts "owner/repo" or a GitHub URL such as https://github.com/owner/repo(.git)
+// and returns "owner/repo". It returns an error for anything else.
+func parseRepo(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	path := s
+
+	if strings.Contains(s, "://") {
+		u, err := url.Parse(s)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || !strings.EqualFold(u.Hostname(), "github.com") {
+			return "", fmt.Errorf("invalid repository %q: a URL must look like https://github.com/owner/repo", s)
+		}
+
+		path = strings.Trim(u.Path, "/")
+	}
+
+	parts := strings.Split(strings.TrimSuffix(path, ".git"), "/")
+	if len(parts) < 2 || (len(parts) > 2 && !strings.Contains(s, "://")) {
+		return "", fmt.Errorf("invalid repository %q: must be owner/repo or a GitHub URL", s)
+	}
+
+	owner, name := parts[0], parts[1]
+	if !validRepoName(owner) || !validRepoName(name) {
+		return "", fmt.Errorf("invalid repository %q: must be owner/repo or a GitHub URL", s)
+	}
+
+	return owner + "/" + name, nil
+}
+
+// validRepoName reports whether s can be a GitHub owner or repository name.
+// "." and ".." match the character set but are path elements, never names.
+func validRepoName(s string) bool {
+	return s != "." && s != ".." && repoNamePattern.MatchString(s)
+}
+
+// intText is a flag that holds an integer as text. Parsing is left to intSetting, so a value
+// that is not a whole number gets the same message naming the valid range as one from the
+// environment or the config file.
+type intText string
+
+func newIntText(def int) *intText {
+	t := intText(strconv.Itoa(def))
+
+	return &t
+}
+
+func (t *intText) String() string { return string(*t) }
+
+func (t *intText) Set(s string) error {
+	*t = intText(s)
+
+	return nil
+}
+
+// Type is not "int": viper converts flags of that type itself and would turn bad text into 0.
+func (*intText) Type() string { return "number" }
+
+// printRunConfig writes the resolved configuration to w, one setting per line.
+func printRunConfig(w io.Writer, cfg *runConfig) {
+	repo := cfg.Repo
+	if repo == "" {
+		repo = "(repository of the current directory)"
+	}
+
+	rounds := "(chosen by the worker)"
+	if cfg.Rounds != nil {
+		rounds = strconv.Itoa(*cfg.Rounds)
+	}
+
+	_, _ = fmt.Fprintf(w, "repo: %s\n", repo)
+	_, _ = fmt.Fprintf(w, "milestone: %s\n", orNone(cfg.Milestone))
+	_, _ = fmt.Fprintf(w, "parallel: %d\n", cfg.Parallel)
+	_, _ = fmt.Fprintf(w, "rounds: %s\n", rounds)
+	_, _ = fmt.Fprintf(w, "update_every: %d\n", cfg.UpdateEvery)
+	_, _ = fmt.Fprintf(w, "idle_exit: %d\n", cfg.IdleExit)
+	_, _ = fmt.Fprintf(w, "permission_mode: %s\n", cfg.PermissionMode)
+	_, _ = fmt.Fprintf(w, "no_merge: %t\n", cfg.NoMerge)
+	// The command may embed a token or webhook URL, so only say whether it is set.
+	notify := "(none)"
+	if cfg.NotifyCommand != "" {
+		notify = "(set)"
+	}
+
+	_, _ = fmt.Fprintf(w, "notify_command: %s\n", notify)
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "(none)"
+	}
+
+	return s
+}

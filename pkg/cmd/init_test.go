@@ -16,8 +16,12 @@ func TestInitCommand(t *testing.T) {
 	assert.Equal(t, "app", cmd.Use)
 	assert.NotEmpty(t, cmd.Short)
 
-	require.Len(t, cmd.Commands(), 1)
-	assert.Equal(t, "version", cmd.Commands()[0].Name())
+	names := make([]string, 0, len(cmd.Commands()))
+	for _, c := range cmd.Commands() {
+		names = append(names, c.Name())
+	}
+
+	assert.ElementsMatch(t, []string{"version", "run"}, names)
 
 	assert.Equal(t, "info", cmd.PersistentFlags().Lookup("log-level").DefValue)
 	assert.Equal(t, "true", cmd.PersistentFlags().Lookup("log-text").DefValue)
