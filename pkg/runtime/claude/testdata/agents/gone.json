@@ -1,0 +1,13 @@
+[
+  {
+    "pid": 42421,
+    "id": "aaaa0003",
+    "cwd": "/work/repo/.claude/worktrees/w5",
+    "kind": "background",
+    "startedAt": 1797428649891,
+    "sessionId": "aaaa0003-0000-4000-8000-000000000003",
+    "name": "spike-w5",
+    "status": "idle",
+    "state": "done"
+  }
+]

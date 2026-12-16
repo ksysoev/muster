@@ -1,0 +1,37 @@
+{
+  "state": "blocked",
+  "detail": "needs a decision",
+  "tempo": "blocked",
+  "inFlight": {
+    "tasks": 0,
+    "queued": 0,
+    "kinds": [],
+    "drainableMonitors": 0
+  },
+  "tokens": 1889,
+  "needs": "choose how to proceed: 1) A (recommended), 2) B",
+  "needsAsk": {
+    "id": "00000000-0000-4000-8000-000000000000",
+    "text": "choose how to proceed: 1) A (recommended), 2) B"
+  },
+  "output": null,
+  "children": null,
+  "template": "bg",
+  "intent": "/implement-issue https://github.com/owner/repo/issues/731",
+  "name": "worker-731",
+  "nameSource": "user",
+  "sessionId": "aaaa0005-0000-4000-8000-000000000005",
+  "resumeSessionId": "aaaa0005-0000-4000-8000-000000000005",
+  "daemonShort": "aaaa0005",
+  "cliVersion": "2.1.337",
+  "cwd": "/work/repo",
+  "worktreePath": "/work/repo/.claude/worktrees/issue-731",
+  "worktreeBranch": "worktree-issue-731",
+  "providerEnv": {
+    "CLAUDE_BG_SESSION_CREDENTIAL": "env-login"
+  },
+  "backend": "daemon",
+  "createdAt": "2026-12-16T13:20:24.874Z",
+  "updatedAt": "2026-12-16T13:21:04.588Z",
+  "firstTerminalAt": null
+}

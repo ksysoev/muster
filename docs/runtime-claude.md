@@ -1,0 +1,120 @@
+# Claude Code runtime: what a background session lets muster see and do
+
+Result of the spike in issue #3. All observations are from Claude Code **2.1.337** on macOS (arm64), with the `haiku` model, in a throwaway repository with `--worktree` sessions started by `claude --bg`. Nothing here is documented behavior of Claude Code; it is what the installed CLI did. A later version can change it, so the runtime adapter has to treat each answer as something to verify at startup or to fall back from.
+
+Reference implementation: `skills/work-backlog/scripts/` in `ksysoev/dotfiles` (`launch.sh`, `lib/agent.sh`, `pending.sh`, `lib/notes.sh`). Where this document does not say otherwise, the skill's rules hold.
+
+## 1. Delivering a message to a worker
+
+Command tried: `claude --bg --resume <sessionId> "<message>"`.
+
+| Session when the message is sent | Result |
+|---|---|
+| Finished (`state: done`) and its row **has a `pid`** | Not delivered to it. muster prints `note: session <id> is already running in the background, so this started a copy as <new-id>`. The copy has a **new id**, runs in the **main checkout** (`cwd` is the repository root, not the worktree), and shows up as a second row. |
+| Working (`state: working`) | Same: a copy with a new id and the repository root as `cwd`. |
+| Blocked on a permission prompt | Same: a copy. |
+| **Stopped** with `claude stop <id>` (row has no `pid`) | Delivered. Output: `note: woke session <id> with its saved options (--name, --permission-mode, --model)`. Same id, same `sessionId`, same worktree (`cwd` is `.../.claude/worktrees/<name>` again), the transcript gets a new user entry and a new assistant reply, and `state` returns to `done` when the turn ends. |
+| Gone (`claude rm`) | Not tried. `claude rm` deletes the worktree and the job directory, so there is nothing to continue in. |
+
+Findings that follow from this:
+
+- A session that finished its turn is not "idle and free". Its process stays alive and its row keeps a `pid` (observed for more than 20 minutes: pid 2638 was still the `claude bg-spare` process). While the row has a `pid`, `--resume` makes a copy. Sessions that finished days ago (rows with no `pid`) are the ones that resume under their own id. What clears the `pid` by itself was not found; `claude stop <id>` clears it at once.
+- `claude stop <id>` keeps the conversation and the worktree (`worktree kept at ...`) and prints `stopped <id>`. A `done` row stays `done`; a blocked or working row becomes `state: stopped`.
+- The copy is harmful: it works in the main checkout, not the worktree, and the original keeps its own transcript. muster must never `--resume` a row that still has a `pid`.
+- The woken session keeps its saved options (`--name`, `--permission-mode`, `--model`). Options given on the resume command were not needed.
+- `claude --bg --resume <id>` takes the `sessionId` (full UUID). Output ends with `backgrounded · <id> · <name>`; `claude agents --json` lists the session under the same short `id` as before.
+- Not tried, to save plan quota: resuming a session that was stopped while it was blocked on a permission prompt, or while it was working. In both cases the transcript ends with a tool call that has no result. A runtime that sends a message to a stopped, blocked worker has to verify that on first use.
+
+### Decision
+
+**Supported delivery method:** `claude stop <id>`, then `claude --bg --resume <sessionId> "<message>"`, then check the output for `woke session <id>`. If the output says `started a copy as <new-id>`, treat the delivery as failed: `claude stop` and `claude rm` the copy (it is a plain session with no worktree of its own), then use the fallback.
+
+Rules for the runtime:
+
+1. Send only to a worker whose turn ended (`state` is `done`, or `blocked` with no `waitingFor`, the plain-text question case). Never to a `working` worker, and never to one blocked on a permission prompt or a dialog.
+2. Stop first, so the row has no `pid`. If `claude stop` fails, use the fallback.
+3. After the resume, read `claude agents --json --all` and confirm that the same `id` is back with the same `cwd` (the worktree). Record the delivery as an event only then.
+
+**Fallback** (the delivery is refused, the copy was started, or the CLI behaves differently from 2.1.337): an attention item with the message text and the command `claude attach <id>`, as the issue says. The user pastes the text there.
+
+## 2. What `claude agents --json --all` reports
+
+`claude agents --json` prints active sessions (interactive and background) as a JSON array. `--all` adds sessions that are stopped or finished long ago. Without `--all`, finished rows that still have a `pid` are listed; stopped ones are not.
+
+Fields seen on a background row: `id` (8 hex chars, what `attach`, `logs`, `stop`, `rm` take), `sessionId` (full UUID, used for `--resume` and the transcript file name), `name`, `cwd`, `kind` (`background` or `interactive`), `startedAt` (ms since epoch), `pid` (present only while a process holds the session), `status`, `waitingFor`, `state`. An interactive row has `status` and no `state`.
+
+| Situation | `state` | `status` | `waitingFor` | `pid` | Fixture |
+|---|---|---|---|---|---|
+| Working (a Bash tool call running) | `working` | `busy` | absent | yes | `agents/working.json` |
+| Waiting for a permission prompt | `blocked` | `waiting` | `permission prompt` | yes | `agents/permission.json` |
+| Asked a plain-text question and ended the turn, seen by a worker run under a coordinator | `blocked` | `idle` | absent | yes | `agents/question-blocked.json` |
+| Asked a plain-text question and ended the turn, in my own run | `done` | `idle` | absent | yes | `agents/question-done.json` |
+| Finished its turn | `done` | `idle` | absent | yes | `agents/done.json` |
+| Stopped with `claude stop` | `stopped` (or `done`, if it was already done) | absent | absent | no, and `cwd` is the repository root | `agents/stopped.json` |
+| Gone (`claude rm`) | no row | | | | `agents/gone.json` (a list that lacks the id) |
+
+Notes:
+
+- **What tells the states apart.** `state` separates working, blocked, done and stopped. `waitingFor` is set only for a permission prompt in my runs. The skill's `lib/agent.sh` also treats `sandbox request`, `worker request` and `goal proposal` as permission-like and any other value as a dialog (the question tool); those were not provoked here. A blocked row **without** `waitingFor` and a done row can both be a plain-text question: only the last assistant message tells (section 3).
+- **Question rows differ between runs.** A worker started by a coordinator session was classified `blocked` with `status: idle` and no `waitingFor`, with `needs` set in its job state (below). My worker under `--permission-mode auto` with the same `QUESTION:` convention ended as `done`. The runtime cannot rely on `state` alone: it applies the rule from `lib/agent.sh` (a `done` or `blocked`-without-`waitingFor` row whose last assistant text has a line starting with `QUESTION:`).
+- **`stopped` row.** It has no `pid`, no `status`, and `cwd` is the repository root. The worktree is still there; take its path from `state.json` (`worktreePath`) in the job directory.
+- **Gone.** After `claude rm <id>`: no row in `--all`; `claude logs <id>` prints `No session matching '<id>'. Run 'claude agents' to list running sessions.`; the job directory `~/.claude/jobs/<id>/` and the worktree are deleted; the transcript stays under `projects/` (`claude --resume` lists it). `claude logs` for a stopped session prints `session not found ... it may have already ended`.
+- **Trust and permission mode are checked at start.** `claude --bg` in a directory that was never trusted exits 1 with `Workspace not trusted. Run `claude` in <dir> once and accept the trust prompt, then retry.` Trust is **not inherited** from a parent directory that is trusted. `--permission-mode bypassPermissions` with `--bg` exits 1 with `--bg with bypassPermissions requires accepting the disclaimer first. Run `claude --dangerously-skip-permissions` once interactively.` The startup checks of `muster run` (issue #7) should name both.
+- **Argument order.** `--allowedTools` swallows a following positional argument as one of its values (`"..." was read as a value of --allowedTools, not as a prompt`). The runtime puts the prompt before such flags, or after `--`.
+
+### The job state file
+
+Each background session has `~/.claude/jobs/<id>/state.json` (and `timeline.jsonl`, one line per state change). It is richer than the agents row:
+
+| Situation | `state.json` |
+|---|---|
+| Working | `state: working`, `detail` (what it is doing), `inFlight.tasks` > 0 while a tool runs, `needs` absent |
+| Permission prompt | `state: working` (!), `tempo: blocked`, `needs: "approve Bash: <command>"` |
+| Plain-text question, blocked | `state: blocked`, `needs` and `needsAsk.text` hold the question; `timeline.jsonl` has `text` with the full message |
+| Done | `state: done`, `output.result` holds the final message |
+
+`state.json` is internal to Claude Code. It is useful as a second source for the `needs` text, but the agents row and the transcript are the documented surfaces; the runtime should not fail when the file is missing or has other fields. Fixtures: `state/*.json` (redacted, without `respawnFlags` and the transcript offsets).
+
+## 3. Reading the last assistant message and a pending permission prompt
+
+- **Transcript.** `${CLAUDE_CONFIG_DIR:-~/.claude}/projects/<cwd-with-slashes-as-dashes>/<sessionId>.jsonl`, one JSON object per line. The directory name is the worktree path with `/` and `.` replaced by `-`, so find the file by globbing `projects/*/<sessionId>.jsonl`, as `agent_transcript` does. A resumed session keeps writing the same file.
+- **Last assistant message.** The last line with `type == "assistant"` and `isSidechain != true`; its text is the `text` blocks of `message.content[]`. Other line types (`attachment`, `permission-mode`, `file-history-snapshot`, ...) sit between them, so filter, do not take the last line. A plain-text question is a last assistant message whose text has a line starting with `QUESTION:` (after spaces, `#`, `*`, `_`). Fixture: `transcript/question-done.jsonl`. Note the harness changes a worker's tool calls too: in that fixture the worker's compound `$(git rev-parse ...)` command was refused inside a worktree session and the worker had to split it.
+- **Pending permission prompt.** The transcript ends with an assistant `tool_use` entry (`name`, `input.command`) that has no matching `tool_result` yet. The prompt itself (the options "Yes / Yes, and don't ask again / ... / No") is not in the transcript. The command is enough for an attention item; the agents row's `waitingFor: permission prompt` says that it is a permission and not an ordinary running tool. Fixture: `transcript/permission.jsonl`.
+- **`claude logs <id>`.** The tail of the session's terminal output as a raw redraw stream (cursor moves and colors, not clean text). For a permission prompt it shows the prompt text. It is only available for sessions that are not removed or stopped. `pending.sh` strips the escape sequences with a perl filter; the runtime has to do the same if it shows this text. Fixtures: `logs/permission.txt`, `logs/question-done.txt`.
+
+The order the runtime uses for the text of an attention item: the last assistant text of the transcript for a question; the `tool_use` command of the transcript (or `needs` of `state.json`) for a permission; the cleaned `claude logs` tail only when neither has text.
+
+## 4. Where a worker may write notes
+
+- A background session sets `CLAUDE_JOB_DIR` (`~/.claude/jobs/<id>`; observed: `JOB=/home/user/.claude/jobs/<id>`). A worker can create `$CLAUDE_JOB_DIR/tmp/notes/...` and `$CLAUDE_JOB_DIR/tmp/implement-issue/<n>/...` without a prompt. This is where the skill puts `brief.md`, `plan.md`, `log.md` and `result.md` under worktree isolation.
+- **`<git-common-dir>/...`.** In my runs the write **worked** with `--permission-mode auto` (exit 0) and **needed a permission prompt** with `--permission-mode default`. So the skill's statement that a worktree session cannot write there does not hold in every mode. It stays the safe assumption: the runtime reads the job directory first and falls back to `<git-common-dir>/implement-issue/<n>/` (the `lib/notes.sh` order).
+- A worktree-isolated session refuses `$(git rev-parse ...)` inside a compound command ("names git in a form too complex to verify that it stays inside the worktree"). The worker's prompt must tell it to run `git rev-parse --path-format=absolute --git-common-dir` as its own command, as the skill already says.
+- The job directory disappears with `claude rm`. muster copies the notes out before removing a worker (issue #8).
+
+## 5. Changes to the phase plan
+
+Nothing breaks: there is a way to message a worker, so the fix loop (#13) and `muster answer` (#12) stay as written. What the later issues must include:
+
+- #7 (startup checks and the worker): check that the directory is trusted and that the permission mode works with `--bg`, with the messages above; give the prompt before `--allowedTools`-style flags; read `state` from the agents row together with the transcript's last `QUESTION:` line.
+- #12 and #13 (delivery): use `claude stop <id>` before `--resume`, verify `woke session`, and treat `started a copy` as a failed delivery to clean up. Do not send to a worker that is working or blocked on a permission prompt or dialog.
+- #8 (finished workers): `claude stop` leaves the worktree and job directory; only `claude rm` deletes them.
+
+## Fixtures
+
+All under `pkg/runtime/claude/testdata/`, from real runs of Claude Code 2.1.337, redacted: home and repository paths replaced by `/home/user` and `/work/repo`, session ids replaced by `aaaa000N` (short) and `aaaa000N-0000-4000-8000-00000000000N` (UUID), the plan-limit line removed from the logs, the worker prompt of `question-blocked` replaced by a generic one. Timestamps and `pid`s are kept.
+
+| File | State |
+|---|---|
+| `agents/working.json` | working |
+| `agents/permission.json` | blocked on a permission prompt |
+| `agents/question-blocked.json` | blocked with no `waitingFor` (a worker that ended its turn on a question) |
+| `agents/question-done.json` | done, last message starts with `QUESTION:` |
+| `agents/done.json` | done, idle |
+| `agents/stopped.json` | stopped |
+| `agents/gone.json` | a list that does not contain the target id (look for `aaaa0001`) |
+| `state/*.json` | job `state.json` for working, permission, question-blocked, question-done, done |
+| `transcript/permission.jsonl` | ends with a `tool_use` that has no result |
+| `transcript/question-done.jsonl` | last assistant text starts with `QUESTION:` |
+| `logs/permission.txt`, `logs/question-done.txt` | raw `claude logs` output |
+
+Session ids differ between files of one state only where they came from different runs; `agents/working.json` and `state/working.json` and `agents/done.json` and `state/done.json` are the same session (`aaaa0001`).

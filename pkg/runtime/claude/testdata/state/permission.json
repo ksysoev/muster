@@ -1,0 +1,33 @@
+{
+  "state": "working",
+  "detail": "Writing \"hi\" into perm2.txt in the current directory",
+  "tempo": "blocked",
+  "inFlight": {
+    "tasks": 0,
+    "queued": 0,
+    "kinds": [],
+    "drainableMonitors": 0
+  },
+  "tokens": 251,
+  "needs": "approve Bash: echo hi > perm2.txt",
+  "output": null,
+  "children": null,
+  "template": "bg",
+  "intent": "Run the shell command: echo hi > perm2.txt using the Bash tool, then reply DONE.",
+  "name": "spike-w6",
+  "nameSource": "user",
+  "sessionId": "aaaa0002-0000-4000-8000-000000000002",
+  "resumeSessionId": "aaaa0002-0000-4000-8000-000000000002",
+  "daemonShort": "aaaa0002",
+  "cliVersion": "2.1.337",
+  "cwd": "/work/repo",
+  "worktreePath": "/work/repo/.claude/worktrees/w6",
+  "worktreeBranch": "worktree-w6",
+  "providerEnv": {
+    "CLAUDE_BG_SESSION_CREDENTIAL": "env-login"
+  },
+  "backend": "daemon",
+  "createdAt": "2026-12-16T13:45:20.643Z",
+  "updatedAt": "2026-12-16T13:45:23.874Z",
+  "firstTerminalAt": null
+}

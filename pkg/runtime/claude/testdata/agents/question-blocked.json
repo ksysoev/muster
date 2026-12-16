@@ -1,0 +1,13 @@
+[
+  {
+    "pid": 82862,
+    "id": "aaaa0005",
+    "cwd": "/work/repo/.claude/worktrees/issue-731",
+    "kind": "background",
+    "startedAt": 1797427225836,
+    "sessionId": "aaaa0005-0000-4000-8000-000000000005",
+    "name": "worker-731",
+    "status": "idle",
+    "state": "blocked"
+  }
+]
