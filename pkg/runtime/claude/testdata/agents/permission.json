@@ -1,0 +1,14 @@
+[
+  {
+    "pid": 42693,
+    "id": "aaaa0002",
+    "cwd": "/work/repo/.claude/worktrees/w6",
+    "kind": "background",
+    "startedAt": 1797428721058,
+    "sessionId": "aaaa0002-0000-4000-8000-000000000002",
+    "name": "spike-w6",
+    "status": "waiting",
+    "waitingFor": "permission prompt",
+    "state": "blocked"
+  }
+]

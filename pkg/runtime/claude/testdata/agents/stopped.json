@@ -1,0 +1,11 @@
+[
+  {
+    "id": "aaaa0004",
+    "cwd": "/work/repo",
+    "kind": "background",
+    "startedAt": 1797428517767,
+    "sessionId": "aaaa0004-0000-4000-8000-000000000004",
+    "name": "spike-w2",
+    "state": "stopped"
+  }
+]

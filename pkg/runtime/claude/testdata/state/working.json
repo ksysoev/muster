@@ -1,0 +1,42 @@
+{
+  "state": "working",
+  "detail": "45s sleep running in background; will reply DONE after",
+  "tempo": "idle",
+  "inFlight": {
+    "tasks": 1,
+    "queued": 0,
+    "kinds": [
+      "local_bash"
+    ],
+    "drainableMonitors": 0
+  },
+  "fan": [
+    {
+      "id": "bf6q3zhai",
+      "kind": "shell",
+      "label": "sleep 45",
+      "startedAt": 1797428627378
+    }
+  ],
+  "tokens": 405,
+  "output": null,
+  "children": null,
+  "template": "bg",
+  "intent": "Run exactly this Bash command: sleep 45. Then reply DONE.",
+  "name": "spike-w4",
+  "nameSource": "user",
+  "sessionId": "aaaa0001-0000-4000-8000-000000000001",
+  "resumeSessionId": "aaaa0001-0000-4000-8000-000000000001",
+  "daemonShort": "aaaa0001",
+  "cliVersion": "2.1.337",
+  "cwd": "/work/repo",
+  "worktreePath": "/work/repo/.claude/worktrees/w4",
+  "worktreeBranch": "worktree-w4",
+  "providerEnv": {
+    "CLAUDE_BG_SESSION_CREDENTIAL": "env-login"
+  },
+  "backend": "daemon",
+  "createdAt": "2026-12-16T13:43:43.092Z",
+  "updatedAt": "2026-12-16T13:43:51.193Z",
+  "firstTerminalAt": null
+}
