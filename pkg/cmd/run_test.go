@@ -12,6 +12,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestMain removes the developer's own MUSTER_* variables so tests start from a clean environment.
+func TestMain(m *testing.M) {
+	for _, key := range knownKeys {
+		_ = os.Unsetenv(envPrefix + "_" + strings.ToUpper(key))
+	}
+
+	os.Exit(m.Run())
+}
+
 // runCmd executes "muster run" with args and returns its output and error.
 func runCmd(t *testing.T, args ...string) (string, error) {
 	t.Helper()
@@ -96,6 +105,11 @@ func TestRun_Validation(t *testing.T) {
 		{name: "mode bypassPermissions", args: []string{"--permission-mode=bypassPermissions"}, wantErr: "must be one of auto, manual, acceptEdits, dontAsk"},
 		{name: "mode plan", args: []string{"--permission-mode=plan"}, wantErr: "must be one of auto, manual, acceptEdits, dontAsk"},
 		{name: "mode empty", args: []string{"--permission-mode="}, wantErr: "must be one of auto, manual, acceptEdits, dontAsk"},
+		{name: "parallel text", args: []string{"--parallel=abc"}, wantErr: "parallel \"abc\": must be a whole number from 1 to 5"},
+		{name: "parallel fraction", args: []string{"--parallel=2.5"}, wantErr: "parallel \"2.5\": must be a whole number from 1 to 5"},
+		{name: "update-every text", args: []string{"--update-every=x"}, wantErr: "update_every \"x\": must be a whole number from 5 to 30"},
+		{name: "idle-exit text", args: []string{"--idle-exit=x"}, wantErr: "idle_exit \"x\": must be a whole number from 0 to 720"},
+		{name: "rounds text", args: []string{"--rounds=x"}, wantErr: "rounds \"x\": must be a whole number of at least 1"},
 		{name: "two repos", args: []string{"a/b", "c/d"}, wantErr: "accepts at most 1 arg"},
 		{name: "bad repo", args: []string{"nonsense"}, wantErr: "must be owner/repo or a GitHub URL"},
 	}
@@ -134,6 +148,10 @@ func TestParseRepo(t *testing.T) {
 		{in: "a/b/c", wantErr: true},
 		{in: "/b", wantErr: true},
 		{in: "a b/c", wantErr: true},
+		{in: "../..", wantErr: true},
+		{in: "./.", wantErr: true},
+		{in: "a/..", wantErr: true},
+		{in: "https://github.com/../..", wantErr: true},
 		{in: "", wantErr: true},
 	}
 
@@ -162,7 +180,7 @@ func TestRun_Precedence(t *testing.T) {
 	assert.Contains(t, out, "parallel: 2\n")
 	assert.Contains(t, out, "update_every: 20\n")
 	assert.Contains(t, out, "idle_exit: 30\n")
-	assert.Contains(t, out, "notify_command: notify-send\n")
+	assert.Contains(t, out, "notify_command: (set)\n")
 
 	// file < env
 	t.Setenv("MUSTER_PARALLEL", "3")
@@ -195,7 +213,7 @@ func TestRun_EnvOnly(t *testing.T) {
 	assert.Contains(t, out, "no_merge: true\n")
 	assert.Contains(t, out, "rounds: 3\n")
 	assert.Contains(t, out, "milestone: 7\n")
-	assert.Contains(t, out, "notify_command: say\n")
+	assert.Contains(t, out, "notify_command: (set)\n")
 }
 
 func TestRun_ValidatesEveryLayer(t *testing.T) {
@@ -268,11 +286,64 @@ func TestRun_HelpDocumentsOptions(t *testing.T) {
 
 	for _, want := range []string{
 		"--milestone", "--parallel", "--rounds", "--update-every", "--idle-exit", "--permission-mode", "--no-merge",
-		"(default 1)", "(default 10)", `(default "auto")`, "auto, manual, acceptEdits, dontAsk",
+		"(1 to 5) (default 1)", "(5 to 30) (default 10)", "default 0)", `(default "auto")`,
+		"default: no milestone filter", "default: off", "default: the worker chooses", "auto, manual, acceptEdits, dontAsk",
 		"MUSTER_", "notify_command", "Precedence: flag, environment, config file, default",
 	} {
 		assert.Contains(t, out, want)
 	}
 
-	assert.True(t, strings.Contains(out, "owner/repo"))
+	assert.Contains(t, out, "owner/repo")
+}
+
+func TestRun_PrecedenceCases(t *testing.T) {
+	file := writeConfig(t, "c.yaml", "parallel: 2\npermission_mode: manual\nno_merge: true\n")
+
+	t.Run("flag over file", func(t *testing.T) {
+		out, err := runCmd(t, "--config", file, "--parallel", "4", "--permission-mode", "dontAsk")
+		require.NoError(t, err)
+		assert.Contains(t, out, "parallel: 4\n")
+		assert.Contains(t, out, "permission_mode: dontAsk\n")
+	})
+
+	t.Run("string setting env over file", func(t *testing.T) {
+		t.Setenv("MUSTER_PERMISSION_MODE", "acceptEdits")
+
+		out, err := runCmd(t, "--config", file)
+		require.NoError(t, err)
+		assert.Contains(t, out, "permission_mode: acceptEdits\n")
+	})
+
+	t.Run("flag equal to default still beats env", func(t *testing.T) {
+		t.Setenv("MUSTER_PARALLEL", "3")
+
+		out, err := runCmd(t, "--parallel", "1")
+		require.NoError(t, err)
+		assert.Contains(t, out, "parallel: 1\n")
+	})
+
+	t.Run("no-merge=false beats env and file", func(t *testing.T) {
+		t.Setenv("MUSTER_NO_MERGE", "true")
+
+		out, err := runCmd(t, "--config", file, "--no-merge=false")
+		require.NoError(t, err)
+		assert.Contains(t, out, "no_merge: false\n")
+	})
+
+	t.Run("file bool yes is rejected", func(t *testing.T) {
+		_, err := runCmd(t, "--config", writeConfig(t, "c.yaml", "no_merge: maybe\n"))
+		require.ErrorContains(t, err, "no_merge")
+	})
+}
+
+func TestRun_EveryKeyHasFlagExceptNotify(t *testing.T) {
+	cmd := newRunCommand(&cmdFlags{})
+
+	for _, key := range knownKeys {
+		if key == keyNotifyCommand {
+			continue
+		}
+
+		assert.NotNil(t, cmd.Flags().Lookup(flagName(key)), key)
+	}
 }

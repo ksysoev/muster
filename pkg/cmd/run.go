@@ -98,17 +98,17 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 	}
 
 	f := cmd.Flags()
-	f.String(flagName(keyMilestone), "", "only work on issues of this milestone (title or number)")
-	f.Int(flagName(keyParallel), defaultParallel,
+	f.String(flagName(keyMilestone), "", "only work on issues of this milestone, title or number (default: no milestone filter)")
+	f.Var(newIntText(defaultParallel), flagName(keyParallel),
 		fmt.Sprintf("number of workers running at once (%d to %d)", minParallel, maxParallel))
-	f.Int(flagName(keyRounds), 0, "review rounds per issue, a positive integer (default: the worker chooses by the size of the change)")
-	f.Int(flagName(keyUpdateEvery), defaultUpdateEvery,
+	f.Var(newIntText(0), flagName(keyRounds), "review rounds per issue, a positive integer (default: the worker chooses by the size of the change)")
+	f.Var(newIntText(defaultUpdateEvery), flagName(keyUpdateEvery),
 		fmt.Sprintf("minutes between progress updates (%d to %d)", minUpdateEvery, maxUpdateEvery))
-	f.Int(flagName(keyIdleExit), defaultIdleExit,
+	f.Var(newIntText(defaultIdleExit), flagName(keyIdleExit),
 		fmt.Sprintf("minutes to wait for new work once the queue is empty, 0 to finish at once (%d to %d, default 0)", minIdleExit, maxIdleExit))
 	f.String(flagName(keyPermissionMode), defaultPermissionMode,
 		fmt.Sprintf("permission mode of the workers (%s)", strings.Join(permissionModes, ", ")))
-	f.Bool(flagName(keyNoMerge), false, "do not merge pull requests that pass")
+	f.Bool(flagName(keyNoMerge), false, "do not merge pull requests that pass (default: off, passing pull requests are merged)")
 
 	return cmd
 }
@@ -193,7 +193,7 @@ func buildRunConfig(v *viper.Viper, args []string) (*runConfig, error) {
 		cfg.Rounds = &rounds
 	}
 
-	cfg.PermissionMode = v.GetString(keyPermissionMode)
+	cfg.PermissionMode = strings.TrimSpace(v.GetString(keyPermissionMode))
 	if !slices.Contains(permissionModes, cfg.PermissionMode) {
 		return nil, fmt.Errorf("invalid permission_mode %q: must be one of %s",
 			cfg.PermissionMode, strings.Join(permissionModes, ", "))
@@ -266,12 +266,40 @@ func parseRepo(s string) (string, error) {
 	}
 
 	owner, name := parts[0], parts[1]
-	if !repoNamePattern.MatchString(owner) || !repoNamePattern.MatchString(name) {
+	if !validRepoName(owner) || !validRepoName(name) {
 		return "", fmt.Errorf("invalid repository %q: must be owner/repo or a GitHub URL", s)
 	}
 
 	return owner + "/" + name, nil
 }
+
+// validRepoName reports whether s can be a GitHub owner or repository name.
+// "." and ".." match the character set but are path elements, never names.
+func validRepoName(s string) bool {
+	return s != "." && s != ".." && repoNamePattern.MatchString(s)
+}
+
+// intText is a flag that holds an integer as text. Parsing is left to intSetting, so a value
+// that is not a whole number gets the same message naming the valid range as one from the
+// environment or the config file.
+type intText string
+
+func newIntText(def int) *intText {
+	t := intText(strconv.Itoa(def))
+
+	return &t
+}
+
+func (t *intText) String() string { return string(*t) }
+
+func (t *intText) Set(s string) error {
+	*t = intText(s)
+
+	return nil
+}
+
+// Type is not "int": viper converts flags of that type itself and would turn bad text into 0.
+func (*intText) Type() string { return "number" }
 
 // printRunConfig writes the resolved configuration to w, one setting per line.
 func printRunConfig(w io.Writer, cfg *runConfig) {
@@ -293,7 +321,13 @@ func printRunConfig(w io.Writer, cfg *runConfig) {
 	_, _ = fmt.Fprintf(w, "idle_exit: %d\n", cfg.IdleExit)
 	_, _ = fmt.Fprintf(w, "permission_mode: %s\n", cfg.PermissionMode)
 	_, _ = fmt.Fprintf(w, "no_merge: %t\n", cfg.NoMerge)
-	_, _ = fmt.Fprintf(w, "notify_command: %s\n", orNone(cfg.NotifyCommand))
+	// The command may embed a token or webhook URL, so only say whether it is set.
+	notify := "(none)"
+	if cfg.NotifyCommand != "" {
+		notify = "(set)"
+	}
+
+	_, _ = fmt.Fprintf(w, "notify_command: %s\n", notify)
 }
 
 func orNone(s string) string {
