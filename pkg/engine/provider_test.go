@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -396,4 +398,158 @@ func TestEngine_Run_GateDegraded(t *testing.T) {
 	require.Positive(t, back)
 	assert.NotContains(t, all[:back], core.EventMergeStarted, "no merge without a fresh verdict")
 	assert.Contains(t, all[back:], core.EventMergeStarted)
+}
+
+// A look that runs out of time ends at the read that did, and calls GitHub no more with the time that is over. It is a
+// failure only when no read in it worked.
+func TestEngine_Run_PullRequestsOutOfTime(t *testing.T) {
+	tests := []struct {
+		name     string
+		hang     int // the issue whose first read lasts until the look's time is over
+		degraded int
+	}{
+		{name: "after a read that worked", hang: 2, degraded: 0},
+		{name: "before any read worked", hang: 1, degraded: 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(map[int][]int{1: nil, 2: nil, 3: nil})
+			s := store.NewMemory(fixedClock{})
+			forge := &hanging{world: w, issue: tt.hang}
+			engine := w.config(s)
+			engine.PullRequestsTimeout = 30 * time.Millisecond
+			engine.Forge = forge
+			cfg := testConfig()
+			cfg.Parallel = 3
+
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+
+			require.NoError(t, New(engine).Run(ctx, cfg))
+
+			assert.True(t, forge.hung)
+			assert.Zero(t, forge.late, "no read after the time of the look is over")
+
+			failures, _ := degradations(t, s)
+			assert.Len(t, failures, tt.degraded)
+
+			_, _, state := replayStarts(t, s)
+			assert.Equal(t, core.ReasonDone, state.Run.FinishReason)
+		})
+	}
+}
+
+// hanging is a forge whose first read of the pull request of issue in a look at the pull requests, which is the read
+// with little time left, lasts until the time of the look is over.
+type hanging struct {
+	*world
+	issue int
+	// late counts the reads made after the time of the look was over.
+	late int
+	hung bool
+}
+
+func (f *hanging) PullRequestState(ctx context.Context, repo, url string) (core.PullRequestState, error) {
+	if ctx.Err() != nil {
+		f.late++
+
+		return "", ctx.Err()
+	}
+
+	deadline, ok := ctx.Deadline()
+	if !f.hung && ok && time.Until(deadline) < time.Second && strings.HasSuffix(url, "/"+strconv.Itoa(f.issue)) {
+		f.hung = true
+
+		<-ctx.Done()
+
+		return "", ctx.Err()
+	}
+
+	return f.world.PullRequestState(ctx, repo, url)
+}
+
+// A pull request that cannot be read does not make GitHub fail while others can be read: the merge they allow is not
+// put off, and the reason is still recorded for the gate.
+func TestEngine_Run_OnePullRequestUnreadable(t *testing.T) {
+	m := newMerger(map[int][]int{1: nil, 2: nil})
+	m.gate[1] = func(look int, _ *core.GateObserved) error {
+		if look == 1 {
+			return errors.New("no such pull request")
+		}
+
+		return nil
+	}
+
+	s := store.NewMemory(m)
+
+	require.NoError(t, m.work(t.Context(), s))
+
+	failures, _ := degradations(t, s)
+	assert.Empty(t, failures)
+	assert.Contains(t, mergeStory(t, s), "3: #1 unknown no such pull request")
+	assert.Contains(t, mergeStory(t, s), "3: #2 merging")
+}
+
+// GitHub's rate limit hit by the read of one pull request ends the look: no other is read before the reset, and the
+// next look begins with it.
+func TestEngine_Run_PullRequestsRateLimited(t *testing.T) {
+	m := &limitedGate{merger: newMerger(map[int][]int{1: nil, 2: nil}), limited: 1}
+	s := store.NewMemory(m)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	cfg := testConfig()
+	cfg.NoMerge, cfg.Parallel = false, 2
+
+	engine := m.config(s)
+	engine.Tracker, engine.Forge, engine.Clock = m, m, m
+
+	require.NoError(t, New(engine).Run(ctx, cfg))
+
+	failures, _ := degradations(t, s)
+	require.Len(t, failures, 1)
+	assert.True(t, failures[0].RateLimited)
+	assert.Equal(t, m.reset, failures[0].RetryAt)
+
+	require.NotEmpty(t, m.read)
+	assert.Equal(t, 1, m.read[0], "the next look begins with the pull request that hit the limit")
+	assert.Zero(t, m.early, "no read before the reset")
+}
+
+// limitedGate is a merger whose clock moves on a second each time it is read and whose first read of the gate of issue
+// limited hits GitHub's rate limit for a minute.
+type limitedGate struct {
+	*merger
+	reset time.Time
+	// read are the issues whose gate was read after the limit was hit, in order.
+	read    []int
+	limited int
+	// early counts the reads of the gate before the reset.
+	early int
+}
+
+func (l *limitedGate) Now() time.Time {
+	l.now = l.now.Add(time.Second)
+
+	return l.now
+}
+
+func (l *limitedGate) ReadGate(ctx context.Context, repo, url string) (core.GateObserved, error) {
+	issue := l.issue(url)
+
+	switch {
+	case l.reset.IsZero() && issue == l.limited:
+		l.reset = l.now.Add(time.Minute)
+
+		return core.GateObserved{}, &core.RateLimitError{Reset: l.reset, Err: errors.New("API rate limit exceeded")}
+	case l.reset.IsZero():
+	case l.now.Before(l.reset):
+		l.early++
+	default:
+		l.read = append(l.read, issue)
+	}
+
+	return l.merger.ReadGate(ctx, repo, url)
 }

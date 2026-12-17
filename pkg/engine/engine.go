@@ -674,8 +674,10 @@ func (e *Engine) observeBacklog(ctx context.Context) error {
 }
 
 // observePullRequests looks at the pull requests that wait to be merged, when it is time to, and records what changed.
-// One that cannot be read is left as it is; the next look may work. A look in which a read failed is recorded as a
-// failure of core.CallPullRequests, and the next one waits for the delay that gives.
+// One that cannot be read is left as it is; the next look may work. A look in which no read worked, or in which GitHub's
+// rate limit was hit, is recorded as a failure of core.CallPullRequests, and the next one waits for the delay that
+// gives; one in which a read worked is recorded as working. A look ends when its time is over or the rate limit is hit,
+// and the next one begins with the pull request it did not read.
 //
 // A run that merges reads what the merge gate needs to know. It does so once it knows the backlog, as it tells what a
 // merge unblocks. A pull request that is to be merged ends the look, and the next one begins after it: what was seen
@@ -709,27 +711,45 @@ func (e *Engine) observePullRequests(ctx context.Context) error {
 		look = e.lookAtGate
 	}
 
+pullRequests:
 	for _, issue := range slices.Concat(issues[first:], issues[:first]) {
 		w := e.state.Workers[issue]
 		if !w.WaitsForMerge() {
 			continue
 		}
 
+		if lookCtx.Err() != nil {
+			e.firstPullRequest = issue
+
+			break
+		}
+
 		err := look(lookCtx, &w)
 
-		var unread *unreadError
+		var (
+			unread  *unreadError
+			limited *core.RateLimitError
+		)
 
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
-		case errors.As(err, &unread):
-			if lookCtx.Err() != nil && e.firstPullRequest == 0 {
-				e.firstPullRequest = issue
-			}
+		case errors.As(err, &limited):
+			e.firstPullRequest = issue
+			e.nextPullRequests = time.Now().Add(e.cfg.PullRequestInterval)
 
+			return e.degraded(ctx, core.ProviderGitHub, core.CallPullRequests, started, err)
+		case errors.As(err, &unread):
 			unreadable = errors.Join(unreadable, err)
 
-			continue
+			if lookCtx.Err() == nil {
+				continue
+			}
+
+			// The read ran out of the time of the look: the next look begins with it.
+			e.firstPullRequest = issue
+
+			break pullRequests
 		case err != nil:
 			return err
 		}
@@ -740,13 +760,24 @@ func (e *Engine) observePullRequests(ctx context.Context) error {
 			e.firstPullRequest = issue + 1
 			e.nextPullRequests = time.Time{}
 
-			return e.settle(ctx, core.ProviderGitHub, core.CallPullRequests, started, unreadable, read)
+			return e.settlePullRequests(ctx, started, unreadable, read)
 		}
 	}
 
 	e.nextPullRequests = time.Now().Add(e.cfg.PullRequestInterval)
 
-	return e.settle(ctx, core.ProviderGitHub, core.CallPullRequests, started, unreadable, read)
+	return e.settlePullRequests(ctx, started, unreadable, read)
+}
+
+// settlePullRequests records how a look at the pull requests that began at the time started went: failed is the error
+// of the reads that did not work, and read whether one did. A look in which a read worked is one in which GitHub works;
+// the pull requests that it could not read are left as they are.
+func (e *Engine) settlePullRequests(ctx context.Context, started time.Time, failed error, read bool) error {
+	if read {
+		failed = nil
+	}
+
+	return e.settle(ctx, core.ProviderGitHub, core.CallPullRequests, started, failed, read)
 }
 
 // unreadError is a pull request that could not be read, as opposed to one whose state could not be recorded.
