@@ -91,9 +91,12 @@ func TestAnswer_WhileRunning(t *testing.T) {
 	assert.Equal(t, []string{"stop aaaa0007\n"}, w.calls(t, "stop "))
 	assert.Equal(t, []string{"resume sid-7\n"}, w.calls(t, "resume "))
 
-	status, err = statusCmd(t)
-	require.NoError(t, err)
-	assert.Contains(t, status, "attention: none\n")
+	// The run settles the item in the event after the answer's outcome, which is what muster answer waits for.
+	assert.Eventually(t, func() bool {
+		status, err = statusCmd(t)
+
+		return err == nil && strings.Contains(status, "attention: none\n")
+	}, 5*time.Second, 5*time.Millisecond, "the item is settled")
 
 	_, err = answerCmd(t.Context(), "", "7", "Use B")
 	require.Error(t, err)
