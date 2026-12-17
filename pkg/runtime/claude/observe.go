@@ -75,9 +75,16 @@ func (r *Runtime) observe(w *core.Worker, agents []agent) (core.WorkerObserved, 
 	switch row.State {
 	case stateStopped:
 		// A worker is stopped to send it an answer. When that went wrong afterwards, it still has its question and goes on
-		// once the user attaches to it.
-		if last, err := r.lastMessage(row.SessionID); w.Answer.Undelivered() && err == nil && last.isQuestion() {
-			return ask(&o, core.BlockedOnQuestion, &last, last.question()), nil
+		// once the user attaches to it. An end is final, so a question that cannot be read right now is not taken for one.
+		if w.Answer.Undelivered() {
+			last, err := r.lastMessage(row.SessionID)
+			if err != nil {
+				return o, err
+			}
+
+			if last.isQuestion() {
+				return ask(&o, core.BlockedOnQuestion, &last, last.question()), nil
+			}
 		}
 
 		o.State, o.EndState = core.WorkerEnded, core.EndStopped

@@ -23,26 +23,28 @@ const (
 // prompt returns what the prompt that session id shows is about, or "" when that is not known. last is the last message
 // of the session.
 //
-// The job's state names it, also when a subagent asks. Without that the pending tool call of the session is described
-// in the same words, so that a job state that shows up a moment later does not make it look like another prompt.
+// The job's state names it, also when a subagent asks. While it says nothing yet, only a shell command is described, as
+// the words for that are the same: other words, a moment before the right ones, would look like another prompt. Every
+// pending tool call is described when there is no job state to wait for.
 func (r *Runtime) prompt(id string, last *message) string {
-	if needs := r.needs(id); needs != "" {
+	needs, readable := r.needs(id)
+	if needs != "" || (readable && last.Tool.Name != "Bash") {
 		return needs
 	}
 
 	return last.Tool.describe()
 }
 
-// needs returns what the job state of session id says the session needs, or "". The file is internal to Claude Code, so
-// one that is missing or different is not an error.
-func (r *Runtime) needs(id string) string {
+// needs returns what the job state of session id says the session needs, or "" when it says nothing, and whether the job
+// state could be read. The file is internal to Claude Code, so one that is missing or different is not an error.
+func (r *Runtime) needs(id string) (needs string, readable bool) {
 	data, err := os.ReadFile(filepath.Join(r.jobDir(id), "state.json"))
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			slog.Debug("Job state not read", slog.String("session", id), slog.Any("error", err))
 		}
 
-		return ""
+		return "", false
 	}
 
 	var state struct {
@@ -52,10 +54,10 @@ func (r *Runtime) needs(id string) string {
 	if err := json.Unmarshal(data, &state); err != nil {
 		slog.Debug("Job state not read", slog.String("session", id), slog.Any("error", err))
 
-		return ""
+		return "", false
 	}
 
-	return strings.TrimSpace(state.Needs)
+	return strings.TrimSpace(state.Needs), true
 }
 
 // describe says what the tool call asks, or returns "" when there is none or when it runs a subagent: then the subagent

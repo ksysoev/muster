@@ -2,10 +2,12 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,7 +51,7 @@ func TestNotifier_Arguments(t *testing.T) {
 
 	n.notify("#7 asks: $(date) `x` \"y\" ; rm z")
 	n.notify("#8")
-	n.close()
+	n.close(t.Context())
 
 	data, err := os.ReadFile(got)
 	require.NoError(t, err)
@@ -62,7 +64,7 @@ func TestNotifier_None(t *testing.T) {
 	assert.Nil(t, n)
 
 	n.notify("x")
-	n.close()
+	n.close(t.Context())
 }
 
 func TestNotifier_Fails(t *testing.T) {
@@ -87,7 +89,8 @@ func TestNotifier_Fails(t *testing.T) {
 
 			n.notify("one")
 			n.notify("two")
-			n.close()
+			require.Eventually(t, func() bool { _, ok, _ := n.next(); return !ok }, 20*time.Second, time.Millisecond)
+			n.close(t.Context())
 
 			assert.Equal(t, 2, bytes.Count(logs.Bytes(), []byte("level=WARN")), "the next message is sent all the same: %s", logs)
 			assert.Contains(t, logs.String(), tt.want)
@@ -96,17 +99,53 @@ func TestNotifier_Fails(t *testing.T) {
 	}
 }
 
-// A command that hangs holds up neither the run nor, for long, its end.
-func TestNotifier_HangDoesNotHoldUpRun(t *testing.T) {
-	captureLogs(t)
-
+// Nothing waits for the notify command while the run goes on, however much there is to say.
+func TestNotifier_NeverBlocks(t *testing.T) {
+	logs := captureLogs(t)
 	n := startNotifier([]string{script(t, "exec sleep 60")}, time.Minute, 50*time.Millisecond)
 	start := time.Now()
 
-	for range 20 {
+	for range 1000 {
 		n.notify("x")
 	}
 
-	n.close()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	n.close(ctx)
+
 	assert.Less(t, time.Since(start), 10*time.Second)
+	assert.Contains(t, logs.String(), "left=1000")
+}
+
+// When the run ended by itself everything that is left is sent, however long that takes together.
+func TestNotifier_SendsWhatIsLeft(t *testing.T) {
+	logs := captureLogs(t)
+	got := filepath.Join(t.TempDir(), "got")
+	n := startNotifier([]string{script(t, `sleep 0.05; echo "$1" >> '`+got+`'`)}, 20*time.Second, time.Millisecond)
+
+	for range 5 {
+		n.notify("x")
+	}
+
+	n.close(t.Context())
+
+	data, err := os.ReadFile(got)
+	require.NoError(t, err)
+	assert.Equal(t, "x\nx\nx\nx\nx\n", string(data))
+	assert.Empty(t, logs.String())
+}
+
+// One call that hangs is enough to give up at the end of a run, as the next ones would take as long.
+func TestNotifier_GivesUpOnHang(t *testing.T) {
+	logs := captureLogs(t)
+	n := startNotifier([]string{script(t, "exec sleep 60")}, 200*time.Millisecond, time.Minute)
+
+	for range 50 {
+		n.notify("x")
+	}
+
+	n.close(t.Context())
+
+	assert.Equal(t, 1, strings.Count(logs.String(), "deadline exceeded"), logs)
+	assert.Contains(t, logs.String(), "left=50")
 }

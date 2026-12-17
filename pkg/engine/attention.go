@@ -174,6 +174,11 @@ func (e *Engine) lookAt(ctx context.Context, issue int) error {
 		return err
 	}
 
+	// A session can be missing from the list for a moment, so that is not called an end.
+	if obs[0].Finished == nil && obs[0].Observed.EndState == core.EndGone {
+		return core.NewAnswerRefusedError(fmt.Sprintf("the answer was not sent, as the session of the worker of #%d is not listed right now, try again", issue))
+	}
+
 	if obs[0].Finished != nil || obs[0].Observed.State == core.WorkerEnded {
 		return core.NewAnswerRefusedError(fmt.Sprintf("the worker of #%d has reached its end, it waits for no answer", issue))
 	}

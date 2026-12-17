@@ -36,15 +36,15 @@ func TestAttentionText(t *testing.T) {
 		},
 		{
 			name: "question", item: itemOf(core.AttentionQuestion, "A or B?\n\n1. A\x1b[2J", ""),
-			want: `#7 asks: A or B?  1. A[2J — muster answer 7 "<your answer>", or claude attach aaaa0007`,
+			want: `#7 asks: A or B?  1. A[2J — muster answer 7 --repo o/r "<your answer>", or claude attach aaaa0007`,
 		},
 		{
 			name: "question in a milestone", item: itemOf(core.AttentionQuestion, "A or B?", ""), state: milestone,
-			want: `#7 asks: A or B? — muster answer 7 --milestone 'It'\''s 1' "<your answer>", or claude attach aaaa0007`,
+			want: `#7 asks: A or B? — muster answer 7 --repo o/r --milestone 'It'\''s 1' "<your answer>", or claude attach aaaa0007`,
 		},
 		{
 			name: "question whose answer was not delivered", item: itemOf(core.AttentionQuestion, "A or B?", ""), state: answered,
-			want: "#7 asks: A or B? — claude attach aaaa0007 and paste your answer: Use A",
+			want: "#7 asks: A or B? — claude attach aaaa0007 and paste your answer, or claude rm aaaa0007 to give the worker up. Your answer: Use A",
 		},
 		{
 			name: "dialog", item: itemOf(core.AttentionDialog, "A or B?", ""),
@@ -80,6 +80,7 @@ func TestAttentionText(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			tt.state.Run.Config.Repo = "o/r"
 			assert.Equal(t, tt.want, attentionText(&tt.item, &tt.state))
 		})
 	}
@@ -127,7 +128,7 @@ func TestReporter_Attention(t *testing.T) {
 		},
 		{
 			name: "answer failed", typ: core.EventAnswerFailed, payload: `{"issue":7,"id":"aaaa0007","reason":"why"}`,
-			want: "#7: your answer was not delivered (why), paste it yourself: claude attach aaaa0007\n",
+			want: "#7: your answer was not delivered (why), paste it yourself: claude attach aaaa0007, or give the worker up: claude rm aaaa0007\n",
 		},
 		{
 			name: "answer refused", typ: core.EventAnswerRefused, payload: `{"issue":7,"request":"r","reason":"why"}`,

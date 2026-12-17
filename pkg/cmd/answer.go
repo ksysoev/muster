@@ -34,7 +34,10 @@ var (
 
 // newAnswerCommand creates the "answer" subcommand.
 func newAnswerCommand(flags *cmdFlags) *cobra.Command {
-	var repo string
+	var (
+		repo string
+		yes  bool
+	)
 
 	cmd := &cobra.Command{
 		Use:   "answer <issue> [text]",
@@ -45,7 +48,10 @@ func newAnswerCommand(flags *cmdFlags) *cobra.Command {
 			"a dialog: open the session with claude attach <id> for those.\n\n" +
 			"While \"muster run\" is working on the run, it is handed the answer and sends it. Otherwise this command sends\n" +
 			"it and must be started in a local clone of the repository. An answer that cannot be delivered is recorded,\n" +
-			"and the text to paste after claude attach <id> is printed; the exit status is not 0 then.\n\n" +
+			"and the text to paste after claude attach <id> is printed; the exit status is not 0 then. The worker keeps its\n" +
+			"place in the run until you do that or give it up with claude rm <id>.\n\n" +
+			"Before this command sends an answer itself, it checks who pays, like \"muster run\": when the worker would bill an\n" +
+			"API key it asks first. It cannot ask when the answer is read from standard input, so pass --yes then.\n\n" +
 			"The run is identified by its repository and milestone, like in \"muster status\": --repo, or else the origin\n" +
 			"remote of the current directory, and --milestone, MUSTER_MILESTONE or the config file.",
 		Example: "  muster answer 12 \"Use option A\"\n  muster answer 12 < answer.md",
@@ -57,18 +63,20 @@ func newAnswerCommand(flags *cmdFlags) *cobra.Command {
 				return err
 			}
 
-			return runAnswer(cmd, flags.ConfigPath, repo, args)
+			return runAnswer(cmd, flags.ConfigPath, repo, yes, args)
 		},
 	}
 
 	cmd.Flags().StringVar(&repo, "repo", "", "the repository, owner/repo or a GitHub URL (default: the origin remote of the current directory)")
 	cmd.Flags().String(flagName(keyMilestone), "", "the milestone of the run, title or number (default: the run without a milestone filter)")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "send without asking when the worker would bill an API key")
 
 	return cmd
 }
 
 // runAnswer gives the answer in args, or on standard input, to the worker of the issue in args and prints how that went.
-func runAnswer(cmd *cobra.Command, configPath, repo string, args []string) error {
+// yes agrees to bill an API key.
+func runAnswer(cmd *cobra.Command, configPath, repo string, yes bool, args []string) error {
 	ctx := cmd.Context()
 
 	issue, err := strconv.Atoi(strings.TrimPrefix(args[0], "#"))
@@ -97,6 +105,11 @@ func runAnswer(cmd *cobra.Command, configPath, repo string, args []string) error
 	}
 
 	a := newAnswerer(key, store.RunDir(stateHome, key.Repo, key.Milestone), cmd.ErrOrStderr())
+	a.yes = yes
+
+	if !fromInput(args[1:]) {
+		a.in = cmd.InOrStdin()
+	}
 
 	// What the user saw when they wrote the answer, so it is read before they type one.
 	state, err := a.question(issue)
@@ -115,14 +128,15 @@ func runAnswer(cmd *cobra.Command, configPath, repo string, args []string) error
 	}
 
 	w := state.Workers[issue]
-	err = a.give(ctx, &r)
+	err = cleanError(a.give(ctx, &r))
 
 	var failed *engine.NotDeliveredError
 
 	switch {
 	case errors.As(err, &failed):
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "The answer to #%d is recorded but was not delivered. Open the worker and paste it:\n\n"+
-			"  claude attach %s\n\n%s\n", issue, w.ID, text)
+			"  claude attach %s\n\nOr give the worker up, with claude rm %s. Until then it keeps its place in the run.\n\n%s\n",
+			issue, w.ID, w.ID, text)
 
 		return err
 	case err != nil:
@@ -134,12 +148,15 @@ func runAnswer(cmd *cobra.Command, configPath, repo string, args []string) error
 	}
 }
 
+// fromInput reports whether the answer in args is to be read from standard input.
+func fromInput(args []string) bool { return len(args) == 0 || args[0] == "-" }
+
 // answerText returns the answer: the argument in args or, when there is none or it is "-", what in holds. The user is
 // told on out when they have to type it. Canceling ctx ends the wait for in.
 func answerText(ctx context.Context, in io.Reader, out io.Writer, args []string) (string, error) {
 	var text string
 
-	if len(args) > 0 && args[0] != "-" {
+	if !fromInput(args) {
 		text = args[0]
 	} else {
 		if f, ok := in.(*os.File); ok {
@@ -191,6 +208,8 @@ func answerText(ctx context.Context, in io.Reader, out io.Writer, args []string)
 // answerer gives answers to the workers of one run.
 type answerer struct {
 	out io.Writer
+	// in is where the user agrees to bill an API key, nil when the answer took all of it.
+	in  io.Reader
 	box *store.AnswerBox
 	// direct gives the answer in this process. It returns a *store.LockedError when another one has the log open.
 	direct func(ctx context.Context, r *core.AnswerRequest) error
@@ -198,6 +217,8 @@ type answerer struct {
 	inUse func(dir string) (bool, error)
 	dir   string
 	key   runKey
+	// yes agrees to bill an API key without asking.
+	yes bool
 }
 
 // newAnswerer returns the answerer of the run key in the run directory dir. It says on out when it has to wait.
@@ -274,9 +295,15 @@ func (a *answerer) send(ctx context.Context, r *core.AnswerRequest) (err error) 
 		return err
 	}
 
-	return engine.New(engine.Config{
-		Store: log, Runtime: claude.New(claude.ExecRunner{}, dir, gitDir, configDir),
-	}).Answer(ctx, *r)
+	runtime := claude.New(claude.ExecRunner{}, dir, gitDir, configDir)
+
+	// The session is resumed by this process, so it bills what this one's environment says.
+	billing := billingCheck{source: runtime, in: a.in, out: a.out, now: systemClock{}.Now(), yes: a.yes}
+	if err := billing.run(ctx); err != nil {
+		return fmt.Errorf("the answer was not sent: %w", err)
+	}
+
+	return engine.New(engine.Config{Store: log, Runtime: runtime}).Answer(ctx, *r)
 }
 
 // handOver hands r to the process that has the log open and waits until the log says what became of it. It returns
@@ -296,8 +323,12 @@ func (a *answerer) handOver(ctx context.Context, r *core.AnswerRequest) (settled
 		alive, aliveErr := a.inUse(a.dir)
 
 		done, given, err := a.outcome(r)
-		if done || err != nil {
+
+		switch {
+		case done:
 			return true, err
+		case err != nil:
+			return true, a.takeBack(r, err)
 		}
 
 		if !alive && aliveErr == nil {
@@ -324,13 +355,43 @@ func (a *answerer) handOver(ctx context.Context, r *core.AnswerRequest) (settled
 			err = fmt.Errorf("the running muster did not send the answer within %s", answerPatience)
 		}
 
-		if mine, werr := a.box.Withdraw(r.ID); werr != nil || !mine {
-			return true, errors.Join(fmt.Errorf("%w, but it has the answer and may still send it: look at muster status", err), werr)
-		}
-
-		return true, fmt.Errorf("%w, the answer was not sent", err)
+		return true, a.takeBack(r, err)
 	}
 }
+
+// takeBack withdraws r, as the wait for its outcome ended with err, and returns err with what that means for r.
+func (a *answerer) takeBack(r *core.AnswerRequest, err error) error {
+	if mine, werr := a.box.Withdraw(r.ID); werr != nil || !mine {
+		return errors.Join(fmt.Errorf("%w, but the running muster has the answer and may still send it: look at muster status", err), werr)
+	}
+
+	return fmt.Errorf("%w, the answer was not sent", err)
+}
+
+// cleanedError is an error whose message is safe to print on a terminal. It may hold text of a worker.
+type cleanedError struct{ err error }
+
+// cleanError returns err with a message that is safe to print, or nil when err is nil.
+func cleanError(err error) error {
+	if err == nil {
+		return nil
+	}
+
+	return &cleanedError{err: err}
+}
+
+// Error returns the message without control characters, in its own lines.
+func (e *cleanedError) Error() string {
+	lines := strings.Split(e.err.Error(), "\n")
+	for i := range lines {
+		lines[i] = cleanText(lines[i])
+	}
+
+	return strings.Join(lines, "\n")
+}
+
+// Unwrap returns the error as it was.
+func (e *cleanedError) Unwrap() error { return e.err }
 
 // outcome looks in the log for what became of r. done is true when it is settled; err is nil then if the worker got the
 // answer. given is the session id of the worker once the answer was recorded.

@@ -278,6 +278,35 @@ func TestReduce_AttentionEvents(t *testing.T) {
 	assert.Len(t, open.Attention, 1, "the input is not changed")
 }
 
+// What a prompt asks can show up after the prompt did.
+func TestReduce_AttentionNamed(t *testing.T) {
+	item := AttentionOpened{Kind: AttentionPermission, Issue: 1, Worker: "aaaa0001", Since: askedTime}
+	open := withItem(asking(BlockedOnPermission, ""), item)
+	observe := func(s State, on BlockedOn, at time.Time) State {
+		raw, err := json.Marshal(WorkerObserved{Issue: 1, ID: "aaaa0001", State: WorkerBlocked, BlockedOn: on, AskedAt: at, Ask: "ls"})
+		require.NoError(t, err)
+
+		s, _, err = Reduce(s, event(9, EventWorkerObserved, finishTime, string(raw)))
+		require.NoError(t, err)
+
+		return s
+	}
+
+	s := observe(open, BlockedOnPermission, askedTime)
+	assert.Equal(t, "ls", s.Attention[0].Text)
+	assert.Empty(t, open.Attention[0].Text, "the input is not changed")
+
+	opened, resolved := AttentionChanges(&s, finishTime)
+	assert.Empty(t, opened)
+	assert.Empty(t, resolved)
+
+	s = observe(open, BlockedOnPermission, finishTime)
+	assert.Empty(t, s.Attention[0].Text, "a later prompt")
+
+	s = observe(open, BlockedOnDialog, askedTime)
+	assert.Empty(t, s.Attention[0].Text, "a dialog")
+}
+
 func TestIdle(t *testing.T) {
 	s := changeWorker(workerState(PhaseIdle), func(w *Worker) { w.Since = startTime.Add(time.Second) })
 	assert.True(t, IdleUnchecked(&s))

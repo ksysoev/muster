@@ -72,7 +72,7 @@ type AttentionOpened struct {
 	// Worker is the short id of the worker's session, empty when the item is not about a worker.
 	Worker string `json:"worker,omitempty"`
 	// Text is what the worker asks, the open pull requests as "#n", the issue's title or the error, by kind. It is empty
-	// when there is nothing to say or it is not known.
+	// when there is nothing to say or it is not known. In State.Attention it is added once it is known.
 	Text string `json:"text,omitempty"`
 	// Why says what a worker that waits for a permission is doing. It may be empty.
 	Why string `json:"why,omitempty"`
@@ -308,6 +308,24 @@ func applyAttentionOpened(s *State, e *Event) error {
 	s.Attention = append(slices.Clone(s.Attention), Attention{AttentionOpened: p, ID: e.Seq, OpenedAt: e.Time})
 
 	return nil
+}
+
+// nameAttention adds what the blocked worker w asks to its open item when that was not known as the item was opened. So
+// it stays the same item, and the next prompt is told from it also when both have the same time.
+func (s *State) nameAttention(w *Worker) {
+	if w.Phase != PhaseBlocked || w.Ask == "" {
+		return
+	}
+
+	i := slices.IndexFunc(s.Attention, func(a Attention) bool {
+		return a.Kind == AttentionKind(w.BlockedOn) && a.Issue == w.Issue && a.Worker == w.ID && a.Text == "" && a.Since.Equal(w.AskedAt)
+	})
+	if i < 0 {
+		return
+	}
+
+	s.Attention = slices.Clone(s.Attention)
+	s.Attention[i].Text = w.Ask
 }
 
 // applyAttentionResolved drops an open item.

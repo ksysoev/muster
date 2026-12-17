@@ -377,6 +377,7 @@ func applyWorkerObserved(s *State, e *Event) error {
 	}
 
 	s.setWorker(&w)
+	s.nameAttention(&w)
 
 	if p.State == WorkerEnded {
 		s.Backlog.Stale = true

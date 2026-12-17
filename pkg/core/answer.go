@@ -110,8 +110,9 @@ func CheckAnswer(s *State, r *AnswerRequest) error {
 	case w.Phase != PhaseBlocked:
 		return NewAnswerRefusedError(fmt.Sprintf("%s asks no question now, its worker is %s", ref, w.Phase))
 	case w.answered() && w.Answer.Undelivered():
-		return NewAnswerRefusedError(fmt.Sprintf("this question of %s was answered at %s, but the answer may not have reached the worker: "+
-			"claude attach %s and paste it: %s", ref, w.Answer.GivenAt.UTC().Format(time.RFC3339), w.ID, w.Answer.Text))
+		return NewAnswerRefusedError(fmt.Sprintf("this question of %s was answered at %s, but the answer may not have reached the worker "+
+			"(claude rm %s gives the worker up): claude attach %s and paste it: %s",
+			ref, w.Answer.GivenAt.UTC().Format(time.RFC3339), w.ID, w.ID, w.Answer.Text))
 	case w.answered():
 		return NewAnswerRefusedError(fmt.Sprintf("this question of %s was answered already, at %s. To add something: claude attach %s",
 			ref, w.Answer.GivenAt.UTC().Format(time.RFC3339), w.ID))

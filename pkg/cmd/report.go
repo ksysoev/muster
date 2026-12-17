@@ -92,7 +92,8 @@ func (r *reporter) answer(e *core.Event) {
 	case core.EventAnswerDelivered:
 		r.line("#%d: your answer reached worker %s", p.Issue, p.ID)
 	case core.EventAnswerFailed:
-		r.line("#%d: your answer was not delivered (%s), paste it yourself: claude attach %s", p.Issue, p.Reason, p.ID)
+		r.line("#%d: your answer was not delivered (%s), paste it yourself: claude attach %s, or give the worker up: claude rm %s",
+			p.Issue, p.Reason, p.ID, p.ID)
 	default:
 		r.line("#%d: answer refused: %s", p.Issue, p.Reason)
 	}

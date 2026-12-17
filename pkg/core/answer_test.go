@@ -148,7 +148,7 @@ func TestCheckAnswer(t *testing.T) {
 		{name: "dialog", state: asking(BlockedOnDialog, "A?"), issue: 1, want: "which a message cannot answer: claude attach aaaa0001"},
 		{name: "working", state: workerState(PhaseWorking), issue: 1, want: "asks no question now, its worker is working"},
 		{name: "answered", state: answered(finishTime), issue: 1, item: 5, want: "was answered already"},
-		{name: "answered, not delivered", state: answered(time.Time{}), issue: 1, item: 5, want: "claude attach aaaa0001 and paste it: a"},
+		{name: "answered, not delivered", state: answered(time.Time{}), issue: 1, item: 5, want: "(claude rm aaaa0001 gives the worker up): claude attach aaaa0001 and paste it: a"},
 		{name: "question not seen", state: question, issue: 1, want: "asks something you may not have seen: A?"},
 		{name: "another question", state: question, issue: 1, item: 4, want: "asks something you may not have seen: A?"},
 	}

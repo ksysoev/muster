@@ -47,7 +47,7 @@ const answerIntro = "The user's answer to your question:\n\n"
 // holds is never resumed, as claude would start a copy of it in the main checkout.
 //
 // It returns an error wrapping ErrNotAsking, and has done nothing, when the worker does anything but wait for this
-// answer. After any other error the session may be stopped; claude attach wakes it.
+// answer, and one wrapping ErrOtherCheckout when the worker belongs to another checkout than the one of r. After any other error the session may be stopped; claude attach wakes it.
 func (r *Runtime) SendMessage(ctx context.Context, cmd core.SendMessage) error { //nolint:gocritic // hugeParam: the signature is core.Runtime's
 	row, err := r.asking(ctx, &cmd)
 	if err != nil {
@@ -110,6 +110,11 @@ func (r *Runtime) asking(ctx context.Context, cmd *core.SendMessage) (*agent, er
 	row := &agents[i]
 	if !row.turnEnded() {
 		return nil, fmt.Errorf("%w: session %s is %s", ErrNotAsking, cmd.ID, strings.TrimSpace(row.State+" "+row.WaitingFor))
+	}
+
+	// Resumed from here, a session of another checkout would go on without its worktree.
+	if resolvePath(row.Cwd) != resolvePath(r.dir) && !isWithin(r.worktreePath(cmd.Worktree), row.Cwd) {
+		return nil, fmt.Errorf("%w: session %s is in %q", ErrOtherCheckout, cmd.ID, row.Cwd)
 	}
 
 	last, err := r.lastMessage(row.SessionID)

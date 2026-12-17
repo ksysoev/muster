@@ -22,7 +22,7 @@ func attentionText(item *core.Attention, s *core.State) string {
 	case core.AttentionQuestion:
 		what, action = ref+" asks"+detail(item.Text), answerCommand(item.Issue, s)+", or "+attach
 		if w := s.Workers[item.Issue]; w.Answer.Undelivered() {
-			action = attach + " and paste your answer: " + w.Answer.Text
+			action = attach + " and paste your answer, or claude rm " + item.Worker + " to give the worker up. Your answer: " + w.Answer.Text
 		}
 	case core.AttentionDialog:
 		what, action = ref+" waits in a dialog"+detail(item.Text), attach
@@ -49,14 +49,15 @@ func attentionText(item *core.Attention, s *core.State) string {
 	return cleanText(what + " — " + action)
 }
 
-// answerCommand returns the command that answers the question of the worker of issue in the run of s.
+// answerCommand returns the command that answers the question of the worker of issue in the run of s. It names the
+// repository, as a notification is read anywhere.
 func answerCommand(issue int, s *core.State) string {
 	milestone := ""
 	if s.Run.Config.Milestone != "" {
 		milestone = " --milestone " + shellQuote(s.Run.Config.Milestone)
 	}
 
-	return fmt.Sprintf(`muster answer %d%s "<your answer>"`, issue, milestone)
+	return fmt.Sprintf(`muster answer %d --repo %s%s "<your answer>"`, issue, s.Run.Config.Repo, milestone)
 }
 
 // shellQuote quotes s for a POSIX shell.

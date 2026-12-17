@@ -54,14 +54,14 @@ Below that, `muster status` lists what needs you now, with its age and what to d
 ```
 attention: 2
   1h05m  #20 needs triage: Old follow-up — triage it, with /review-issues or by hand, and remove the label needs-triage; it is not started before
-  12m  #7 asks: Keep the old flag? — muster answer 7 "<your answer>", or claude attach 1a2b3c4d
+  12m  #7 asks: Keep the old flag? — muster answer 7 --repo owner/repo "<your answer>", or claude attach 1a2b3c4d
 ```
 
 ```sh
-muster answer <issue> [text] [--milestone <title or number>] [--repo owner/repo]
+muster answer <issue> [text] [--milestone <title or number>] [--repo owner/repo] [--yes]
 ```
 
-`muster answer` sends your answer to the worker that asked a question. Without a text it reads standard input. While `muster run` is going it hands the answer to that process; otherwise it sends the answer itself, from a local clone of the repository. A question is answered once. An answer that cannot be delivered is recorded, and muster prints the text to paste after `claude attach <id>`. Permission prompts and dialogs are refused: muster never answers those.
+`muster answer` sends your answer to the worker that asked a question. Without a text it reads standard input. While `muster run` is going it hands the answer to that process; otherwise it sends the answer itself, from a local clone of the repository. A question is answered once. An answer that cannot be delivered is recorded, and muster prints the text to paste after `claude attach <id>`. Until you paste it the worker keeps its place in the run; `claude rm <id>` gives the worker up instead. When this command sends the answer itself and the worker would bill an API key, it asks first, like `muster run`; an answer read from standard input needs `--yes` then. Permission prompts and dialogs are refused: muster never answers those.
 
 ## What needs you
 
@@ -79,7 +79,7 @@ To be told elsewhere, set `notify_command` in the config file (or `MUSTER_NOTIFY
 notify_command: /usr/local/bin/notify-me --title muster
 ```
 
-It is a program and its arguments, separated by spaces, and gets the message as one more argument, once for everything that needs you. No shell is involved, so quotes and variables mean nothing: put anything longer in a script. A command that fails or takes longer than 10 seconds is logged and changes nothing in the run.
+It is a program and its arguments, separated by spaces, and gets the message as one more argument, once for everything that needs you. No shell is involved, so quotes and variables mean nothing: put anything longer in a script. A command that fails or takes longer than 10 seconds is logged and changes nothing in the run. When the run ends, muster sends what is left first, but gives up after a command that hangs, and 10 seconds after Ctrl-C.
 
 ## Development
 

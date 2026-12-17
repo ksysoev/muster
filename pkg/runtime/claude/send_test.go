@@ -3,6 +3,8 @@ package claude
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +27,9 @@ func TestRuntime_SendMessage(t *testing.T) {
 		working    = `"state":"working","pid":2,"cwd":"%DIR%/.claude/worktrees/issue-7"`
 		stopped    = `"state":"done","cwd":"%DIR%"`
 		stoppedToo = `"state":"stopped","cwd":"%DIR%"`
+		subdir     = `"state":"done","pid":1,"cwd":"%DIR%/.claude/worktrees/issue-7/pkg"`
+		otherClone = `"state":"done","pid":1,"cwd":"/elsewhere/repo/.claude/worktrees/issue-7"`
+		otherTree  = `"state":"done","pid":1,"cwd":"%DIR%/.claude/worktrees/issue-70"`
 		elsewhere  = `"state":"working","pid":2,"cwd":"%DIR%"`
 		oops       = "oops"
 	)
@@ -53,6 +58,7 @@ func TestRuntime_SendMessage(t *testing.T) {
 			name: "everything takes a moment", transcript: question, stop: ok, resume: woke,
 			rows: []string{asking, asking, stopped, oops, stopped, working},
 		},
+		{name: "below its worktree", transcript: question, rows: []string{subdir, stopped, working}, stop: ok, resume: woke},
 		{name: "has no process", transcript: question, rows: []string{stopped, working}, resume: woke},
 		{name: "stopped before", transcript: question, rows: []string{stoppedToo, working}, resume: woke},
 		{
@@ -66,6 +72,8 @@ func TestRuntime_SendMessage(t *testing.T) {
 		{name: "working", transcript: question, rows: []string{working}, wantErr: ErrNotAsking},
 		{name: "idle", transcript: plain, rows: []string{asking}, wantErr: ErrNotAsking},
 		{name: "another question", transcript: later, rows: []string{asking}, wantErr: ErrNotAsking},
+		{name: "another checkout", transcript: question, rows: []string{otherClone}, wantErr: ErrOtherCheckout},
+		{name: "another worktree", transcript: question, rows: []string{otherTree}, wantErr: ErrOtherCheckout},
 		{name: "gone", transcript: question, rows: []string{""}, wantErr: ErrNotAsking},
 		{name: "no list", transcript: question, rows: []string{oops}, wantErr: ErrAgentList},
 
@@ -193,6 +201,39 @@ func TestRuntime_ObserveWorkers_SubagentPrompts(t *testing.T) {
 	assert.True(t, w.Changed(&second), "the second prompt is another one")
 }
 
+// The job state can be there a moment before it says what is needed. Only a shell command is described in the meantime, as
+// the words are the same then.
+func TestRuntime_ObserveWorkers_NeedsLate(t *testing.T) {
+	const write = `approve Write: {"file_path":"/x"}`
+
+	tests := []struct {
+		name  string
+		tool  string
+		state string
+		want  string
+	}{
+		{name: "command", tool: `"name":"Bash","input":{"command":"ls"}`, state: `{}`, want: "approve Bash: ls"},
+		{name: "other tool", tool: `"name":"Write","input":{"file_path":"/x"}`, state: `{"needs":""}`},
+		{name: "other tool, no job state", tool: `"name":"Write","input":{"file_path":"/x"}`, want: write},
+		{name: "other tool, broken job state", tool: `"name":"Write","input":{"file_path":"/x"}`, state: `{`, want: write},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, runner := newTestRuntime(t)
+			writeFile(t, `{"type":"assistant","timestamp":"2026-12-17T10:00:00Z","message":{"content":[{"type":"tool_use",`+tt.tool+`}]}}`,
+				r.configDir, "projects", "p", "sid-7.jsonl")
+
+			if tt.state != "" {
+				writeFile(t, tt.state, r.jobDir("aaaa0007"), "state.json")
+			}
+
+			got := observeOne(t, r, runner, &core.Worker{}, `"state":"blocked","waitingFor":"permission prompt","pid":1`)
+			assert.Equal(t, tt.want, got.Ask)
+		})
+	}
+}
+
 func TestRuntime_ObserveWorkers_Why(t *testing.T) {
 	tests := []struct {
 		notes map[string]string
@@ -233,6 +274,19 @@ func TestRuntime_ObserveWorkers_StoppedForAnswer(t *testing.T) {
 	got := observeOne(t, r, runner, &core.Worker{Answer: answer}, stopped)
 	assert.Equal(t, core.WorkerBlocked, got.State)
 	assert.Equal(t, "A or B?", got.Ask)
+
+	// Its transcript cannot be read for a moment: that is no end.
+	transcript := filepath.Join(r.configDir, "projects", "p", "sid-7.jsonl")
+	require.NoError(t, os.Rename(transcript, transcript+".away"))
+	require.NoError(t, os.Mkdir(transcript, 0o700))
+	runner.EXPECT().Run(mock.Anything, r.dir, listArgs).
+		Return(Output{Stdout: []byte(`[{"id":"aaaa0007","sessionId":"sid-7","kind":"background","state":"stopped"}]`)}, nil).Once()
+
+	obs, err := r.ObserveWorkers(t.Context(), []core.Worker{{Issue: 7, ID: "aaaa0007", Answer: answer}})
+	require.Error(t, err)
+	assert.Empty(t, obs)
+	require.NoError(t, os.Remove(transcript))
+	require.NoError(t, os.Rename(transcript+".away", transcript))
 
 	got = observeOne(t, r, runner, &core.Worker{}, stopped)
 	assert.Equal(t, core.WorkerEnded, got.State, "stopped by the user")

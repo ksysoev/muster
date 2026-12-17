@@ -195,6 +195,10 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 		return err
 	}
 
+	// Closed after the log, so that sending what is left keeps no other muster from the run.
+	notify := newNotifier(cfg.NotifyCommand)
+	defer func() { notify.close(ctx) }()
+
 	// The log is opened before the checks, so that a second muster on the same run fails at once.
 	runDir := store.RunDir(stateHome, cfg.Repo, cfg.Milestone)
 
@@ -228,9 +232,6 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 	if err := billing.run(ctx); err != nil {
 		return notStarted(ctx, err)
 	}
-
-	notify := newNotifier(cfg.NotifyCommand)
-	defer notify.close()
 
 	report := &reporter{w: cmd.OutOrStdout(), notifier: notify}
 

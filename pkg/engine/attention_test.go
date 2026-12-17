@@ -256,6 +256,12 @@ func TestEngine_Run_Attention(t *testing.T) {
 			want: []string{"+permission", "-permission", "+permission", "-permission"},
 		},
 		{
+			name: "prompt whose text shows up late, then another one at the same time",
+			looks: join(sees(1, asks(core.BlockedOnPermission, "")), sees(2, asks(core.BlockedOnPermission, "approve Bash: ls")),
+				sees(1, asks(core.BlockedOnPermission, "approve Bash: rm x"))),
+			want: []string{"+permission", "-permission", "+permission", "-permission"},
+		},
+		{
 			name: "question, resolved by the result", looks: sees(30, asks(core.BlockedOnQuestion, "A or B?")),
 			want: []string{"+question", "-question"},
 		},
@@ -517,6 +523,10 @@ func TestEngine_Answer(t *testing.T) {
 		{name: "finished, which the run reports", before: question, item: true, wantErr: "reached its end"},
 		{
 			name: "gone", before: question, now: sees(1, core.WorkerObserved{State: core.WorkerEnded, EndState: core.EndGone}), item: true,
+			wantErr: "not listed right now, try again",
+		},
+		{
+			name: "stopped", before: question, now: sees(1, core.WorkerObserved{State: core.WorkerEnded, EndState: core.EndStopped}), item: true,
 			wantErr: "reached its end",
 		},
 		{name: "state unreadable", before: question, now: fails(1), item: true, wantErr: "no login"},

@@ -76,7 +76,7 @@ func TestAnswer_WhileRunning(t *testing.T) {
 
 	go func() { ended <- w.muster(ctx, &out, "--config", config) }()
 
-	asked := `#7 asks: A or B? — muster answer 7 "<your answer>", or claude attach aaaa0007` + "\n"
+	asked := `#7 asks: A or B? — muster answer 7 --repo o/repo "<your answer>", or claude attach aaaa0007` + "\n"
 
 	require.Eventually(t, func() bool { return strings.Contains(out.String(), asked) }, 20*time.Second, 5*time.Millisecond)
 
@@ -128,20 +128,75 @@ func TestAnswer_WithoutRun(t *testing.T) {
 func TestAnswer_NotDelivered(t *testing.T) {
 	w := newWorld(t)
 	w.write(t, "A or B?", w.bin, "ask-7")
-	w.write(t, "no", w.bin, "refuse-resume")
+	w.write(t, "\x1b[2Jno", w.bin, "refuse-resume")
 	w.interruptedRun(t, "#7 asks: A or B?")
 
 	out, err := answerCmd(t.Context(), "", "7", "Use A")
 	require.ErrorContains(t, err, "the answer was not delivered to worker aaaa0007: ")
-	require.ErrorContains(t, err, "(exit 1): no")
-	assert.Equal(t, "The answer to #7 is recorded but was not delivered. Open the worker and paste it:\n\n  claude attach aaaa0007\n\nUse A\n", out)
+	require.ErrorContains(t, err, "(exit 1): [2Jno")
+	assert.NotContains(t, err.Error(), "\x1b")
+	assert.Equal(t, "The answer to #7 is recorded but was not delivered. Open the worker and paste it:\n\n  claude attach aaaa0007\n\n"+
+		"Or give the worker up, with claude rm aaaa0007. Until then it keeps its place in the run.\n\nUse A\n", out)
 
 	status, err := statusCmd(t)
 	require.NoError(t, err)
-	assert.Contains(t, status, "#7 asks: A or B? — claude attach aaaa0007 and paste your answer: Use A\n")
+	assert.Contains(t, status, "#7 asks: A or B? — claude attach aaaa0007 and paste your answer, or claude rm aaaa0007 to give the worker up. Your answer: Use A\n")
 
 	_, err = answerCmd(t.Context(), "", "7", "Use B")
 	require.ErrorContains(t, err, "and paste it: Use A")
+}
+
+// A worker that this command wakes bills what the environment of this command says.
+func TestAnswer_Billing(t *testing.T) {
+	const key = "would bill an API key"
+
+	tests := []struct {
+		name    string
+		in      string
+		wantErr string
+		args    []string
+	}{
+		{name: "declined", in: "n\n", args: []string{"7", "Use A"}, wantErr: key},
+		{name: "cannot ask", in: "Use A", args: []string{"7"}, wantErr: "pass --yes"},
+		{name: "cannot ask, dash", in: "Use A", args: []string{"7", "-"}, wantErr: "you cannot be asked"},
+		{name: "accepted", in: "y\n", args: []string{"7", "Use A"}},
+		{name: "accepted before", in: "Use A", args: []string{"7", "--yes"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.write(t, "A or B?", w.bin, "ask-7")
+			w.interruptedRun(t, "#7 asks: A or B?")
+			t.Setenv("ANTHROPIC_API_KEY", "k")
+
+			_, err := answerCmd(t.Context(), tt.in, tt.args...)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				assert.Equal(t, "The user's answer to your question:\n\nUse A", w.answered(t))
+
+				return
+			}
+
+			require.ErrorContains(t, err, tt.wantErr)
+			assert.Empty(t, w.calls(t, "stop "))
+
+			// Nothing is recorded, so the question can still be answered.
+			_, err = answerCmd(t.Context(), "", "7", "Use A", "--yes")
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestCleanError(t *testing.T) {
+	require.NoError(t, cleanError(nil))
+
+	err := cleanError(core.NewAnswerRefusedError("asks: \x1b[2JA\tor\x07 B?\nRun it again"))
+	require.EqualError(t, err, "asks: [2JA or B?\nRun it again")
+
+	var refused *core.AnswerRefusedError
+
+	require.ErrorAs(t, err, &refused)
 }
 
 // Nothing that muster does answers a permission prompt.
@@ -269,6 +324,7 @@ func TestAnswerer_HandOver(t *testing.T) {
 		gone     bool // the other process
 		canceled bool
 		late     bool
+		broken   bool // the log
 		settled  bool
 	}{
 		{
@@ -308,6 +364,8 @@ func TestAnswerer_HandOver(t *testing.T) {
 		},
 		{name: "interrupted", canceled: true, settled: true, wantErr: "interrupted, the answer was not sent"},
 		{name: "interrupted too late", canceled: true, taken: true, settled: true, wantErr: "may still send it"},
+		{name: "log unreadable", broken: true, settled: true, wantErr: "the answer was not sent"},
+		{name: "log unreadable, answer taken", broken: true, taken: true, settled: true, wantErr: "may still send it"},
 		{name: "not taken in time", late: true, settled: true, wantErr: "did not send the answer within 1ms"},
 	}
 
@@ -337,6 +395,10 @@ func TestAnswerer_HandOver(t *testing.T) {
 
 				if tt.events != nil {
 					tt.events(t, log)
+				}
+
+				if tt.broken {
+					require.NoError(t, os.WriteFile(filepath.Join(a.dir, store.LogFile), []byte("x\nx\n"), 0o600))
 				}
 
 				if tt.canceled {
