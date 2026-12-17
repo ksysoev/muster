@@ -16,9 +16,9 @@ const maxQuotedLine = 200
 // The first line of a result, as the implement-issue skill describes it. A model writes it, so what is not needed to
 // understand it may differ.
 var (
-	prOpenPattern = regexp.MustCompile(`^status: pr-open\s+(\S+)(.*)$`)
+	prOpenPattern = regexp.MustCompile(`^[*_#\s]*status:\s*pr-open\b.*?(https?://[^\s<>()\[\],*]+)(.*)$`)
 	ciPattern     = regexp.MustCompile(`(?:^|\W)ci=(\w+)`)
-	endedPattern  = regexp.MustCompile(`^status: (stopped|failed)(?:\s+(.*))?$`)
+	endedPattern  = regexp.MustCompile(`^[*_#\s]*status:\s*(stopped|failed)\b[\s:,.–—-]*(.*)$`)
 )
 
 // parseResult reads the result of a worker from the first line of data. It returns false when data is blank: the file

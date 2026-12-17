@@ -29,7 +29,7 @@ func (r *reporter) event(e core.Event, s *core.State) { //nolint:gocritic // hug
 		}
 
 		r.line("Run finished: %s", s.Run.FinishReason)
-	case core.EventWorkerStarted, core.EventWorkerStartFailed, core.EventWorkerObserved, core.EventWorkerFinished:
+	case core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerStartFailed, core.EventWorkerObserved, core.EventWorkerFinished:
 		var p struct {
 			Kind   core.StartFailure `json:"kind"`
 			Reason string            `json:"reason"`
@@ -60,7 +60,12 @@ func (r *reporter) resumed(s *core.State) {
 	r.line("Resuming the run started at %s", formatTime(s.Run.StartedAt))
 
 	for _, issue := range slices.Sorted(maps.Keys(s.Workers)) {
-		if w := s.Workers[issue]; w.Active() && w.ID != "" {
+		w := s.Workers[issue]
+		if w.Phase == core.PhaseStarting {
+			r.line("#%d was being started, looking for its session (up to 2 minutes)", w.Issue)
+		}
+
+		if w.Active() && w.ID != "" {
 			r.line("#%d already has session %s (%s), look in with: claude attach %s", w.Issue, w.Name, w.ID, w.ID)
 
 			// Only changes are events, so a worker that waits already would not be mentioned again.
@@ -74,6 +79,8 @@ func (r *reporter) resumed(s *core.State) {
 // worker prints where w is now.
 func (r *reporter) worker(w *core.Worker) {
 	switch w.Phase {
+	case core.PhaseStarting:
+		r.line("#%d starting, this can take a minute", w.Issue)
 	case core.PhaseStarted:
 		r.line("#%d started: session %s (%s) in .claude/worktrees/%s, look in with: claude attach %s",
 			w.Issue, w.Name, w.ID, w.Worktree, w.ID)
@@ -88,7 +95,7 @@ func (r *reporter) worker(w *core.Worker) {
 	case core.PhaseWorking:
 		r.line("#%d working", w.Issue)
 	case core.PhaseIdle:
-		r.line("#%d idle with no result yet, it may wait for a background job: claude attach %s", w.Issue, w.ID)
+		r.line("#%d idle with no result yet, it may wait for a background job or for you: claude attach %s", w.Issue, w.ID)
 	case core.PhaseBlocked:
 		r.line("#%d %s: claude attach %s", w.Issue, blockedText(w.BlockedOn), w.ID)
 	case core.PhaseEnded:
@@ -108,7 +115,7 @@ func (r *reporter) worker(w *core.Worker) {
 // result prints the result w reported.
 func (r *reporter) result(w *core.Worker) {
 	if w.Result.Status != core.ResultPROpen {
-		r.line("#%d %s: %s: claude attach %s", w.Issue, w.Result.Status, w.Result.Reason, w.ID)
+		r.line("#%d %s: %s — claude attach %s", w.Issue, w.Result.Status, w.Result.Reason, w.ID)
 
 		return
 	}

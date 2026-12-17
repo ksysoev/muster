@@ -76,7 +76,13 @@ func mainCheckout(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("%s is a bare repository", dir)
 	}
 
-	return dir, nil
+	// Here too the entry can be a git directory. git then names the checkout, or fails when it does not know it.
+	top, err := gitOutput(ctx, "-C", dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", fmt.Errorf("cannot find the main checkout, run muster from there: %w", err)
+	}
+
+	return strings.TrimSuffix(top, "\n"), nil
 }
 
 // hasRemote reports whether remotes, the output of git remote -v, has a URL of repo on GitHub.

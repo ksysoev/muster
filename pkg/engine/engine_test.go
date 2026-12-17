@@ -316,10 +316,10 @@ func TestEngine_Run_InterruptAndResume(t *testing.T) {
 	assert.Equal(t, core.PhaseWorking, f.state.Workers[7].Phase)
 	closeLog()
 
-	// The second run watches the same session: StartWorker is not expected.
+	// The second run watches the same session: StartWorker is not expected, and neither is a read of the backlog,
+	// so that the result is reported also when GitHub cannot be reached.
 	log, closeLog = openLog(t, dir)
 	f = newFixture(t, log)
-	f.backlog(7, 8)
 	f.observes(7, nil, state(core.WorkerWorking))
 	f.observes(7, nil, finished(7, core.ResultStopped))
 
@@ -425,7 +425,6 @@ func TestEngine_Run_ResumeAfterCrashDuringStart(t *testing.T) {
 
 	t.Run("session found", func(t *testing.T) {
 		f := newFixture(t, crashed(t))
-		f.backlog(7, 8)
 		f.runtime.EXPECT().FindWorker(mock.Anything, want).Return(ref, true, nil).Once()
 		f.observes(7, nil, finished(7, core.ResultPROpen))
 
@@ -500,7 +499,6 @@ func TestEngine_Run_StartUnknown(t *testing.T) {
 	assert.Equal(t, []core.EventType{core.EventRunStarted, core.EventWorkerStarting, core.EventRunFinished}, f.types())
 
 	f = newFixture(t, s)
-	f.backlog(7, 8)
 	f.runtime.EXPECT().FindWorker(mock.Anything, mock.MatchedBy(func(cmd core.FindWorker) bool { return cmd.Issue == 7 })).
 		Return(core.WorkerRef{ID: testID}, true, nil).Once()
 	f.observes(7, nil, finished(7, core.ResultPROpen))

@@ -197,7 +197,7 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 	runtime := claude.New(claude.ExecRunner{}, dir, configDir)
 
 	if err := preflight(ctx, tracker, runtime); err != nil {
-		return err
+		return notStarted(ctx, err)
 	}
 
 	billing := billingCheck{
@@ -205,7 +205,7 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 		yes: yes, newRun: !state.Run.Started,
 	}
 	if err := billing.run(ctx); err != nil {
-		return err
+		return notStarted(ctx, err)
 	}
 
 	report := reporter{w: cmd.OutOrStdout()}
@@ -213,6 +213,18 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 	return engine.New(engine.Config{
 		Store: log, Tracker: tracker, Runtime: runtime, OnEvent: report.event, PollInterval: pollInterval,
 	}).Run(ctx, cfg.core())
+}
+
+// errInterrupted is returned when the user interrupts the checks before a run.
+var errInterrupted = errors.New("interrupted, nothing was started")
+
+// notStarted returns err, or errInterrupted when ctx is canceled: checks that were cut short say nothing then.
+func notStarted(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return errInterrupted
+	}
+
+	return err
 }
 
 // authChecker checks the login to the tracker.

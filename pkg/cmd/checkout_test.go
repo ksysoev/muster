@@ -22,6 +22,7 @@ func TestFindCheckout(t *testing.T) {
 	git(t, main, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "--allow-empty", "-m", "x")
 
 	linked := filepath.Join(t.TempDir(), "linked")
+
 	git(t, main, "worktree", "add", "--quiet", linked)
 
 	sub := filepath.Join(main, "sub")
@@ -85,6 +86,17 @@ func TestFindCheckout_GitDirElsewhere(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, checkout, got)
+
+	// From a linked worktree git only names the git directory, which is no place to start workers in.
+	linked := filepath.Join(parent, "linked")
+
+	git(t, checkout, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "--allow-empty", "-m", "x")
+	git(t, checkout, "worktree", "add", "--quiet", linked)
+	t.Chdir(linked)
+
+	_, err = findCheckout(t.Context(), "o/r")
+
+	require.ErrorContains(t, err, "cannot find the main checkout, run muster from there")
 }
 
 func TestHasRemote(t *testing.T) {

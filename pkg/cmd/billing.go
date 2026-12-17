@@ -54,6 +54,8 @@ func (b *billingCheck) run(ctx context.Context) error {
 	case !auth.LoggedIn || auth.LoginExpiresAt.IsZero():
 	case !auth.LoginExpiresAt.After(b.now) && len(keys) == 0:
 		return fmt.Errorf("the Claude Code login expired at %s: run `claude auth login`", formatTime(auth.LoginExpiresAt))
+	case !auth.LoginExpiresAt.After(b.now):
+		b.warn("the Claude Code login expired at %s, run `claude auth login` to renew it", formatTime(auth.LoginExpiresAt))
 	case !auth.LoginExpiresAt.After(b.now.Add(loginWarning)):
 		b.warn("the Claude Code login expires at %s, run `claude auth login` to renew it: workers that use it stop then",
 			formatTime(auth.LoginExpiresAt))

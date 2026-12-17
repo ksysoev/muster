@@ -67,7 +67,7 @@ func TestBillingCheck(t *testing.T) {
 			wantErr: "the Claude Code login expired at 2026-12-17T10:00:00Z: run `claude auth login`",
 		},
 		{
-			name: "login expired, with a key", yes: true, want: []string{"login expires at 2026-12-17T10:00:00Z", "would bill an API key"},
+			name: "login expired, with a key", yes: true, want: []string{"login expired at 2026-12-17T10:00:00Z", "would bill an API key"},
 			source: fakeBilling{auth: claude.Auth{LoggedIn: true, LoginExpiresAt: now}, keys: key},
 		},
 		{
@@ -121,4 +121,15 @@ func TestBillingCheck_Canceled(t *testing.T) {
 	check := billingCheck{source: &fakeBilling{keys: []string{"a key"}}, in: in, out: io.Discard}
 
 	require.ErrorIs(t, check.run(ctx), context.Canceled)
+}
+
+// What a check says once it was cut short is noise, such as "failed to run claude: context canceled".
+func TestNotStarted(t *testing.T) {
+	err := errors.New("no skill")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	require.ErrorIs(t, notStarted(ctx, err), err)
+
+	cancel()
+	require.ErrorIs(t, notStarted(ctx, err), errInterrupted)
 }

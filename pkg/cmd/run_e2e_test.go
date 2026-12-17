@@ -199,7 +199,7 @@ func TestRun_EndToEnd(t *testing.T) {
 	out.Reset()
 
 	require.NoError(t, w.muster(t.Context(), &out))
-	assert.Contains(t, out.String(), "#8 stopped: needs a decision: claude attach aaaa0008\nRun finished: done\n")
+	assert.Contains(t, out.String(), "#8 stopped: needs a decision — claude attach aaaa0008\nRun finished: done\n")
 	assert.Len(t, w.starts(t), 2)
 
 	// Fourth run: every issue had its worker.
@@ -220,7 +220,7 @@ func TestRun_WorktreeLeftBehind(t *testing.T) {
 
 	require.NoError(t, w.muster(t.Context(), &out))
 	assert.Regexp(t, `#7 not started: worktree \S+/issue-7 already exists, left from an earlier run\? muster leaves it alone`, out.String())
-	assert.Contains(t, out.String(), "#8 failed: no network: claude attach aaaa0008\n")
+	assert.Contains(t, out.String(), "#8 failed: no network — claude attach aaaa0008\n")
 	assert.FileExists(t, kept)
 	assert.Len(t, w.starts(t), 1)
 }

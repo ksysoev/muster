@@ -32,7 +32,10 @@ func TestReporter(t *testing.T) {
 		state core.State
 	}{
 		{name: "nothing to say", typ: core.EventBacklogObserved},
-		{name: "starting", typ: core.EventWorkerStarting, state: worker(func(w *core.Worker) { w.Phase = core.PhaseStarting })},
+		{
+			name: "starting", typ: core.EventWorkerStarting, state: worker(func(w *core.Worker) { w.Phase = core.PhaseStarting }),
+			want: "#7 starting, this can take a minute\n",
+		},
 		{
 			name: "started", typ: core.EventWorkerStarted, state: worker(func(w *core.Worker) { w.Phase = core.PhaseStarted }),
 			want: "#7 started: session r-7 (aaaa0007) in .claude/worktrees/issue-7, look in with: claude attach aaaa0007\n",
@@ -57,7 +60,7 @@ func TestReporter(t *testing.T) {
 		},
 		{
 			name: "idle", typ: core.EventWorkerObserved, state: worker(func(w *core.Worker) { w.Phase = core.PhaseIdle }),
-			want: "#7 idle with no result yet, it may wait for a background job: claude attach aaaa0007\n",
+			want: "#7 idle with no result yet, it may wait for a background job or for you: claude attach aaaa0007\n",
 		},
 		{
 			name: "permission", typ: core.EventWorkerObserved, state: blocked(core.BlockedOnPermission),
@@ -93,7 +96,7 @@ func TestReporter(t *testing.T) {
 		{
 			name: "failed, with control characters", typ: core.EventWorkerFinished,
 			state: finished(core.WorkerFinished{Status: core.ResultFailed, Reason: "bad\x1b[2J\nthing"}),
-			want:  "#7 failed: bad[2J thing: claude attach aaaa0007\n",
+			want:  "#7 failed: bad[2J thing — claude attach aaaa0007\n",
 		},
 		{
 			name: "resumed", typ: core.EventRunResumed,
@@ -105,7 +108,8 @@ func TestReporter(t *testing.T) {
 				},
 			},
 			want: "Resuming the run started at 2026-12-17T10:00:00Z\n#7 already has session r-7 (a), look in with: claude attach a\n" +
-				"#7 idle with no result yet, it may wait for a background job: claude attach a\n",
+				"#7 idle with no result yet, it may wait for a background job or for you: claude attach a\n" +
+				"#9 was being started, looking for its session (up to 2 minutes)\n",
 		},
 		{
 			name: "resumed with workers that wait", typ: core.EventRunResumed,

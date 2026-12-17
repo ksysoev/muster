@@ -20,10 +20,10 @@ func main() {
 }
 
 // runApp initializes and executes the primary command for the application and manages lifecycle signals gracefully.
-// It listens for termination signals (SIGINT, SIGTERM) to clean up the application state before exiting.
+// It listens for termination signals (SIGINT, SIGTERM and the SIGHUP of a closed terminal) to clean up the application state before exiting.
 // Returns 1 if command execution fails due to an error; otherwise, returns 0 for successful execution.
 func runApp() int {
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
 
 	// After the first signal the default handling is back, so a second Ctrl-C ends muster at once.

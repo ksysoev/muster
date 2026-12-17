@@ -121,16 +121,19 @@ func (e *Engine) work(ctx context.Context, cfg *core.RunConfig) error {
 		return err
 	}
 
-	if err := observe.Backlog(ctx, e.cfg.Tracker, e.cfg.Store, cfg.Repo, cfg.Milestone); err != nil {
-		return err
-	}
+	// With a worker to watch no issue is chosen, so its result is not held up by a backlog that cannot be read.
+	if len(e.activeWorkers()) == 0 {
+		if err := observe.Backlog(ctx, e.cfg.Tracker, e.cfg.Store, cfg.Repo, cfg.Milestone); err != nil {
+			return err
+		}
 
-	if err := e.sync(ctx); err != nil {
-		return err
-	}
+		if err := e.sync(ctx); err != nil {
+			return err
+		}
 
-	if err := e.execute(ctx); err != nil {
-		return err
+		if err := e.execute(ctx); err != nil {
+			return err
+		}
 	}
 
 	ticker := time.NewTicker(e.cfg.PollInterval)
@@ -304,15 +307,7 @@ func (e *Engine) finish(ctx context.Context, reason string) error {
 // An end is recorded only when two looks in a row find it: a session can be missing from the list right after its start
 // or while Claude's daemon restarts, and an issue whose worker ended is never started again.
 func (e *Engine) observeWorkers(ctx context.Context) error {
-	var active []core.Worker
-
-	for _, issue := range slices.Sorted(maps.Keys(e.state.Workers)) {
-		if w := e.state.Workers[issue]; w.Active() {
-			active = append(active, w)
-		}
-	}
-
-	observations, err := e.cfg.Runtime.ObserveWorkers(ctx, active)
+	observations, err := e.cfg.Runtime.ObserveWorkers(ctx, e.activeWorkers())
 
 	if err != nil && !e.unreadable && ctx.Err() == nil {
 		slog.Warn("Failed to read the workers, trying again", slog.Any("error", err))
@@ -350,6 +345,19 @@ func (e *Engine) observeWorkers(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// activeWorkers returns the workers that have not reached their end, by issue number.
+func (e *Engine) activeWorkers() []core.Worker {
+	var active []core.Worker
+
+	for _, issue := range slices.Sorted(maps.Keys(e.state.Workers)) {
+		if w := e.state.Workers[issue]; w.Active() {
+			active = append(active, w)
+		}
+	}
+
+	return active
 }
 
 // refusal returns an error when the run ended because the runtime refused to start a worker, otherwise nil.

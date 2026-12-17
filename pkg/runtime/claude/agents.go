@@ -10,7 +10,7 @@ import (
 )
 
 // ErrAgentList is wrapped by the error for a session list that cannot be read.
-var ErrAgentList = errors.New("unexpected output of claude agents --json")
+var ErrAgentList = errors.New("unexpected output of claude agents --json (try updating Claude Code)")
 
 // listTimeout limits the calls that only read.
 const listTimeout = 30 * time.Second

@@ -323,6 +323,14 @@ func TestParseResult(t *testing.T) {
 			want: core.WorkerFinished{Status: core.ResultPROpen, PRURL: "https://x/1"},
 		},
 		{
+			name: "pr-open with punctuation", data: "**status: pr-open: <https://x/1>, ci=green**",
+			want: core.WorkerFinished{Status: core.ResultPROpen, PRURL: "https://x/1", CI: "green"},
+		},
+		{
+			name: "stopped with punctuation", data: "status: stopped: too big",
+			want: core.WorkerFinished{Status: core.ResultStopped, Reason: "too big"},
+		},
+		{
 			name: "stopped without a reason", data: "status: stopped\nmore",
 			want: core.WorkerFinished{Status: core.ResultStopped, Reason: "no reason given"},
 		},

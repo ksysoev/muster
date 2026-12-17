@@ -72,10 +72,6 @@ func decide(s *State) ([]Command, error) {
 		}
 	}
 
-	if !s.Backlog.Observed {
-		return nil, nil
-	}
-
 	for issue := range s.Workers {
 		if w := s.Workers[issue]; w.Active() {
 			return nil, nil
@@ -84,6 +80,10 @@ func decide(s *State) ([]Command, error) {
 
 	if s.Run.Settled {
 		return finishCommand(ReasonDone)
+	}
+
+	if !s.Backlog.Observed {
+		return nil, nil
 	}
 
 	issue, ok := nextIssue(s)
