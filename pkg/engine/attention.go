@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/ksysoev/muster/pkg/core"
@@ -68,6 +69,11 @@ func (e *Engine) attend(ctx context.Context, issue int) error {
 			continue
 		}
 
+		// The last look did not find this worker, and the next one tells whether it ended. What is known of it is from before.
+		if opened[i].Worker != "" && e.ended[opened[i].Issue] {
+			continue
+		}
+
 		if err := e.record(ctx, core.EventAttentionOpened, opened[i]); err != nil {
 			return err
 		}
@@ -83,7 +89,9 @@ func (e *Engine) recordReadable(ctx context.Context, err error) error {
 
 	switch {
 	case unreadable && e.state.Unreadable == nil && ctx.Err() == nil:
-		return e.record(ctx, core.EventWorkersUnreadable, core.WorkersUnreadable{Reason: err.Error()})
+		return e.record(ctx, core.EventWorkersUnreadable, core.WorkersUnreadable{
+			Reason: strings.TrimPrefix(err.Error(), core.ErrWorkersUnreadable.Error()+": "),
+		})
 	case !unreadable && e.state.Unreadable != nil:
 		return e.record(ctx, core.EventWorkersReadable, struct{}{})
 	default:

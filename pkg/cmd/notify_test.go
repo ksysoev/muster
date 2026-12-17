@@ -79,7 +79,7 @@ func TestNotifier_Fails(t *testing.T) {
 		{name: "exit status", args: []string{script(t, "echo secret >&2; exit 3"), "secret"}, want: "exit status 3"},
 		{name: "not found", args: []string{"secret-program-that-is-not-there"}, want: "executable file not found"},
 		{name: "not executable", args: []string{notExecutable}, want: "permission denied"},
-		{name: "hangs", args: []string{script(t, "exec sleep 60"), "secret"}, want: "deadline exceeded"},
+		{name: "hangs", args: []string{script(t, "exec sleep 60"), "secret"}, want: "it took longer than"},
 	}
 
 	for _, tt := range tests {
@@ -146,6 +146,6 @@ func TestNotifier_GivesUpOnHang(t *testing.T) {
 
 	n.close(t.Context())
 
-	assert.Equal(t, 1, strings.Count(logs.String(), "deadline exceeded"), logs)
+	assert.Equal(t, 1, strings.Count(logs.String(), "it took longer than"), logs)
 	assert.Contains(t, logs.String(), "left=50")
 }

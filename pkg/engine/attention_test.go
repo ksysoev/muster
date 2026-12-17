@@ -285,6 +285,10 @@ func TestEngine_Run_Attention(t *testing.T) {
 		{name: "idle for a while", looks: join(sees(19, idle), sees(1, working))},
 		{name: "stalled", looks: join(sees(25, idle), sees(1, working)), want: []string{"+stalled", "-stalled"}},
 		{
+			name:  "not found by a look just when it would be stalled, and then ended",
+			looks: join(sees(20, idle), sees(2, core.WorkerObserved{State: core.WorkerEnded, EndState: core.EndGone})),
+		},
+		{
 			name: "idle twice, stalled once", looks: join(sees(15, idle), sees(1, working), sees(15, idle), sees(1, working)),
 		},
 		{
