@@ -1,0 +1,408 @@
+package github
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ksysoev/muster/pkg/core"
+)
+
+// Errors wrapped by the errors ReadBacklog returns.
+var (
+	// ErrNotLoggedIn means gh runs but is not logged in to GitHub.
+	ErrNotLoggedIn = errors.New("gh is not logged in: run gh auth login")
+	// ErrMilestoneNotFound means the repository has no milestone with the given title or number.
+	ErrMilestoneNotFound = errors.New("milestone not found")
+	// ErrGraphQL means GitHub answered a GraphQL query with errors or with data muster cannot read.
+	ErrGraphQL = errors.New("GitHub GraphQL query failed")
+)
+
+// ghExitAuth is the exit status gh uses when it needs authentication.
+const ghExitAuth = 4
+
+var _ core.Tracker = (*Tracker)(nil)
+
+// Tracker reads a GitHub repository's backlog through gh. It implements core.Tracker.
+type Tracker struct {
+	gh Runner
+}
+
+// New returns a Tracker that runs gh through gh.
+func New(gh Runner) *Tracker {
+	return &Tracker{gh: gh}
+}
+
+// ReadBacklog returns the open issues of repo ("owner/repo") in scope, with every page read: the issues of
+// milestone, matched by exact title first and else by number, or every open issue when milestone is empty.
+// It also reads the login of the user gh is logged in as and the numbers of every open issue of repo.
+//
+// It returns an error wrapping ErrGHNotFound when gh is not installed, ErrNotLoggedIn when gh is not logged in,
+// ErrMilestoneNotFound when repo has no such milestone and ErrGraphQL when a query fails.
+func (t *Tracker) ReadBacklog(ctx context.Context, repo, milestone string) (core.BacklogRead, error) {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+		return core.BacklogRead{}, fmt.Errorf("invalid repository %q: must be owner/repo", repo)
+	}
+
+	viewer, err := t.viewer(ctx)
+	if err != nil {
+		return core.BacklogRead{}, err
+	}
+
+	r := repoQuery{gh: t.gh, owner: owner, name: name}
+
+	var ms *milestoneNode
+
+	if milestone = strings.TrimSpace(milestone); milestone != "" {
+		nodes, err := paginate[milestoneNode](ctx, &r, milestonesQuery)
+		if err != nil {
+			return core.BacklogRead{}, fmt.Errorf("failed to read milestones of %s: %w", repo, err)
+		}
+
+		if ms = findMilestone(nodes, milestone); ms == nil {
+			return core.BacklogRead{}, fmt.Errorf("%w: %q in %s", ErrMilestoneNotFound, milestone, repo)
+		}
+	}
+
+	issues, err := r.issues(ctx, ms)
+	if err != nil {
+		return core.BacklogRead{}, fmt.Errorf("failed to read open issues of %s: %w", repo, err)
+	}
+
+	read := core.BacklogRead{
+		Tasks:   make([]core.TaskObserved, 0, len(issues)),
+		Backlog: core.BacklogObserved{Repo: repo, Viewer: viewer, Tasks: make([]int, 0, len(issues))},
+	}
+
+	for i := range issues {
+		read.Tasks = append(read.Tasks, issues[i].task())
+		read.Backlog.Tasks = append(read.Backlog.Tasks, issues[i].Number)
+	}
+
+	if ms == nil {
+		read.Backlog.OpenIssues = slices.Clone(read.Backlog.Tasks)
+	} else {
+		read.Backlog.Milestone = ms.Title
+
+		if read.Backlog.OpenIssues, err = r.openNumbers(ctx); err != nil {
+			return core.BacklogRead{}, fmt.Errorf("failed to read open issues of %s: %w", repo, err)
+		}
+	}
+
+	slices.SortFunc(read.Tasks, func(a, b core.TaskObserved) int { return cmp.Compare(a.Number, b.Number) })
+	slices.Sort(read.Backlog.Tasks)
+	slices.Sort(read.Backlog.OpenIssues)
+	read.Backlog.Tasks = slices.Compact(read.Backlog.Tasks)
+	read.Backlog.OpenIssues = slices.Compact(read.Backlog.OpenIssues)
+
+	return read, nil
+}
+
+// viewer returns the login of the user gh is logged in as.
+func (t *Tracker) viewer(ctx context.Context) (string, error) {
+	out, err := t.gh.Run(ctx, "api", "user", "--jq", ".login")
+	if err != nil {
+		if errors.Is(err, ErrGHNotFound) {
+			return "", err
+		}
+
+		var cmdErr *CommandError
+		if errors.As(err, &cmdErr) && notLoggedIn(cmdErr) {
+			return "", fmt.Errorf("%w (%w)", ErrNotLoggedIn, err)
+		}
+
+		return "", fmt.Errorf("failed to read the GitHub user gh is logged in as: %w", err)
+	}
+
+	login := strings.TrimSpace(string(out))
+	if login == "" {
+		return "", fmt.Errorf("%w: gh api user returned no login", ErrGraphQL)
+	}
+
+	return login, nil
+}
+
+// notLoggedIn reports whether a failed gh command failed because gh is not logged in.
+func notLoggedIn(e *CommandError) bool {
+	stderr := strings.ToLower(e.Stderr)
+
+	return e.ExitCode == ghExitAuth || strings.Contains(stderr, "gh auth login") || strings.Contains(stderr, "not logged")
+}
+
+// repoQuery runs GraphQL queries against one repository.
+type repoQuery struct {
+	gh    Runner
+	owner string
+	name  string
+}
+
+// pageInfo tells whether a connection has more pages.
+type pageInfo struct {
+	EndCursor   string `json:"endCursor"`
+	HasNextPage bool   `json:"hasNextPage"`
+}
+
+// connection is one page of a GraphQL connection.
+type connection[T any] struct {
+	Nodes    []T      `json:"nodes"`
+	PageInfo pageInfo `json:"pageInfo"`
+}
+
+// repositoryData is the data of a query on a repository with one paginated connection, named by the query alias
+// "page".
+type repositoryData[T any] struct {
+	Repository *struct {
+		Page connection[T] `json:"page"`
+	} `json:"repository"`
+}
+
+// graphQLResponse is the body of a GraphQL response.
+type graphQLResponse[T any] struct {
+	Data   T `json:"data"`
+	Errors []struct {
+		Message string `json:"message"`
+	} `json:"errors"`
+}
+
+// fieldFlag passes a GraphQL variable to gh api as a string, never converted to a number or boolean.
+const fieldFlag = "-f"
+
+// paginate runs query, whose paginated connection is aliased "page" and takes $cursor, once per page with vars
+// ("name=value" pairs) and returns the nodes of every page.
+func paginate[T any](ctx context.Context, r *repoQuery, query string, vars ...string) ([]T, error) {
+	var (
+		nodes  []T
+		cursor string
+	)
+
+	for {
+		args := []string{
+			"api", "graphql", fieldFlag, "query=" + query, fieldFlag, "owner=" + r.owner, fieldFlag, "name=" + r.name,
+		}
+
+		for _, v := range vars {
+			args = append(args, fieldFlag, v)
+		}
+
+		if cursor != "" {
+			args = append(args, fieldFlag, "cursor="+cursor)
+		}
+
+		out, err := r.gh.Run(ctx, args...)
+		if err != nil {
+			return nil, err
+		}
+
+		var resp graphQLResponse[repositoryData[T]]
+		if err := json.Unmarshal(out, &resp); err != nil {
+			return nil, fmt.Errorf("%w: bad response: %w", ErrGraphQL, err)
+		}
+
+		if len(resp.Errors) > 0 {
+			msgs := make([]string, 0, len(resp.Errors))
+			for _, e := range resp.Errors {
+				msgs = append(msgs, e.Message)
+			}
+
+			return nil, fmt.Errorf("%w: %s", ErrGraphQL, strings.Join(msgs, "; "))
+		}
+
+		if resp.Data.Repository == nil {
+			return nil, fmt.Errorf("%w: repository %s/%s not found", ErrGraphQL, r.owner, r.name)
+		}
+
+		page := resp.Data.Repository.Page
+		nodes = append(nodes, page.Nodes...)
+
+		if !page.PageInfo.HasNextPage {
+			return nodes, nil
+		}
+
+		if page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == cursor {
+			return nil, fmt.Errorf("%w: next page has no new cursor", ErrGraphQL)
+		}
+
+		cursor = page.PageInfo.EndCursor
+	}
+}
+
+// milestonesQuery lists the milestones of a repository, open and closed.
+const milestonesQuery = `query($owner: String!, $name: String!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    page: milestones(first: 100, after: $cursor, states: [OPEN, CLOSED]) {
+      pageInfo { hasNextPage endCursor }
+      nodes { number title dueOn }
+    }
+  }
+}`
+
+// milestoneNode is a milestone as GraphQL returns it.
+type milestoneNode struct {
+	DueOn  *time.Time `json:"dueOn"`
+	Title  string     `json:"title"`
+	Number int        `json:"number"`
+}
+
+// findMilestone returns the milestone of nodes whose title is milestone or, when none is, whose number milestone is,
+// or nil when there is neither.
+func findMilestone(nodes []milestoneNode, milestone string) *milestoneNode {
+	for i := range nodes {
+		if strings.TrimSpace(nodes[i].Title) == milestone {
+			return &nodes[i]
+		}
+	}
+
+	number, err := strconv.Atoi(milestone)
+	if err != nil {
+		return nil
+	}
+
+	for i := range nodes {
+		if nodes[i].Number == number {
+			return &nodes[i]
+		}
+	}
+
+	return nil
+}
+
+// issuesQuery lists the open issues of a repository with the facts muster needs. %s is the filterBy argument, empty
+// for every open issue.
+const issuesQuery = `query($owner: String!, $name: String!, $cursor: String%s) {
+  repository(owner: $owner, name: $name) {
+    page: issues(states: OPEN, first: 100, after: $cursor%s, orderBy: {field: CREATED_AT, direction: ASC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number title body
+        milestone { title dueOn }
+        assignees(first: 10) { nodes { login } }
+        labels(first: 100) { nodes { name } }
+        subIssuesSummary { total completed }
+        blockedBy(first: 50) { nodes { number state repository { nameWithOwner } } }
+        closedByPullRequestsReferences(first: 10, includeClosedPrs: false) { nodes { number state } }
+      }
+    }
+  }
+}`
+
+// openNumbersQuery lists the numbers of the open issues of a repository.
+const openNumbersQuery = `query($owner: String!, $name: String!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    page: issues(states: OPEN, first: 100, after: $cursor) {
+      pageInfo { hasNextPage endCursor }
+      nodes { number }
+    }
+  }
+}`
+
+// stateOpen is the GraphQL state of an open issue or pull request.
+const stateOpen = "OPEN"
+
+// issueNode is an issue as issuesQuery returns it.
+type issueNode struct {
+	Milestone *struct {
+		DueOn *time.Time `json:"dueOn"`
+		Title string     `json:"title"`
+	} `json:"milestone"`
+	Title     string `json:"title"`
+	Body      string `json:"body"`
+	Assignees struct {
+		Nodes []struct {
+			Login string `json:"login"`
+		} `json:"nodes"`
+	} `json:"assignees"`
+	Labels struct {
+		Nodes []struct {
+			Name string `json:"name"`
+		} `json:"nodes"`
+	} `json:"labels"`
+	BlockedBy struct {
+		Nodes []struct {
+			State      string `json:"state"`
+			Repository struct {
+				NameWithOwner string `json:"nameWithOwner"`
+			} `json:"repository"`
+			Number int `json:"number"`
+		} `json:"nodes"`
+	} `json:"blockedBy"`
+	ClosedByPullRequestsReferences struct {
+		Nodes []struct {
+			State  string `json:"state"`
+			Number int    `json:"number"`
+		} `json:"nodes"`
+	} `json:"closedByPullRequestsReferences"`
+	SubIssuesSummary struct {
+		Total     int `json:"total"`
+		Completed int `json:"completed"`
+	} `json:"subIssuesSummary"`
+	Number int `json:"number"`
+}
+
+// issues returns the open issues of the repository, of milestone ms when it is not nil.
+func (r *repoQuery) issues(ctx context.Context, ms *milestoneNode) ([]issueNode, error) {
+	if ms == nil {
+		return paginate[issueNode](ctx, r, fmt.Sprintf(issuesQuery, "", ""))
+	}
+
+	q := fmt.Sprintf(issuesQuery, ", $milestone: String", ", filterBy: {milestoneNumber: $milestone}")
+
+	return paginate[issueNode](ctx, r, q, "milestone="+strconv.Itoa(ms.Number))
+}
+
+// openNumbers returns the numbers of every open issue of the repository.
+func (r *repoQuery) openNumbers(ctx context.Context) ([]int, error) {
+	nodes, err := paginate[struct {
+		Number int `json:"number"`
+	}](ctx, r, openNumbersQuery)
+	if err != nil {
+		return nil, err
+	}
+
+	numbers := make([]int, 0, len(nodes))
+	for _, n := range nodes {
+		numbers = append(numbers, n.Number)
+	}
+
+	return numbers, nil
+}
+
+// task maps the issue to the facts core records.
+func (n *issueNode) task() core.TaskObserved {
+	t := core.TaskObserved{
+		Number:        n.Number,
+		Title:         n.Title,
+		Body:          n.Body,
+		OpenSubIssues: max(0, n.SubIssuesSummary.Total-n.SubIssuesSummary.Completed),
+	}
+
+	if n.Milestone != nil {
+		t.Milestone = &core.Milestone{Title: n.Milestone.Title, DueOn: n.Milestone.DueOn}
+	}
+
+	for _, l := range n.Labels.Nodes {
+		t.Labels = append(t.Labels, l.Name)
+	}
+
+	for _, a := range n.Assignees.Nodes {
+		t.Assignees = append(t.Assignees, a.Login)
+	}
+
+	for _, b := range n.BlockedBy.Nodes {
+		t.BlockedBy = append(t.BlockedBy, core.IssueRef{
+			Repo: b.Repository.NameWithOwner, Number: b.Number, Open: b.State == stateOpen,
+		})
+	}
+
+	for _, pr := range n.ClosedByPullRequestsReferences.Nodes {
+		t.ClosingPRs = append(t.ClosingPRs, core.PullRef{Number: pr.Number, Open: pr.State == stateOpen})
+	}
+
+	return t
+}

@@ -1,0 +1,400 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+
+	"github.com/ksysoev/muster/pkg/core"
+)
+
+// fakeGitHub answers the gh commands Tracker runs from canned data, a page of pageSize nodes at a time.
+type fakeGitHub struct {
+	viewerErr  error
+	graphQLErr error
+	milestones []map[string]any
+	// issues are open issues as GraphQL returns them; issueMilestone maps an issue number to its milestone number.
+	issues         []map[string]any
+	issueMilestone map[int]int
+	// errors, when set, is returned as the "errors" of every GraphQL response.
+	errors   []string
+	viewer   string
+	calls    [][]string
+	pageSize int
+	// noRepo makes every GraphQL response say the repository does not exist.
+	noRepo bool
+}
+
+// runner returns a mock Runner that answers through f.
+func (f *fakeGitHub) runner(t *testing.T) *MockRunner {
+	t.Helper()
+
+	gh := NewMockRunner(t)
+	gh.EXPECT().Run(mock.Anything, mock.Anything).RunAndReturn(f.run).Maybe()
+
+	return gh
+}
+
+func (f *fakeGitHub) run(_ context.Context, args ...string) ([]byte, error) {
+	f.calls = append(f.calls, args)
+
+	if slices.Equal(args, []string{"api", "user", "--jq", ".login"}) {
+		if f.viewerErr != nil {
+			return nil, f.viewerErr
+		}
+
+		return []byte(f.viewer + "\n"), nil
+	}
+
+	if len(args) < 2 || args[0] != "api" || args[1] != "graphql" {
+		return nil, errors.New("unexpected gh command: " + strings.Join(args, " "))
+	}
+
+	if f.graphQLErr != nil {
+		return nil, f.graphQLErr
+	}
+
+	vars := map[string]string{}
+
+	for i := 2; i+1 < len(args); i += 2 {
+		if args[i] != "-f" {
+			return nil, errors.New("unexpected flag " + args[i])
+		}
+
+		k, v, _ := strings.Cut(args[i+1], "=")
+		vars[k] = v
+	}
+
+	if vars["owner"] != "o" || vars["name"] != "r" {
+		return nil, errors.New("unexpected repository " + vars["owner"] + "/" + vars["name"])
+	}
+
+	return f.page(vars)
+}
+
+// page returns the page of the connection the query asks for, starting at the cursor (an offset).
+func (f *fakeGitHub) page(vars map[string]string) ([]byte, error) {
+	query := vars["query"]
+
+	var nodes []map[string]any
+
+	switch {
+	case strings.Contains(query, "milestones("):
+		nodes = f.milestones
+	case strings.Contains(query, "subIssuesSummary"):
+		ms, filtered := vars["milestone"]
+		if strings.Contains(query, "filterBy") != filtered {
+			return nil, errors.New("filterBy and $milestone must come together")
+		}
+
+		for _, n := range f.issues {
+			if !filtered || strconv.Itoa(f.issueMilestone[number(n)]) == ms {
+				nodes = append(nodes, n)
+			}
+		}
+	default:
+		for _, n := range f.issues {
+			nodes = append(nodes, map[string]any{"number": n["number"]})
+		}
+	}
+
+	size := f.pageSize
+	if size == 0 {
+		size = 100
+	}
+
+	start := 0
+	if c, ok := vars["cursor"]; ok {
+		start, _ = strconv.Atoi(c)
+	}
+
+	end := min(start+size, len(nodes))
+	page := map[string]any{
+		"nodes":    nodes[start:end],
+		"pageInfo": map[string]any{"hasNextPage": end < len(nodes), "endCursor": strconv.Itoa(end)},
+	}
+
+	resp := map[string]any{"data": map[string]any{"repository": map[string]any{"page": page}}}
+	if f.noRepo {
+		resp["data"] = map[string]any{"repository": nil}
+	}
+
+	if len(f.errors) > 0 {
+		var errs []map[string]any
+		for _, e := range f.errors {
+			errs = append(errs, map[string]any{"message": e})
+		}
+
+		resp = map[string]any{"data": nil, "errors": errs}
+	}
+
+	return json.Marshal(resp)
+}
+
+// graphQLCalls counts the GraphQL queries run whose query contains marker.
+func (f *fakeGitHub) graphQLCalls(marker string) int {
+	n := 0
+
+	for _, c := range f.calls {
+		if slices.ContainsFunc(c, func(a string) bool { return strings.HasPrefix(a, "query=") && strings.Contains(a, marker) }) {
+			n++
+		}
+	}
+
+	return n
+}
+
+func number(n map[string]any) int {
+	v, _ := n["number"].(int)
+
+	return v
+}
+
+// plainIssue returns an open issue with only a number and a title.
+func plainIssue(n int) map[string]any {
+	return map[string]any{"number": n, "title": "Issue " + strconv.Itoa(n)}
+}
+
+func TestTracker_ReadBacklog_MapsFacts(t *testing.T) {
+	due := time.Date(2027, 1, 31, 0, 0, 0, 0, time.UTC)
+	f := &fakeGitHub{
+		viewer: "me",
+		issues: []map[string]any{
+			{
+				"number": 7, "title": "Seven", "body": "Blocked by: #6",
+				"milestone":        map[string]any{"title": "v1", "dueOn": "2027-01-31T00:00:00Z"},
+				"assignees":        map[string]any{"nodes": []any{map[string]any{"login": "me"}, map[string]any{"login": "bob"}}},
+				"labels":           map[string]any{"nodes": []any{map[string]any{"name": "Zeta"}, map[string]any{"name": "alpha"}}},
+				"subIssuesSummary": map[string]any{"total": 5, "completed": 2},
+				"blockedBy": map[string]any{"nodes": []any{
+					map[string]any{"number": 6, "state": "OPEN", "repository": map[string]any{"nameWithOwner": "o/r"}},
+					map[string]any{"number": 2, "state": "CLOSED", "repository": map[string]any{"nameWithOwner": "a/b"}},
+				}},
+				"closedByPullRequestsReferences": map[string]any{"nodes": []any{
+					map[string]any{"number": 30, "state": "OPEN"}, map[string]any{"number": 31, "state": "MERGED"},
+				}},
+			},
+			{"number": 3, "title": "Three", "milestone": map[string]any{"title": "Someday", "dueOn": nil}},
+		},
+	}
+
+	got, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", "")
+
+	require.NoError(t, err)
+	assert.Equal(t, core.BacklogRead{
+		Tasks: []core.TaskObserved{
+			{Number: 3, Title: "Three", Milestone: &core.Milestone{Title: "Someday"}},
+			{
+				Number: 7, Title: "Seven", Body: "Blocked by: #6",
+				Milestone: &core.Milestone{Title: "v1", DueOn: &due},
+				Assignees: []string{"me", "bob"}, Labels: []string{"Zeta", "alpha"}, OpenSubIssues: 3,
+				BlockedBy:  []core.IssueRef{{Repo: "o/r", Number: 6, Open: true}, {Repo: "a/b", Number: 2}},
+				ClosingPRs: []core.PullRef{{Number: 30, Open: true}, {Number: 31}},
+			},
+		},
+		Backlog: core.BacklogObserved{Repo: "o/r", Viewer: "me", OpenIssues: []int{3, 7}, Tasks: []int{3, 7}},
+	}, got)
+	assert.Equal(t, 0, f.graphQLCalls("milestones("), "no milestone lookup without a milestone")
+	assert.Equal(t, 1, f.graphQLCalls("subIssuesSummary"))
+	assert.Equal(t, 1, len(f.calls)-1, "open numbers come from the same read")
+}
+
+func TestTracker_ReadBacklog_Pagination(t *testing.T) {
+	tests := []struct {
+		name          string
+		milestone     string
+		wantMilestone string
+		inMilestone   int
+		open          int
+		wantPages     int
+		wantNumPages  int
+	}{
+		{name: "all open issues", open: 150, wantPages: 2},
+		{name: "exactly one page", open: 100, wantPages: 1},
+		{
+			name: "milestone", milestone: "Big", wantMilestone: "Big", open: 250, inMilestone: 120,
+			wantPages: 2, wantNumPages: 3,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeGitHub{
+				viewer:         "me",
+				milestones:     []map[string]any{{"number": 4, "title": "Big", "dueOn": nil}},
+				issueMilestone: map[int]int{},
+			}
+
+			// Issues are created out of number order, so the reader must sort them.
+			for i := tt.open; i >= 1; i-- {
+				f.issues = append(f.issues, plainIssue(i))
+				if i <= tt.inMilestone {
+					f.issueMilestone[i] = 4
+				}
+			}
+
+			got, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", tt.milestone)
+
+			require.NoError(t, err)
+
+			want := tt.open
+			if tt.inMilestone > 0 {
+				want = tt.inMilestone
+			}
+
+			require.Len(t, got.Tasks, want)
+			assert.Len(t, got.Backlog.Tasks, want)
+			assert.Len(t, got.Backlog.OpenIssues, tt.open)
+			assert.True(t, slices.IsSorted(got.Backlog.Tasks))
+			assert.True(t, slices.IsSorted(got.Backlog.OpenIssues))
+			assert.Equal(t, 1, got.Tasks[0].Number)
+			assert.Equal(t, want, got.Tasks[want-1].Number)
+			assert.Equal(t, tt.wantMilestone, got.Backlog.Milestone)
+			assert.Equal(t, tt.wantPages, f.graphQLCalls("subIssuesSummary"))
+			assert.Equal(t, tt.wantNumPages, f.graphQLCalls("page: issues(states: OPEN, first: 100, after: $cursor) {"))
+		})
+	}
+}
+
+func TestTracker_ReadBacklog_Milestone(t *testing.T) {
+	milestones := []map[string]any{
+		{"number": 1, "title": "Muster: 1 - Local orchestrator", "dueOn": "2027-01-31T00:00:00Z"},
+		{"number": 2, "title": "1", "dueOn": nil},
+		{"number": 3, "title": "Done", "dueOn": nil},
+	}
+
+	tests := []struct {
+		name      string
+		milestone string
+		want      string
+		wantVar   string
+		wantErr   string
+		pageSize  int
+	}{
+		{name: "by title", milestone: "Muster: 1 - Local orchestrator", want: "Muster: 1 - Local orchestrator", wantVar: "1"},
+		{name: "title wins over number", milestone: "1", want: "1", wantVar: "2"},
+		{name: "by number", milestone: "3", want: "Done", wantVar: "3"},
+		{name: "on a later page", milestone: "Done", want: "Done", wantVar: "3", pageSize: 1},
+		{name: "spaces trimmed", milestone: "  Done ", want: "Done", wantVar: "3"},
+		{name: "unknown title", milestone: "v9", wantErr: `milestone not found: "v9" in o/r`},
+		{name: "unknown number", milestone: "9", wantErr: `milestone not found: "9" in o/r`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeGitHub{
+				viewer: "me", milestones: milestones, pageSize: tt.pageSize,
+				issues:         []map[string]any{plainIssue(1), plainIssue(2), plainIssue(3)},
+				issueMilestone: map[int]int{1: 1, 2: 2, 3: 3},
+			}
+
+			got, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", tt.milestone)
+
+			if tt.wantErr != "" {
+				require.ErrorIs(t, err, ErrMilestoneNotFound)
+				assert.EqualError(t, err, tt.wantErr)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got.Backlog.Milestone)
+
+			n, _ := strconv.Atoi(tt.wantVar)
+			assert.Equal(t, []int{n}, got.Backlog.Tasks)
+			assert.Equal(t, []int{1, 2, 3}, got.Backlog.OpenIssues)
+		})
+	}
+}
+
+func TestTracker_ReadBacklog_Errors(t *testing.T) {
+	tests := []struct {
+		wantIs  error
+		name    string
+		repo    string
+		wantMsg string
+		fake    fakeGitHub
+	}{
+		{
+			name: "gh not installed", repo: "o/r", fake: fakeGitHub{viewerErr: ErrGHNotFound},
+			wantIs: ErrGHNotFound, wantMsg: "gh (GitHub CLI) not found in PATH",
+		},
+		{
+			name: "logged out by exit code", repo: "o/r",
+			fake:   fakeGitHub{viewerErr: newCommandError([]string{"api", "user"}, 4, "")},
+			wantIs: ErrNotLoggedIn, wantMsg: "gh is not logged in: run gh auth login",
+		},
+		{
+			name: "logged out by message", repo: "o/r",
+			fake: fakeGitHub{viewerErr: newCommandError([]string{"api", "user"}, 1,
+				"To get started with GitHub CLI, please run:  gh auth login")},
+			wantIs: ErrNotLoggedIn, wantMsg: "gh is not logged in: run gh auth login",
+		},
+		{
+			name: "user lookup fails otherwise", repo: "o/r",
+			fake:    fakeGitHub{viewerErr: newCommandError([]string{"api", "user"}, 1, "connection refused")},
+			wantMsg: "failed to read the GitHub user gh is logged in as: gh api user failed (exit 1): connection refused",
+		},
+		{
+			name: "no login", repo: "o/r", fake: fakeGitHub{viewer: ""},
+			wantIs: ErrGraphQL, wantMsg: "returned no login",
+		},
+		{
+			name: "GraphQL errors", repo: "o/r",
+			fake:   fakeGitHub{viewer: "me", errors: []string{"Field 'blockedBy' doesn't exist", "second"}},
+			wantIs: ErrGraphQL,
+			wantMsg: "failed to read open issues of o/r: GitHub GraphQL query failed: " +
+				"Field 'blockedBy' doesn't exist; second",
+		},
+		{
+			name: "gh graphql fails", repo: "o/r",
+			fake:    fakeGitHub{viewer: "me", graphQLErr: newCommandError([]string{"api", "graphql"}, 1, "gh: rate limited")},
+			wantMsg: "failed to read open issues of o/r: gh api graphql failed (exit 1): gh: rate limited",
+		},
+		{
+			name: "repository not found", repo: "o/r", fake: fakeGitHub{viewer: "me", noRepo: true},
+			wantIs: ErrGraphQL, wantMsg: "repository o/r not found",
+		},
+		{name: "invalid repository", repo: "o", fake: fakeGitHub{viewer: "me"}, wantMsg: `invalid repository "o"`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := New(tt.fake.runner(t)).ReadBacklog(context.Background(), tt.repo, "")
+
+			require.Error(t, err)
+
+			if tt.wantIs != nil {
+				require.ErrorIs(t, err, tt.wantIs)
+			}
+
+			assert.Contains(t, err.Error(), tt.wantMsg)
+			assert.Equal(t, core.BacklogRead{}, got)
+		})
+	}
+}
+
+func TestTracker_ReadBacklog_StopsOnMissingCursor(t *testing.T) {
+	gh := NewMockRunner(t)
+	gh.EXPECT().Run(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, args ...string) ([]byte, error) {
+		if args[1] == "user" {
+			return []byte("me"), nil
+		}
+
+		return []byte(`{"data":{"repository":{"page":{"nodes":[],"pageInfo":{"hasNextPage":true,"endCursor":""}}}}}`), nil
+	})
+
+	_, err := New(gh).ReadBacklog(context.Background(), "o/r", "")
+
+	require.ErrorIs(t, err, ErrGraphQL)
+	assert.ErrorContains(t, err, "next page has no new cursor")
+}

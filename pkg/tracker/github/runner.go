@@ -1,0 +1,97 @@
+// Package github implements core.Tracker on top of the GitHub CLI, gh. It reaches GitHub only by running gh, so it
+// uses whatever account and host gh is logged in to, and it reports facts only: statuses are derived in core.
+package github
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"strings"
+)
+
+// ErrGHNotFound is returned when the gh executable cannot be found.
+var ErrGHNotFound = errors.New("gh (GitHub CLI) not found in PATH: install it from https://cli.github.com")
+
+// Runner runs gh.
+type Runner interface {
+	// Run runs gh with args and returns what it wrote to standard output. It returns an error wrapping
+	// ErrGHNotFound when gh is not installed and a *CommandError when gh exits with a non-zero status.
+	Run(ctx context.Context, args ...string) ([]byte, error)
+}
+
+// CommandError is returned when gh exits with a non-zero status.
+type CommandError struct {
+	// Stderr is what gh wrote to standard error, without surrounding white space.
+	Stderr string
+	// Args are the arguments gh was run with.
+	Args []string
+	// ExitCode is gh's exit status.
+	ExitCode int
+}
+
+// newCommandError returns a *CommandError for gh run with args that exited with exitCode after writing stderr.
+func newCommandError(args []string, exitCode int, stderr string) *CommandError {
+	return &CommandError{Args: args, ExitCode: exitCode, Stderr: strings.TrimSpace(stderr)}
+}
+
+// Error returns the message, naming the gh command (its arguments up to the first flag), the exit status and what
+// gh wrote to standard error.
+func (e *CommandError) Error() string {
+	name := []string{"gh"}
+
+	for _, a := range e.Args {
+		if strings.HasPrefix(a, "-") {
+			break
+		}
+
+		name = append(name, a)
+	}
+
+	msg := fmt.Sprintf("%s failed (exit %d)", strings.Join(name, " "), e.ExitCode)
+	if e.Stderr != "" {
+		msg += ": " + e.Stderr
+	}
+
+	return msg
+}
+
+// ExecRunner runs the gh executable. The zero value runs "gh" from PATH.
+type ExecRunner struct {
+	// Path is the gh executable to run, "gh" when empty.
+	Path string
+}
+
+// Run runs gh with args and returns its standard output. See Runner.
+func (r ExecRunner) Run(ctx context.Context, args ...string) ([]byte, error) {
+	path := r.Path
+	if path == "" {
+		path = "gh"
+	}
+
+	var stderr bytes.Buffer
+
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Stderr = &stderr
+
+	out, err := cmd.Output()
+	if err == nil {
+		return out, nil
+	}
+
+	if errors.Is(err, exec.ErrNotFound) {
+		return nil, ErrGHNotFound
+	}
+
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && ctx.Err() == nil {
+		return nil, newCommandError(args, exitErr.ExitCode(), stderr.String())
+	}
+
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, fmt.Errorf("failed to run gh: %w", ctxErr)
+	}
+
+	return nil, fmt.Errorf("failed to run gh: %w", err)
+}
