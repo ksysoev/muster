@@ -14,7 +14,7 @@ import (
 	"github.com/ksysoev/muster/pkg/core"
 )
 
-// Errors wrapped by the errors ReadBacklog returns.
+// Errors wrapped by the errors Tracker returns.
 var (
 	// ErrNotLoggedIn means gh runs but is not logged in to GitHub.
 	ErrNotLoggedIn = errors.New("gh is not logged in: run gh auth login")
@@ -48,9 +48,9 @@ func New(gh Runner) *Tracker {
 // It returns an error wrapping ErrGHNotFound when gh is not installed, ErrNotLoggedIn when gh is not logged in,
 // ErrMilestoneNotFound when repo has no such milestone and ErrGraphQL when a query fails.
 func (t *Tracker) ReadBacklog(ctx context.Context, repo, milestone string) (core.BacklogRead, error) {
-	owner, name, ok := strings.Cut(repo, "/")
-	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
-		return core.BacklogRead{}, fmt.Errorf("invalid repository %q: must be owner/repo", repo)
+	r, err := t.query(repo)
+	if err != nil {
+		return core.BacklogRead{}, err
 	}
 
 	viewer, err := t.viewer(ctx)
@@ -58,18 +58,11 @@ func (t *Tracker) ReadBacklog(ctx context.Context, repo, milestone string) (core
 		return core.BacklogRead{}, err
 	}
 
-	r := repoQuery{gh: t.gh, owner: owner, name: name}
-
 	var ms *milestoneNode
 
 	if milestone = strings.TrimSpace(milestone); milestone != "" {
-		nodes, err := paginate[milestoneNode](ctx, &r, milestonesQuery)
-		if err != nil {
-			return core.BacklogRead{}, fmt.Errorf("failed to read milestones of %s: %w", repo, err)
-		}
-
-		if ms = findMilestone(nodes, milestone); ms == nil {
-			return core.BacklogRead{}, fmt.Errorf("%w: %q in %s", ErrMilestoneNotFound, milestone, repo)
+		if ms, err = r.milestone(ctx, milestone); err != nil {
+			return core.BacklogRead{}, err
 		}
 	}
 
@@ -116,6 +109,35 @@ func (t *Tracker) ReadBacklog(ctx context.Context, repo, milestone string) (core
 	read.Backlog.OpenIssues = slices.Compact(read.Backlog.OpenIssues)
 
 	return read, nil
+}
+
+// MilestoneTitle returns the title, without surrounding white space, of milestone in repo ("owner/repo"). milestone
+// is matched like ReadBacklog matches it: by exact title first and else by number, among open and closed milestones.
+//
+// It returns an error wrapping ErrGHNotFound when gh is not installed, ErrNotLoggedIn when gh is not logged in,
+// ErrMilestoneNotFound when repo has no such milestone and ErrGraphQL when the query fails.
+func (t *Tracker) MilestoneTitle(ctx context.Context, repo, milestone string) (string, error) {
+	r, err := t.query(repo)
+	if err != nil {
+		return "", err
+	}
+
+	ms, err := r.milestone(ctx, strings.TrimSpace(milestone))
+	if err != nil {
+		return "", err
+	}
+
+	return strings.TrimSpace(ms.Title), nil
+}
+
+// query returns a repoQuery for repo, or an error when repo is not "owner/repo".
+func (t *Tracker) query(repo string) (*repoQuery, error) {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+		return nil, fmt.Errorf("invalid repository %q: must be owner/repo", repo)
+	}
+
+	return &repoQuery{gh: t.gh, owner: owner, name: name}, nil
 }
 
 // viewer returns the login of the user gh is logged in as.
@@ -259,11 +281,16 @@ const repoNotFoundMessage = "Could not resolve to a Repository"
 
 // queryError returns the error for a failed "gh api graphql" run. gh exits with a non-zero status when GitHub
 // answers with GraphQL errors, so a *CommandError is wrapped with ErrGraphQL and kept in the chain; a repository
-// GitHub cannot resolve is reported as not found. Other errors, such as a missing gh, are returned as they are.
+// GitHub cannot resolve is reported as not found. A *CommandError because gh is not logged in is wrapped with
+// ErrNotLoggedIn instead. Other errors, such as a missing gh, are returned as they are.
 func (r *repoQuery) queryError(err error) error {
 	var cmdErr *CommandError
 	if !errors.As(err, &cmdErr) {
 		return err
+	}
+
+	if notLoggedIn(cmdErr) {
+		return fmt.Errorf("%w (%w)", ErrNotLoggedIn, err)
 	}
 
 	if strings.Contains(cmdErr.Stderr, repoNotFoundMessage) {
@@ -289,6 +316,22 @@ type milestoneNode struct {
 	DueOn  *time.Time `json:"dueOn"`
 	Title  string     `json:"title"`
 	Number int        `json:"number"`
+}
+
+// milestone returns the milestone of the repository that findMilestone finds for milestone, or an error wrapping
+// ErrMilestoneNotFound when there is none.
+func (r *repoQuery) milestone(ctx context.Context, milestone string) (*milestoneNode, error) {
+	nodes, err := paginate[milestoneNode](ctx, r, milestonesQuery)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read milestones of %s/%s: %w", r.owner, r.name, err)
+	}
+
+	ms := findMilestone(nodes, milestone)
+	if ms == nil {
+		return nil, fmt.Errorf("%w: %q in %s/%s", ErrMilestoneNotFound, milestone, r.owner, r.name)
+	}
+
+	return ms, nil
 }
 
 // findMilestone returns the milestone of nodes whose title is milestone or, when none is, whose number milestone is,

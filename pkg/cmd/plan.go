@@ -47,7 +47,7 @@ func newPlanCommand(flags *cmdFlags) *cobra.Command {
 				return err
 			}
 
-			repo, err := statusRepo(cmd.Context(), args)
+			repo, err := resolveRepo(cmd.Context(), args)
 			if err != nil {
 				return err
 			}

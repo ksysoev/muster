@@ -439,6 +439,69 @@ func TestTracker_ReadBacklog_GraphQLCommandErrorKept(t *testing.T) {
 	assert.Equal(t, "gh: Something went wrong", cmdErr.Stderr)
 }
 
+func TestTracker_MilestoneTitle(t *testing.T) {
+	milestones := []map[string]any{
+		{"number": 1, "title": " Muster: 1 "},
+		{"number": 2, "title": "1"},
+		{"number": 3, "title": "Done"},
+	}
+
+	tests := []struct {
+		graphQLErr error
+		wantErrIs  error
+		name       string
+		repo       string
+		milestone  string
+		want       string
+		wantErr    string
+		pageSize   int
+	}{
+		{name: "by number", milestone: "3", want: "Done"},
+		{name: "by number on a later page", milestone: "3", want: "Done", pageSize: 1},
+		{name: "title wins over number", milestone: "1", want: "1"},
+		{name: "by title, spaces trimmed", milestone: "  Muster: 1", want: "Muster: 1"},
+		{
+			name: "unknown", milestone: "9",
+			wantErrIs: ErrMilestoneNotFound, wantErr: `milestone not found: "9" in o/r`,
+		},
+		{
+			name: "gh missing", milestone: "3", graphQLErr: ErrGHNotFound,
+			wantErrIs: ErrGHNotFound, wantErr: "failed to read milestones of o/r: gh (GitHub CLI) not found",
+		},
+		{
+			name: "gh logged out", milestone: "3", graphQLErr: newCommandError([]string{"api", "graphql"}, ghExitAuth, ""),
+			wantErrIs: ErrNotLoggedIn, wantErr: "failed to read milestones of o/r: gh is not logged in: run gh auth login",
+		},
+		{name: "bad repository", repo: "o", milestone: "3", wantErr: `invalid repository "o": must be owner/repo`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeGitHub{milestones: milestones, pageSize: tt.pageSize, graphQLErr: tt.graphQLErr}
+
+			repo := tt.repo
+			if repo == "" {
+				repo = "o/r"
+			}
+
+			got, err := New(f.runner(t)).MilestoneTitle(t.Context(), repo, tt.milestone)
+
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+
+				if tt.wantErrIs != nil {
+					require.ErrorIs(t, err, tt.wantErrIs)
+				}
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 func TestTracker_ReadBacklog_CanonicalRepo(t *testing.T) {
 	tests := []struct {
 		name          string
