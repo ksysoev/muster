@@ -17,6 +17,11 @@ const (
 	EventRunStarted EventType = "run_started"
 	// EventRunFinished ends a run. Its payload is RunFinished.
 	EventRunFinished EventType = "run_finished"
+	// EventTaskObserved records the facts of one open issue as read from the tracker. Its payload is TaskObserved.
+	EventTaskObserved EventType = "task_observed"
+	// EventBacklogObserved closes one read of the backlog, after the task_observed events of that read.
+	// Its payload is BacklogObserved.
+	EventBacklogObserved EventType = "backlog_observed"
 )
 
 // Event is one entry of a run's event log.
@@ -64,4 +69,79 @@ type RunStarted struct {
 type RunFinished struct {
 	// Reason says why the run ended, for example "done" or "interrupted". It may be empty.
 	Reason string `json:"reason,omitempty"`
+}
+
+// TaskObserved is the payload of EventTaskObserved: the raw facts of one open issue. It holds no status; the
+// status is derived from the facts by BuildQueue.
+type TaskObserved struct {
+	// Milestone is the issue's milestone, or nil when it has none.
+	Milestone *Milestone `json:"milestone,omitempty"`
+	// Title is the issue's title.
+	Title string `json:"title"`
+	// Body is the issue's body, the source of text blockers and of a follow-up's source issue.
+	Body string `json:"body,omitempty"`
+	// Labels are the issue's label names, in the order the tracker reported them.
+	Labels []string `json:"labels,omitempty"`
+	// Assignees are the logins of the people the issue is assigned to.
+	Assignees []string `json:"assignees,omitempty"`
+	// BlockedBy are the issue's native dependencies as reported by the tracker, open and closed.
+	BlockedBy []IssueRef `json:"blocked_by,omitempty"`
+	// ClosingPRs are the pull requests that close the issue when merged.
+	ClosingPRs []PullRef `json:"closing_prs,omitempty"`
+	// Number is the issue number.
+	Number int `json:"number"`
+	// OpenSubIssues is the number of the issue's sub-issues that are not completed.
+	OpenSubIssues int `json:"open_sub_issues,omitempty"`
+}
+
+// Milestone is the milestone of an issue.
+type Milestone struct {
+	// DueOn is the milestone's due date, or nil when it has none.
+	DueOn *time.Time `json:"due_on,omitempty"`
+	// Title is the milestone's title.
+	Title string `json:"title"`
+}
+
+// IssueRef names an issue that may live in another repository.
+type IssueRef struct {
+	// Repo is the issue's repository as "owner/repo".
+	Repo string `json:"repo"`
+	// Number is the issue number.
+	Number int `json:"number"`
+	// Open is true while the issue is open.
+	Open bool `json:"open"`
+}
+
+// PullRef names a pull request of the same repository.
+type PullRef struct {
+	// Number is the pull request number.
+	Number int `json:"number"`
+	// Open is true while the pull request is open.
+	Open bool `json:"open"`
+}
+
+// BacklogObserved is the payload of EventBacklogObserved. It closes one read of the backlog: every issue in Tasks
+// was recorded by a task_observed event of the same read, and an issue observed before but missing from Tasks is
+// no longer open or no longer in scope.
+type BacklogObserved struct {
+	// Repo is the repository as "owner/repo".
+	Repo string `json:"repo"`
+	// Milestone is the title of the milestone the read was limited to, or empty for all open issues.
+	Milestone string `json:"milestone,omitempty"`
+	// Viewer is the login of the user muster acts as.
+	Viewer string `json:"viewer"`
+	// OpenIssues are the numbers of every open issue of the repository, in any milestone. A text blocker counts
+	// only while it is one of them.
+	OpenIssues []int `json:"open_issues"`
+	// Tasks are the numbers of the issues in scope.
+	Tasks []int `json:"tasks"`
+}
+
+// BacklogRead is one complete read of a backlog by a Tracker: the facts of every issue in scope and the event that
+// closes the read.
+type BacklogRead struct {
+	// Tasks holds the facts of every issue in scope.
+	Tasks []TaskObserved
+	// Backlog closes the read.
+	Backlog BacklogObserved
 }

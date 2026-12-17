@@ -1,0 +1,55 @@
+{
+  "steps": [],
+  "state": {
+    "backlog": {
+      "observed_at": "2026-12-17T11:00:01Z",
+      "tasks": {
+        "21": {
+          "title": "New issue",
+          "closing_prs": [
+            {
+              "number": 30,
+              "open": true
+            }
+          ],
+          "number": 21
+        },
+        "7": {
+          "milestone": {
+            "due_on": "2027-01-31T00:00:00Z",
+            "title": "Muster: 1 - Local orchestrator"
+          },
+          "title": "Run one worker end to end",
+          "body": "## Dependencies\n\n- #6\n",
+          "assignees": [
+            "ksysoev"
+          ],
+          "number": 7
+        }
+      },
+      "repo": "ksysoev/muster",
+      "viewer": "ksysoev",
+      "open_issues": [
+        7,
+        21
+      ],
+      "scope": [
+        7,
+        21
+      ],
+      "observed": true
+    },
+    "run": {
+      "config": {
+        "repo": "",
+        "permission_mode": "",
+        "parallel": 0,
+        "update_every": 0,
+        "idle_exit": 0,
+        "no_merge": false
+      },
+      "started": false,
+      "finished": false
+    }
+  }
+}

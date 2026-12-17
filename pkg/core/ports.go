@@ -25,3 +25,11 @@ type Clock interface {
 	// Now returns the current time.
 	Now() time.Time
 }
+
+// Tracker reads a repository's backlog. It reports facts and never statuses: BuildQueue derives those.
+// A tracker that fails returns an error and never an empty backlog.
+type Tracker interface {
+	// ReadBacklog returns the open issues of repo ("owner/repo") in scope: those of milestone, given as its title or
+	// number, or every open issue when milestone is empty. The read is complete or it fails.
+	ReadBacklog(ctx context.Context, repo, milestone string) (BacklogRead, error)
+}

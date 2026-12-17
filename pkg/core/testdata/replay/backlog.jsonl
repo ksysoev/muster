@@ -1,0 +1,7 @@
+{"v":1,"seq":1,"time":"2026-12-17T10:00:00Z","type":"task_observed","payload":{"number":6,"title":"muster plan","labels":["enhancement"],"milestone":{"title":"Muster: 1 - Local orchestrator","due_on":"2027-01-31T00:00:00Z"},"blocked_by":[{"repo":"ksysoev/muster","number":5,"open":false}]}}
+{"v":1,"seq":2,"time":"2026-12-17T10:00:00Z","type":"task_observed","payload":{"number":7,"title":"Run one worker end to end","body":"## Dependencies\n\n- #6\n","milestone":{"title":"Muster: 1 - Local orchestrator","due_on":"2027-01-31T00:00:00Z"}}}
+{"v":1,"seq":3,"time":"2026-12-17T10:00:00Z","type":"task_observed","payload":{"number":20,"title":"Old follow-up","labels":["follow-up","needs-triage"],"body":"Found in #5."}}
+{"v":1,"seq":4,"time":"2026-12-17T10:00:01Z","type":"backlog_observed","payload":{"repo":"ksysoev/muster","viewer":"ksysoev","open_issues":[6,7,20,21],"tasks":[6,7,20]}}
+{"v":1,"seq":5,"time":"2026-12-17T11:00:00Z","type":"task_observed","payload":{"number":7,"title":"Run one worker end to end","body":"## Dependencies\n\n- #6\n","assignees":["ksysoev"],"milestone":{"title":"Muster: 1 - Local orchestrator","due_on":"2027-01-31T00:00:00Z"}}}
+{"v":1,"seq":6,"time":"2026-12-17T11:00:00Z","type":"task_observed","payload":{"number":21,"title":"New issue","closing_prs":[{"number":30,"open":true}]}}
+{"v":1,"seq":7,"time":"2026-12-17T11:00:01Z","type":"backlog_observed","payload":{"repo":"ksysoev/muster","viewer":"ksysoev","open_issues":[7,21],"tasks":[7,21]}}
