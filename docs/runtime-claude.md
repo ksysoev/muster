@@ -37,6 +37,12 @@ Rules for the runtime:
 
 **Fallback** (the delivery is refused, the copy was started, or the CLI behaves differently from 2.1.337): an attention item with the message text and the command `claude attach <id>`, as the issue says. The user pastes the text there.
 
+### What the runtime does
+
+`SendMessage` (`pkg/runtime/claude/send.go`) follows these rules. It also checks that the last message is still the question that the user answered, resumes a row only once it has no `pid`, and waits up to 30 seconds for the row to be back with a `pid` in the worktree. That confirmation decides, not the text claude printed. The message begins with `The user's answer to your question:`, so that an answer is never read as a flag or a slash command.
+
+A delivery that fails after `claude stop` leaves a session that is `stopped`. While its question has an answer that did not arrive, the runtime still reports it as blocked on the question and not as ended: `claude attach <id>` wakes it.
+
 ## 2. What `claude agents --json --all` reports
 
 `claude agents --json` prints active sessions (interactive and background) as a JSON array. `--all` adds sessions that are stopped or finished long ago. Without `--all`, finished rows that still have a `pid` are listed; stopped ones are not.
@@ -82,7 +88,7 @@ Each background session has `~/.claude/jobs/<id>/state.json` (and `timeline.json
 - **Pending permission prompt.** The transcript ends with an assistant `tool_use` entry (`name`, `input.command`) that has no matching `tool_result` yet. The prompt itself (the options "Yes / Yes, and don't ask again / ... / No") is not in the transcript. The command is enough for an attention item; the agents row's `waitingFor: permission prompt` says that it is a permission and not an ordinary running tool. Fixture: `transcript/permission.jsonl`.
 - **`claude logs <id>`.** The tail of the session's terminal output as a raw redraw stream (cursor moves and colors, not clean text). For a permission prompt it shows the prompt text. It is only available for sessions that are not removed or stopped. `pending.sh` strips the escape sequences with a perl filter; the runtime has to do the same if it shows this text. Fixtures: `logs/permission.txt`, `logs/question-done.txt`.
 
-The order the runtime uses for the text of an attention item: the last assistant text of the transcript for a question; the `tool_use` command of the transcript (or `needs` of `state.json`) for a permission; the cleaned `claude logs` tail only when neither has text.
+What the runtime uses for the text of an attention item: the last assistant text of the transcript, from `QUESTION:` on, for a question. For a permission or a dialog it is `needs` of `state.json`, as that also names the prompt of a subagent, which the main transcript does not have; without it, the pending `tool_use` of the transcript in the same words (`approve Bash: <command>`), unless that call runs a subagent. When neither says anything the item says only that the worker waits. `claude logs` is not used: it is a redraw stream, and what can be cleaned from it changes from one look to the next, while the text is what tells one prompt from another.
 
 ## 4. Where a worker may write notes
 
