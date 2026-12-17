@@ -339,7 +339,7 @@ func TestRuntime_KeepNotes_WaitsForTheWorker(t *testing.T) {
 			lists: []string{`[{"id":"aaaa0001","state":"blocked","waitingFor":"permission prompt","pid":1}]`},
 		},
 		{name: "turn ended, listed as blocked", lists: []string{`[{"id":"aaaa0001","state":"blocked","pid":1}]`}},
-		{name: "missing for a moment", lists: []string{`[]`, working}, wantErr: ErrStillWorking},
+		{name: "missing for a moment", lists: []string{`[]`, `[]`, working}, wantErr: ErrStillWorking},
 		{name: "gone", lists: []string{`[]`}},
 		{name: "no list", lists: []string{`oops`}, wantErr: ErrAgentList},
 		{name: "no list for a moment", lists: []string{`oops`, doneList}},

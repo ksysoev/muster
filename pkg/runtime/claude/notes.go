@@ -116,18 +116,30 @@ func hasFiles(dir string, since time.Time) (bool, error) {
 	return found, err
 }
 
-// result returns the result that w reported, or nil when there is none yet.
+// result returns the result that w reported, or nil when there is none yet. A result in the kept notes
+// that was written before w was asked for is that of an earlier worker for the issue, whatever else is there.
 func (r *Runtime) result(w *core.Worker) (*core.WorkerFinished, error) {
 	dir, err := r.notesDir(w.Issue, w.ID, w.RequestedAt)
 	if err != nil || dir == "" {
 		return nil, err
 	}
 
-	data, err := os.ReadFile(filepath.Join(dir, resultFile))
+	path := filepath.Join(dir, resultFile)
+
+	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the result of session %s: %w", w.ID, err)
+	}
+
+	if dir == r.keptNotes(w.Issue) && info.ModTime().Before(w.RequestedAt.Add(-startSlack)) {
+		return nil, nil
+	}
+
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read the result of session %s: %w", w.ID, err)
 	}

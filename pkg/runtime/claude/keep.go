@@ -35,6 +35,10 @@ var (
 // so little is left to do then.
 const turnTimeout = 2 * time.Minute
 
+// missingGrace is how long a session that has a job directory must be missing from the list to be over. The list can
+// lack sessions while Claude's daemon restarts.
+const missingGrace = 30 * time.Second
+
 // SplitNotesError is returned for a worker that left notes in both places of its job directory. Keeping one of them
 // would lose the other, and which one counts is for the user to say.
 type SplitNotesError struct {
@@ -106,10 +110,10 @@ func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.Notes
 	return kept, nil
 }
 
-// awaitTurnEnd waits until session id has ended its turn. A session that two looks in a row do not find, or find without
-// a state, is over. Until the time is up a list that cannot be read is read again.
+// awaitTurnEnd waits until session id has ended its turn. A session is over when its job directory is gone, or when it
+// is not listed, or listed without a state, for missingGrace. Until the time is up a list that cannot be read is read again.
 func (r *Runtime) awaitTurnEnd(ctx context.Context, id string) error {
-	missing := false
+	var missingSince time.Time
 
 	for until := r.now().Add(turnTimeout); ; {
 		agents, err := r.agents(ctx)
@@ -117,12 +121,16 @@ func (r *Runtime) awaitTurnEnd(ctx context.Context, id string) error {
 
 		switch {
 		case err != nil:
-		case i < 0 && (missing || isGone(r.jobDir(id))):
+		case i < 0 && isGone(r.jobDir(id)):
 			return nil
+		case i < 0 && missingSince.IsZero():
+			missingSince = r.now()
 		case i < 0:
-			missing = true
+			if r.now().Sub(missingSince) >= missingGrace {
+				return nil
+			}
 		default:
-			missing = false
+			missingSince = time.Time{}
 
 			if cwd := agents[i].Cwd; cwd != "" && !isWithin(r.dir, cwd) {
 				return fmt.Errorf("%w: %s", ErrOtherCheckout, cwd)

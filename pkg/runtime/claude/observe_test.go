@@ -322,6 +322,12 @@ func TestRuntime_result_KeptNotes(t *testing.T) {
 	got, err = r.result(w)
 	require.NoError(t, err)
 	assert.Nil(t, got, "an earlier worker wrote it")
+
+	writeFile(t, "x", r.keptNotes(7), "brief.md")
+
+	got, err = r.result(w)
+	require.NoError(t, err)
+	assert.Nil(t, got, "a newer file next to it changes nothing")
 }
 
 func TestParseResult(t *testing.T) {
