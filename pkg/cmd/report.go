@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/ksysoev/muster/pkg/core"
 )
@@ -14,6 +15,8 @@ import (
 // reporter tells the user what happens in a run, one line per event.
 type reporter struct {
 	w io.Writer
+	// waiting are the pull requests the user was last told about waiting for.
+	waiting string
 }
 
 // event prints e, where s is the state after it. Events that say nothing new to the user print nothing.
@@ -28,7 +31,9 @@ func (r *reporter) event(e core.Event, s *core.State) { //nolint:gocritic // hug
 			return
 		}
 
-		r.line("Run finished: %s", s.Run.FinishReason)
+		r.line("Run finished: %s%s", s.Run.FinishReason, leftText(s))
+	case core.EventBacklogObserved:
+		r.waits(s)
 	case core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerStartFailed, core.EventWorkerObserved, core.EventWorkerFinished:
 		var p struct {
 			Kind   core.StartFailure `json:"kind"`
@@ -57,6 +62,68 @@ func (r *reporter) event(e core.Event, s *core.State) { //nolint:gocritic // hug
 		}
 	default:
 	}
+}
+
+// waits prints which pull requests the run waits for when nothing else keeps it going, once for the same ones.
+func (r *reporter) waits(s *core.State) {
+	if core.Remaining(s) != core.ActivityPullRequest {
+		return
+	}
+
+	var prs []string
+	for _, pr := range core.WaitingPRs(s) {
+		prs = append(prs, issueRef(pr.Issue)+" → "+pr.PullRequest)
+	}
+
+	waiting := strings.Join(prs, ", ")
+	if waiting == r.waiting {
+		return
+	}
+
+	r.waiting = waiting
+	r.line("Waiting for you to merge or close %s (Ctrl-C ends the wait, the same command resumes it)", waiting)
+}
+
+// leftText says which issues of the queue a run that is out of work leaves behind and why, grouped by status.
+func leftText(s *core.State) string {
+	if s.Run.FinishReason != core.ReasonNothingReady {
+		return ""
+	}
+
+	groups := make(map[core.Status][]string)
+
+	left := core.Left(s)
+	for i := range left {
+		text := issueRef(left[i].Number)
+
+		switch w, ok := s.Workers[left[i].Number]; {
+		case ok:
+			text += " (" + w.Reason + ")"
+		case left[i].Status == core.StatusBlocked:
+			text += " (by " + strings.Join(left[i].Blockers, ", ") + ")"
+		}
+
+		groups[left[i].Status] = append(groups[left[i].Status], text)
+	}
+
+	var parts []string
+
+	for _, status := range core.Statuses() {
+		if issues := groups[status]; len(issues) > 0 {
+			name := string(status)
+			if status == core.StatusReady {
+				name = "not started"
+			}
+
+			parts = append(parts, name+" "+strings.Join(issues, ", "))
+		}
+	}
+
+	if len(parts) == 0 {
+		return ""
+	}
+
+	return ". Left: " + strings.Join(parts, "; ")
 }
 
 // resumed prints that an earlier run goes on and which workers it still has.
@@ -132,7 +199,8 @@ func (r *reporter) result(w *core.Worker) {
 	r.line("#%d → %s%s", w.Issue, w.Result.PRURL, ci)
 }
 
-// cleanup prints how e, a step of the cleanup of a finished worker, went. An open pull request is not mentioned again.
+// cleanup prints how e went: a step of the cleanup of a finished worker, or a change of its pull request after that.
+// An open pull request is not mentioned again.
 func (r *reporter) cleanup(e *core.Event, s *core.State) error {
 	switch e.Type {
 	case core.EventPullRequestObserved:
@@ -141,14 +209,24 @@ func (r *reporter) cleanup(e *core.Event, s *core.State) error {
 			return err
 		}
 
-		id := s.Workers[p.Issue].ID
+		w := s.Workers[p.Issue]
+		id := w.ID
 
 		switch p.State {
 		case core.PullRequestOpen:
+		case core.PullRequestNone:
+			r.line("#%d: %s, worker %s left in place", p.Issue, p.Reason, id)
+		case core.PullRequestMerged, core.PullRequestClosed:
+			if w.Cleanup != core.CleanupSkipped {
+				r.line("#%d: pull request is %s", p.Issue, p.State)
+
+				return nil
+			}
+
+			r.line("#%d: pull request is %s, worker %s left in place", p.Issue, p.State, id)
 		case core.PullRequestUnknown:
 			r.line("#%d: pull request not checked (%s), worker %s left in place", p.Issue, p.Reason, id)
 		default:
-			r.line("#%d: pull request is %s, worker %s left in place", p.Issue, p.State, id)
 		}
 	case core.EventNotesKept:
 		var p core.NotesKept

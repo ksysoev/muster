@@ -33,7 +33,7 @@ func Reduce(s State, e Event) (State, []Command, error) {
 	case EventRunFinished:
 		err = applyRunFinished(&next.Run, &e)
 	case EventTaskObserved:
-		err = applyTaskObserved(&next.Backlog, &e)
+		err = applyTaskObserved(&next, &e)
 	case EventBacklogObserved:
 		err = applyBacklogObserved(&next.Backlog, &e)
 	case EventWorkerStarting:
@@ -139,7 +139,10 @@ func applyRunFinished(run *Run, e *Event) error {
 
 // applyTaskObserved records the facts of one issue in backlog, replacing what an earlier read recorded for it.
 // It does not need a started run: "muster plan" observes a backlog without one.
-func applyTaskObserved(backlog *Backlog, e *Event) error {
+// An issue that had an open pull request and has none any more may have been merged a moment ago.
+func applyTaskObserved(s *State, e *Event) error {
+	backlog := &s.Backlog
+
 	var p TaskObserved
 	if err := decodePayload(e, &p); err != nil {
 		return err
@@ -147,6 +150,17 @@ func applyTaskObserved(backlog *Backlog, e *Event) error {
 
 	if p.Number <= 0 {
 		return invalidEvent(e, fmt.Sprintf("invalid issue number %d", p.Number))
+	}
+
+	before := backlog.Tasks[p.Number]
+	gone := len(openPRs(before.ClosingPRs, backlog.Repo)) > 0 && len(openPRs(p.ClosingPRs, backlog.Repo)) == 0
+
+	if w, ok := s.Workers[p.Number]; ok && gone && !w.Active() {
+		// The read after a pull request was seen closed only confirms that. One that is gone later was opened again.
+		if closed := w.PullRequest == PullRequestClosed && backlog.Stale; !closed {
+			w.MergedAt = e.Time
+			s.setWorker(&w)
+		}
 	}
 
 	tasks := maps.Clone(backlog.Tasks)
@@ -166,8 +180,8 @@ func applyTaskObserved(backlog *Backlog, e *Event) error {
 
 // applyBacklogObserved closes a read of the backlog: it records the read's scope and keeps only the facts of the
 // issues in it, so issues that were closed or left the scope drop out. Every issue in scope must have been
-// observed by a task_observed event of this read, that is since the previous backlog_observed event: facts left
-// over from an earlier read do not count.
+// observed by a task_observed event of this read, that is since the previous backlog_observed event, or be named as
+// unchanged: other facts left over from an earlier read do not count.
 func applyBacklogObserved(backlog *Backlog, e *Event) error {
 	var p BacklogObserved
 	if err := decodePayload(e, &p); err != nil {
@@ -178,7 +192,7 @@ func applyBacklogObserved(backlog *Backlog, e *Event) error {
 
 	for _, n := range p.Tasks {
 		t, ok := backlog.Tasks[n]
-		if !ok || !slices.Contains(backlog.Pending, n) {
+		if !ok || (!slices.Contains(backlog.Pending, n) && !slices.Contains(p.Unchanged, n)) {
 			return invalidEvent(e, fmt.Sprintf("task #%d not observed in this read", n))
 		}
 
@@ -195,6 +209,7 @@ func applyBacklogObserved(backlog *Backlog, e *Event) error {
 	backlog.Tasks = tasks
 	backlog.ObservedAt = e.Time
 	backlog.Observed = true
+	backlog.Stale = false
 
 	return nil
 }

@@ -11,9 +11,9 @@ import (
 
 // Reasons a run finishes with.
 const (
-	// ReasonDone is a run whose worker reached its end.
+	// ReasonDone is a run with no issue left to work on.
 	ReasonDone = "done"
-	// ReasonNothingReady is a run with no issue left to start.
+	// ReasonNothingReady is a run with issues left that nothing in the run can make ready.
 	ReasonNothingReady = "nothing ready"
 	// ReasonNotStarted is a run whose worker was refused by the runtime.
 	ReasonNotStarted = "worker not started"
@@ -28,7 +28,7 @@ func commands(s *State, e *Event) ([]Command, error) {
 	switch e.Type {
 	case EventRunResumed:
 		return resume(s)
-	case EventBacklogObserved, EventWorkerStartFailed, EventWorkerObserved:
+	case EventBacklogObserved, EventWorkerStarted, EventWorkerStartFailed, EventWorkerObserved:
 		return decide(s)
 	case EventWorkerFinished, EventPullRequestObserved, EventNotesKept, EventWorkerRemoved, EventWorkerRemoveFailed:
 		return cleanUpNext(s, e)
@@ -76,38 +76,63 @@ func findStarting(s *State) ([]Command, error) {
 	return cmds, nil
 }
 
-// decide returns what a run does next: wait for its worker or a cleanup, start a worker for the first ready issue that
-// has none, or finish. A run brings one worker to its end.
+// decide returns what a run does next: start a worker for the first ready issue that had none while a slot is free,
+// wait, or finish. It asks for one start at a time, as the event that records the start leads to the next decision.
+// Nothing is decided on a backlog that may have changed since it was read.
 func decide(s *State) ([]Command, error) {
 	if !s.Run.active() {
 		return nil, nil
 	}
 
-	for issue := range s.Workers {
-		if s.Workers[issue].StartFailure == StartFailedRefused {
-			return finishCommand(ReasonNotStarted)
-		}
-	}
+	active, cleaning, refused := countWorkers(s)
 
-	for issue := range s.Workers {
-		if w := s.Workers[issue]; w.Active() || w.Cleanup.pending() {
+	if refused {
+		// No other issue could be started either. The workers that run are still brought to their end.
+		if active > 0 || cleaning {
 			return nil, nil
 		}
+
+		return finishCommand(ReasonNotStarted)
 	}
 
-	if s.Run.Settled {
-		return finishCommand(ReasonDone)
-	}
-
-	if !s.Backlog.Observed {
+	if !s.Backlog.Observed || s.Backlog.Stale {
 		return nil, nil
 	}
 
-	issue, ok := nextIssue(s)
-	if !ok {
-		return finishCommand(ReasonNothingReady)
+	sc := newSchedule(s)
+
+	if issue, ok := sc.next(); ok && active < max(1, s.Run.Config.Parallel) {
+		return startCommand(s, issue)
 	}
 
+	switch {
+	case sc.remaining() != ActivityNone:
+		return nil, nil
+	case len(sc.left()) > 0:
+		return finishCommand(ReasonNothingReady)
+	default:
+		return finishCommand(ReasonDone)
+	}
+}
+
+// countWorkers returns how many workers take up a slot, whether a finished one is being put away and whether the
+// runtime refused to start one.
+func countWorkers(s *State) (active int, cleaning, refused bool) {
+	for issue := range s.Workers {
+		w := s.Workers[issue]
+		if w.Active() {
+			active++
+		}
+
+		cleaning = cleaning || w.Cleanup.pending()
+		refused = refused || w.StartFailure == StartFailedRefused
+	}
+
+	return active, cleaning, refused
+}
+
+// startCommand returns the command that starts a worker for issue.
+func startCommand(s *State, issue int) ([]Command, error) {
 	repo := s.Backlog.Repo
 
 	cmd, err := newCommand("start_worker/"+strconv.Itoa(issue), CommandStartWorker, StartWorker{
@@ -119,20 +144,6 @@ func decide(s *State) ([]Command, error) {
 	}
 
 	return []Command{cmd}, nil
-}
-
-// nextIssue returns the first ready issue of the queue that has no worker yet.
-func nextIssue(s *State) (int, bool) {
-	rules := DefaultRules()
-	queue := BuildQueue(&s.Backlog, &rules)
-
-	for i := range queue {
-		if _, ok := s.Workers[queue[i].Number]; !ok && queue[i].Status == StatusReady {
-			return queue[i].Number, true
-		}
-	}
-
-	return 0, false
 }
 
 // finishCommand returns the command that ends the run for reason.

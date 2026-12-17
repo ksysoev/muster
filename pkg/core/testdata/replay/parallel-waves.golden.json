@@ -1,0 +1,330 @@
+{
+  "steps": [
+    {
+      "commands": [
+        {
+          "id": "start_worker/5",
+          "type": "start_worker",
+          "payload": {
+            "repo": "ksysoev/muster",
+            "name": "muster-5",
+            "worktree": "issue-5",
+            "permission_mode": "auto",
+            "issue": 5
+          }
+        }
+      ],
+      "seq": 7
+    },
+    {
+      "commands": [
+        {
+          "id": "start_worker/1",
+          "type": "start_worker",
+          "payload": {
+            "repo": "ksysoev/muster",
+            "name": "muster-1",
+            "worktree": "issue-1",
+            "permission_mode": "auto",
+            "issue": 1
+          }
+        }
+      ],
+      "seq": 9
+    },
+    {
+      "commands": [
+        {
+          "id": "check_pull_request/1",
+          "type": "check_pull_request",
+          "payload": {
+            "repo": "ksysoev/muster",
+            "url": "https://github.com/ksysoev/muster/pull/40",
+            "issue": 1
+          }
+        }
+      ],
+      "seq": 12
+    },
+    {
+      "commands": [
+        {
+          "id": "keep_notes/1",
+          "type": "keep_notes",
+          "payload": {
+            "requested_at": "2026-12-17T10:03:00Z",
+            "id": "aaaa0001",
+            "issue": 1
+          }
+        }
+      ],
+      "seq": 13
+    },
+    {
+      "commands": [
+        {
+          "id": "remove_worker/1",
+          "type": "remove_worker",
+          "payload": {
+            "id": "aaaa0001",
+            "worktree": "issue-1",
+            "issue": 1
+          }
+        }
+      ],
+      "seq": 14
+    },
+    {
+      "commands": [
+        {
+          "id": "start_worker/2",
+          "type": "start_worker",
+          "payload": {
+            "repo": "ksysoev/muster",
+            "name": "muster-2",
+            "worktree": "issue-2",
+            "permission_mode": "auto",
+            "issue": 2
+          }
+        }
+      ],
+      "seq": 17
+    },
+    {
+      "commands": [
+        {
+          "id": "start_worker/3",
+          "type": "start_worker",
+          "payload": {
+            "repo": "ksysoev/muster",
+            "name": "muster-3",
+            "worktree": "issue-3",
+            "permission_mode": "auto",
+            "issue": 3
+          }
+        }
+      ],
+      "seq": 27
+    },
+    {
+      "commands": [
+        {
+          "id": "check_pull_request/2",
+          "type": "check_pull_request",
+          "payload": {
+            "repo": "ksysoev/muster",
+            "url": "https://github.com/ksysoev/muster/pull/41",
+            "issue": 2
+          }
+        }
+      ],
+      "seq": 31
+    },
+    {
+      "commands": [
+        {
+          "id": "keep_notes/2",
+          "type": "keep_notes",
+          "payload": {
+            "requested_at": "2026-12-17T10:06:00Z",
+            "id": "aaaa0002",
+            "issue": 2
+          }
+        }
+      ],
+      "seq": 32
+    },
+    {
+      "commands": [
+        {
+          "id": "remove_worker/2",
+          "type": "remove_worker",
+          "payload": {
+            "id": "aaaa0002",
+            "worktree": "issue-2",
+            "issue": 2
+          }
+        }
+      ],
+      "seq": 33
+    },
+    {
+      "commands": [
+        {
+          "id": "start_worker/4",
+          "type": "start_worker",
+          "payload": {
+            "repo": "ksysoev/muster",
+            "name": "muster-4",
+            "worktree": "issue-4",
+            "permission_mode": "auto",
+            "issue": 4
+          }
+        }
+      ],
+      "seq": 44
+    },
+    {
+      "commands": [
+        {
+          "id": "finish_run",
+          "type": "finish_run",
+          "payload": {
+            "reason": "done"
+          }
+        }
+      ],
+      "seq": 48
+    }
+  ],
+  "state": {
+    "workers": {
+      "1": {
+        "requested_at": "2026-12-17T10:03:00Z",
+        "started_at": "2026-12-17T10:04:00Z",
+        "merged_at": "2026-12-17T10:10:00Z",
+        "result": {
+          "id": "aaaa0001",
+          "status": "pr_open",
+          "pr_url": "https://github.com/ksysoev/muster/pull/40",
+          "ci": "green",
+          "issue": 1
+        },
+        "id": "aaaa0001",
+        "name": "muster-1",
+        "worktree": "issue-1",
+        "phase": "finished",
+        "pull_request": "merged",
+        "cleanup": "done",
+        "issue": 1
+      },
+      "2": {
+        "requested_at": "2026-12-17T10:06:00Z",
+        "started_at": "2026-12-17T10:07:00Z",
+        "merged_at": "2026-12-17T10:19:00Z",
+        "result": {
+          "id": "aaaa0002",
+          "status": "pr_open",
+          "pr_url": "https://github.com/ksysoev/muster/pull/41",
+          "ci": "green",
+          "issue": 2
+        },
+        "id": "aaaa0002",
+        "name": "muster-2",
+        "worktree": "issue-2",
+        "phase": "finished",
+        "pull_request": "merged",
+        "cleanup": "done",
+        "issue": 2
+      },
+      "3": {
+        "requested_at": "2026-12-17T10:12:00Z",
+        "started_at": "2026-12-17T10:13:00Z",
+        "id": "aaaa0003",
+        "name": "muster-3",
+        "worktree": "issue-3",
+        "phase": "ended",
+        "end_state": "gone",
+        "issue": 3
+      },
+      "4": {
+        "requested_at": "2026-12-17T10:20:00Z",
+        "started_at": "2026-12-17T10:21:00Z",
+        "result": {
+          "id": "aaaa0004",
+          "status": "failed",
+          "reason": "no network",
+          "issue": 4
+        },
+        "id": "aaaa0004",
+        "name": "muster-4",
+        "worktree": "issue-4",
+        "phase": "finished",
+        "issue": 4
+      },
+      "5": {
+        "requested_at": "2026-12-17T10:02:00Z",
+        "started_at": "2026-12-17T10:03:00Z",
+        "result": {
+          "id": "aaaa0005",
+          "status": "stopped",
+          "reason": "needs a decision",
+          "issue": 5
+        },
+        "id": "aaaa0005",
+        "name": "muster-5",
+        "worktree": "issue-5",
+        "phase": "finished",
+        "issue": 5
+      }
+    },
+    "backlog": {
+      "observed_at": "2026-12-17T10:23:00Z",
+      "tasks": {
+        "3": {
+          "title": "Issue 3",
+          "blocked_by": [
+            {
+              "repo": "ksysoev/muster",
+              "number": 1,
+              "open": false
+            }
+          ],
+          "number": 3
+        },
+        "4": {
+          "title": "Issue 4",
+          "blocked_by": [
+            {
+              "repo": "ksysoev/muster",
+              "number": 1,
+              "open": false
+            },
+            {
+              "repo": "ksysoev/muster",
+              "number": 2,
+              "open": false
+            }
+          ],
+          "number": 4
+        },
+        "5": {
+          "milestone": {
+            "due_on": "2027-01-01T00:00:00Z",
+            "title": "v1"
+          },
+          "title": "Issue 5",
+          "number": 5
+        }
+      },
+      "repo": "ksysoev/muster",
+      "viewer": "ksysoev",
+      "open_issues": [
+        3,
+        4,
+        5
+      ],
+      "scope": [
+        3,
+        4,
+        5
+      ],
+      "observed": true
+    },
+    "run": {
+      "started_at": "2026-12-17T10:01:00Z",
+      "finished_at": "2026-12-17T10:24:00Z",
+      "finish_reason": "done",
+      "config": {
+        "repo": "ksysoev/muster",
+        "permission_mode": "auto",
+        "parallel": 2,
+        "update_every": 10,
+        "idle_exit": 0,
+        "no_merge": true
+      },
+      "started": true,
+      "finished": true
+    }
+  }
+}

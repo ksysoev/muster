@@ -48,6 +48,15 @@ func readingState() State {
 	return s
 }
 
+// observedStale is observedState, which may have changed since, after issue 2 was observed again.
+func observedStale() State {
+	s := observedState()
+	s.Backlog.Pending = []int{2}
+	s.Backlog.Stale = true
+
+	return s
+}
+
 func TestReduce(t *testing.T) {
 	rounds := 2
 
@@ -208,6 +217,23 @@ func TestReduce(t *testing.T) {
 			in:      observedState(),
 			event:   event(4, EventBacklogObserved, finishTime, `{"repo":"o/r","tasks":[1]}`),
 			wantErr: "backlog_observed (seq 4): task #1 not observed in this read",
+		},
+		{
+			name: "backlog observed with an unchanged task",
+			in:   observedStale(),
+			event: event(4, EventBacklogObserved, finishTime,
+				`{"repo":"o/r","viewer":"me","open_issues":[1,2,3],"tasks":[1,2],"unchanged":[1]}`),
+			want: State{Backlog: Backlog{
+				Repo: "o/r", Viewer: "me", OpenIssues: []int{1, 2, 3}, Scope: []int{1, 2},
+				Tasks:      map[int]TaskObserved{1: {Number: 1, Title: "One"}, 2: {Number: 2, Title: "Two"}},
+				ObservedAt: finishTime, Observed: true,
+			}},
+		},
+		{
+			name:    "backlog observed with an unchanged task that is not known",
+			in:      observedState(),
+			event:   event(4, EventBacklogObserved, finishTime, `{"repo":"o/r","tasks":[5],"unchanged":[5]}`),
+			wantErr: "backlog_observed (seq 4): task #5 not observed in this read",
 		},
 		{
 			name:    "backlog observed with bad payload",

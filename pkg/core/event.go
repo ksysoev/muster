@@ -35,7 +35,7 @@ const (
 	EventWorkerObserved EventType = "worker_observed"
 	// EventWorkerFinished records the result a worker reported. Its payload is WorkerFinished.
 	EventWorkerFinished EventType = "worker_finished"
-	// EventPullRequestObserved records the state of a finished worker's pull request. Its payload is
+	// EventPullRequestObserved records a change of the state of a finished worker's pull request. Its payload is
 	// PullRequestObserved.
 	EventPullRequestObserved EventType = "pull_request_observed"
 	// EventNotesKept records what became of a finished worker's notes, also when they could not be kept. Its payload
@@ -152,7 +152,7 @@ type PullRef struct {
 }
 
 // BacklogObserved is the payload of EventBacklogObserved. It closes one read of the backlog: every issue in Tasks
-// was recorded by a task_observed event of the same read, and an issue observed before but missing from Tasks is
+// was recorded by a task_observed event of the same read or is in Unchanged, and an issue observed before but missing from Tasks is
 // no longer open or no longer in scope.
 type BacklogObserved struct {
 	// Repo is the repository as "owner/repo".
@@ -166,6 +166,8 @@ type BacklogObserved struct {
 	OpenIssues []int `json:"open_issues"`
 	// Tasks are the numbers of the issues in scope.
 	Tasks []int `json:"tasks"`
+	// Unchanged are those of Tasks whose facts are the same as in the read before, so they are not recorded again.
+	Unchanged []int `json:"unchanged,omitempty"`
 }
 
 // BacklogRead is one complete read of a backlog by a Tracker: the facts of every issue in scope and the event that

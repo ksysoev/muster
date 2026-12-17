@@ -48,18 +48,6 @@
     {
       "commands": [
         {
-          "id": "finish_run",
-          "type": "finish_run",
-          "payload": {
-            "reason": "done"
-          }
-        }
-      ],
-      "seq": 11
-    },
-    {
-      "commands": [
-        {
           "id": "check_pull_request/7",
           "type": "check_pull_request",
           "payload": {
@@ -112,6 +100,34 @@
         }
       ],
       "seq": 18
+    },
+    {
+      "commands": [
+        {
+          "id": "keep_notes/7",
+          "type": "keep_notes",
+          "payload": {
+            "requested_at": "2026-12-17T10:06:00Z",
+            "id": "aaaa0007",
+            "issue": 7
+          }
+        }
+      ],
+      "seq": 19
+    },
+    {
+      "commands": [
+        {
+          "id": "keep_notes/7",
+          "type": "keep_notes",
+          "payload": {
+            "requested_at": "2026-12-17T10:06:00Z",
+            "id": "aaaa0007",
+            "issue": 7
+          }
+        }
+      ],
+      "seq": 21
     }
   ],
   "state": {
@@ -119,6 +135,7 @@
       "7": {
         "requested_at": "2026-12-17T10:06:00Z",
         "started_at": "2026-12-17T10:07:00Z",
+        "merged_at": "2026-12-17T10:19:00Z",
         "result": {
           "id": "aaaa0007",
           "status": "pr_open",
@@ -130,7 +147,8 @@
         "name": "muster-7",
         "worktree": "issue-7",
         "phase": "finished",
-        "cleanup": "skipped",
+        "pull_request": "merged",
+        "cleanup": "keep_notes",
         "issue": 7
       }
     },

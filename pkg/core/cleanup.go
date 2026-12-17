@@ -22,7 +22,8 @@ const (
 	CleanupRemove CleanupPhase = "remove"
 	// CleanupDone is a worker that was removed.
 	CleanupDone CleanupPhase = "done"
-	// CleanupFailed is a worker left in place because a step failed. The cleanup starts again when the run is resumed.
+	// CleanupFailed is a worker left in place because a step failed. The cleanup starts again when the run is resumed and
+	// when the pull request is merged.
 	CleanupFailed CleanupPhase = "failed"
 	// CleanupSkipped is a worker left in place for good because its pull request is not open any more.
 	CleanupSkipped CleanupPhase = "skipped"
@@ -33,6 +34,9 @@ func (p CleanupPhase) pending() bool {
 	return p == CleanupCheckPR || p == CleanupKeepNotes || p == CleanupRemove
 }
 
+// unfinished reports whether the cleanup was begun and neither came to its end nor was given up.
+func (p CleanupPhase) unfinished() bool { return p.pending() || p == CleanupFailed }
+
 // PullRequestState is the state of a pull request.
 type PullRequestState string
 
@@ -41,8 +45,10 @@ const (
 	PullRequestOpen   PullRequestState = "open"
 	PullRequestClosed PullRequestState = "closed"
 	PullRequestMerged PullRequestState = "merged"
-	// PullRequestUnknown is a pull request that cannot be read, also because there is none.
+	// PullRequestUnknown is a pull request that cannot be read.
 	PullRequestUnknown PullRequestState = "unknown"
+	// PullRequestNone is a pull request that the run's repository does not have, so what the worker reported is wrong.
+	PullRequestNone PullRequestState = "none"
 )
 
 // PullRequestObserved is the payload of EventPullRequestObserved.
@@ -51,7 +57,7 @@ type PullRequestObserved struct {
 	URL string `json:"url"`
 	// State is the state of the pull request.
 	State PullRequestState `json:"state"`
-	// Reason says why State is PullRequestUnknown.
+	// Reason says why State is PullRequestUnknown or PullRequestNone.
 	Reason string `json:"reason,omitempty"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`
@@ -112,36 +118,60 @@ type WorkerRemoveFailed struct {
 func (w *Worker) startCleanup(cfg *RunConfig) {
 	switch {
 	case w.Cleanup == CleanupDone || w.Cleanup == CleanupSkipped:
-	case cfg.NoMerge && w.Result != nil && w.Result.Status == ResultPROpen:
+	case cfg.NoMerge && w.WaitsForMerge():
 		w.Cleanup = CleanupCheckPR
+	case cfg.NoMerge && w.Cleanup.unfinished() && w.PullRequest == PullRequestMerged:
+		w.Cleanup = CleanupKeepNotes
 	default:
 		w.Cleanup = ""
 	}
 }
 
-// applyPullRequestObserved records whether the pull request of a worker that is cleaned up is open.
+// applyPullRequestObserved records the state of the pull request of a worker that waits for it to be merged, and takes
+// the cleanup of the worker further when it waited to know that state.
 func applyPullRequestObserved(s *State, e *Event) error {
 	var p PullRequestObserved
 	if err := decodePayload(e, &p); err != nil {
 		return err
 	}
 
-	w, err := cleaningWorker(s, e, p.Issue, CleanupCheckPR)
-	if err != nil {
-		return err
+	w, ok := s.Workers[p.Issue]
+	if !ok || !w.WaitsForMerge() {
+		return invalidEvent(e, fmt.Sprintf("the worker of issue #%d waits for no pull request", p.Issue))
 	}
 
 	switch p.State {
 	case PullRequestOpen:
-		w.Cleanup = CleanupKeepNotes
-	case PullRequestClosed, PullRequestMerged:
-		w.Cleanup = CleanupSkipped
+		if w.Cleanup == CleanupCheckPR || (w.Cleanup == CleanupFailed && w.PullRequest == PullRequestUnknown) {
+			w.Cleanup = CleanupKeepNotes
+		}
+	case PullRequestMerged:
+		switch {
+		case w.Cleanup == CleanupCheckPR && w.PullRequest == "":
+			w.Cleanup = CleanupSkipped
+		case w.Cleanup.unfinished():
+			// The cleanup had begun before and failed or was cut short, also in an earlier process.
+			w.Cleanup = CleanupKeepNotes
+		default:
+		}
+
+		w.MergedAt = e.Time
+		s.Backlog.Stale = true
+	case PullRequestClosed, PullRequestNone:
+		if w.Cleanup.unfinished() {
+			w.Cleanup = CleanupSkipped
+		}
+
+		s.Backlog.Stale = true
 	case PullRequestUnknown:
-		w.Cleanup = CleanupFailed
+		if w.Cleanup == CleanupCheckPR {
+			w.Cleanup = CleanupFailed
+		}
 	default:
 		return invalidEvent(e, fmt.Sprintf("unknown state %q", p.State))
 	}
 
+	w.PullRequest = p.State
 	s.setWorker(&w)
 
 	return nil

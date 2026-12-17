@@ -46,7 +46,11 @@ func TestForge_PullRequestState(t *testing.T) {
 		},
 		{name: "unknown state", url: pr, out: answer("ODD", "o/r.x"), wantErr: ErrUnexpectedState},
 		{name: "not JSON", url: pr, out: "", wantErr: ErrBadResponse},
-		{name: "not found", url: pr, ghErr: broken, wantErr: broken},
+		{name: "not read", url: pr, ghErr: broken, wantErr: broken},
+		{
+			name: "not found", url: pr, wantErr: core.ErrNoPullRequest,
+			ghErr: errors.New("GraphQL: Could not resolve to a PullRequest with the number of 40. (repository.pullRequest)"),
+		},
 		{name: "an issue", url: "https://github.com/o/r/issues/40", wantErr: ErrNotPullRequest},
 		{name: "no number", url: "https://github.com/o/r/pull/", wantErr: ErrNotPullRequest},
 		{name: "another host", url: "https://example.com/o/r/pull/40", wantErr: ErrNotPullRequest},
@@ -63,6 +67,7 @@ func TestForge_PullRequestState(t *testing.T) {
 			got, err := New(gh).PullRequestState(t.Context(), "o/r.x", tt.url)
 
 			require.ErrorIs(t, err, tt.wantErr)
+			assert.Equal(t, errors.Is(err, core.ErrNoPullRequest), errors.Is(tt.wantErr, core.ErrNoPullRequest))
 			assert.Equal(t, tt.want, got)
 		})
 	}

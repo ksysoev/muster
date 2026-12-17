@@ -16,8 +16,23 @@ import (
 	"github.com/ksysoev/muster/pkg/observe"
 )
 
-// DefaultPollInterval is the time between two looks at the workers.
-const DefaultPollInterval = 30 * time.Second
+// Default times between two looks.
+const (
+	// DefaultPollInterval is for the workers.
+	DefaultPollInterval = 30 * time.Second
+	// DefaultPullRequestInterval is for the pull requests that wait to be merged.
+	DefaultPullRequestInterval = time.Minute
+	// DefaultBacklogInterval is for the backlog, which is also read whenever core finds that it may have changed.
+	DefaultBacklogInterval = 5 * time.Minute
+)
+
+// DefaultPullRequestsTimeout limits one look at all waiting pull requests, so that many of them, or a GitHub that hangs,
+// do not keep the run from watching its workers.
+const DefaultPullRequestsTimeout = time.Minute
+
+// maxBacklogFailures is how many reads of the backlog may fail in a row before a run with nothing to watch gives up. At
+// one try a minute that is enough for a network that comes back.
+const maxBacklogFailures = 15
 
 // Config holds what an Engine needs.
 type Config struct {
@@ -32,12 +47,26 @@ type Config struct {
 	// OnEvent, when set, is called for every event the engine records, with the state after it. It is not called for
 	// the events of earlier processes.
 	OnEvent func(core.Event, *core.State)
-	// PollInterval is the time between two looks at the workers, DefaultPollInterval when zero.
+	// PollInterval is the time between two looks at the workers, DefaultPollInterval when zero. The other intervals are
+	// checked as often, so shorter ones have no effect.
 	PollInterval time.Duration
+	// PullRequestInterval is the time between two looks at the waiting pull requests, DefaultPullRequestInterval when
+	// zero. A backlog that could not be read is tried again after the same time.
+	PullRequestInterval time.Duration
+	// PullRequestsTimeout limits one look at all waiting pull requests, DefaultPullRequestsTimeout when zero. The next look
+	// begins with those that were left.
+	PullRequestsTimeout time.Duration
+	// BacklogInterval is the longest time between two reads of the backlog, DefaultBacklogInterval when zero. While GitHub
+	// has yet to close the issue of a merged pull request, it is PullRequestInterval if that is shorter.
+	BacklogInterval time.Duration
 }
 
 // Engine executes one run. It is used for a single call of Run.
 type Engine struct {
+	// nextPullRequests is when the waiting pull requests are looked at again, zero for at once.
+	nextPullRequests time.Time
+	// nextBacklog is when the backlog is read again at the latest, zero for at once.
+	nextBacklog time.Time
 	// pending are the commands not executed yet, in order.
 	pending []core.Command
 	// ended holds the issues whose worker the last look found ended.
@@ -46,8 +75,17 @@ type Engine struct {
 	state core.State
 	// seq is the sequence number of the last event in state.
 	seq uint64
+	// firstPullRequest is the issue the next look at the pull requests begins with: the first one that the last look had
+	// no time for, or 0.
+	firstPullRequest int
+	// backlogFailures is the number of reads of the backlog that failed in a row.
+	backlogFailures int
 	// unreadable is true while the workers cannot be read, so that a lasting failure is logged once.
 	unreadable bool
+	// pullRequestsUnreadable is the same for the pull requests.
+	pullRequestsUnreadable bool
+	// startUnknown is the same for the sessions of workers whose start is not settled.
+	startUnknown bool
 }
 
 // New returns an Engine for cfg.
@@ -56,14 +94,27 @@ func New(cfg Config) *Engine { //nolint:gocritic // hugeParam: called once per r
 		cfg.PollInterval = DefaultPollInterval
 	}
 
+	if cfg.PullRequestInterval <= 0 {
+		cfg.PullRequestInterval = DefaultPullRequestInterval
+	}
+
+	if cfg.PullRequestsTimeout <= 0 {
+		cfg.PullRequestsTimeout = DefaultPullRequestsTimeout
+	}
+
+	if cfg.BacklogInterval <= 0 {
+		cfg.BacklogInterval = DefaultBacklogInterval
+	}
+
 	return &Engine{cfg: cfg}
 }
 
-// Run starts the run, or resumes it when the log has one, and works until it is finished. It brings one worker to its
-// end; workers of an earlier process that still run are watched, not started again.
+// Run starts the run, or resumes it when the log has one, and works through the queue until core finds that nothing can
+// happen any more. Workers of an earlier process that still run are watched, not started again.
 //
 // When ctx is canceled the run is recorded as interrupted and Run returns nil. Workers are never stopped. Run returns
-// an error when a worker was refused by the runtime, or when the log, the backlog or an earlier start cannot be read.
+// an error when a worker was refused by the runtime, when the log or an earlier start cannot be read, or when the first
+// read of the backlog fails and there is nothing to watch meanwhile.
 func (e *Engine) Run(ctx context.Context, cfg core.RunConfig) error { //nolint:gocritic // hugeParam: called once per run
 	if err := e.replay(ctx); err != nil {
 		return err
@@ -80,7 +131,7 @@ func (e *Engine) Run(ctx context.Context, cfg core.RunConfig) error { //nolint:g
 		return err
 	}
 
-	err = e.work(ctx, &cfg)
+	err = e.work(ctx)
 
 	switch {
 	case err == nil && e.state.Run.Finished:
@@ -116,48 +167,40 @@ func (e *Engine) replay(ctx context.Context) error {
 	return nil
 }
 
-// work executes commands and observes until the run is finished or ctx is canceled.
-func (e *Engine) work(ctx context.Context, cfg *core.RunConfig) error {
-	// A start that was cut short is settled first.
+// work executes commands and observes until the run is finished or ctx is canceled. The workers come first, so that a
+// result is not held up by GitHub, and the backlog last, as the other two may have changed it. The commands that follow
+// from one look are executed before the next one, so nothing is started on what an earlier look saw.
+func (e *Engine) work(ctx context.Context) error {
+	// What an earlier process left undone is settled first.
 	if err := e.execute(ctx); err != nil {
 		return err
 	}
 
-	// With a worker to watch no issue is chosen, so its result is not held up by a backlog that cannot be read.
-	if len(e.activeWorkers()) == 0 {
-		if err := observe.Backlog(ctx, e.cfg.Tracker, e.cfg.Store, cfg.Repo, cfg.Milestone); err != nil {
-			return err
-		}
+	looks := []func(context.Context) error{e.observeStarts, e.observeWorkers, e.observePullRequests, e.observeBacklog}
 
-		if err := e.sync(ctx); err != nil {
-			return err
-		}
+	for {
+		for _, look := range looks {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 
-		if err := e.execute(ctx); err != nil {
-			return err
-		}
-	}
+			if err := look(ctx); err != nil {
+				return err
+			}
 
-	ticker := time.NewTicker(e.cfg.PollInterval)
-	defer ticker.Stop()
-
-	for !e.state.Run.Finished {
-		if err := e.observeWorkers(ctx); err != nil {
-			return err
-		}
-
-		if err := e.execute(ctx); err != nil || e.state.Run.Finished {
-			return err
+			if err := e.execute(ctx); err != nil || e.state.Run.Finished {
+				return err
+			}
 		}
 
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-ticker.C:
+		case <-time.After(e.cfg.PollInterval):
+			// Counted from the end of this round, as a session that was just started or a daemon that restarts needs the
+			// time between two looks to show up, however long the round took.
 		}
 	}
-
-	return nil
 }
 
 // record appends an event and applies it. The event is tried on the current state first, because an event that does
@@ -194,7 +237,13 @@ func (e *Engine) sync(ctx context.Context) error {
 		}
 
 		e.state, e.seq = state, events[i].Seq
-		e.pending = append(e.pending, cmds...)
+
+		for _, cmd := range cmds {
+			// Several events recorded one after the other can lead to the same decision.
+			if !slices.ContainsFunc(e.pending, func(c core.Command) bool { return c.ID == cmd.ID }) {
+				e.pending = append(e.pending, cmd)
+			}
+		}
 
 		if e.cfg.OnEvent != nil {
 			e.cfg.OnEvent(events[i], &e.state)
@@ -262,9 +311,13 @@ func (e *Engine) startWorker(ctx context.Context, cmd *core.Command) error {
 		return e.recordStarted(ctx, p.Issue, ref)
 	}
 
-	// Nothing is recorded, so the worker stays starting and the next run looks for its session.
+	// Nothing is recorded, so the worker stays starting and its session is looked for later, by the next run when this
+	// one has nothing else to do.
 	if errors.Is(err, core.ErrStartUnknown) {
-		return fmt.Errorf("failed to start a worker for issue #%d, run again to look for it: %w", p.Issue, err)
+		// Another slot may be free. No event says so, hence a fresh backlog leads to the next decision.
+		e.nextBacklog = time.Time{}
+
+		return e.leaveStarting(ctx, p.Issue, fmt.Errorf("failed to start a worker for issue #%d, run again to look for it: %w", p.Issue, err))
 	}
 
 	failure := core.WorkerStartFailed{Issue: p.Issue, Kind: core.StartFailedRefused, Reason: err.Error()}
@@ -278,17 +331,24 @@ func (e *Engine) startWorker(ctx context.Context, cmd *core.Command) error {
 }
 
 // findWorker looks for the session of a worker whose start was cut short and records whether there is one. When that
-// is not known, or ctx is canceled, nothing is recorded: the worker stays starting and the next run looks again.
+// is not known, or ctx is canceled, nothing is recorded: the worker stays starting and is looked for again.
 func (e *Engine) findWorker(ctx context.Context, cmd *core.Command) error {
 	var p core.FindWorker
 	if err := decode(cmd, &p); err != nil {
 		return err
 	}
 
-	ref, ok, err := e.cfg.Runtime.FindWorker(ctx, p)
+	return e.lookForWorker(ctx, &p)
+}
+
+// lookForWorker does the work of findWorker.
+func (e *Engine) lookForWorker(ctx context.Context, p *core.FindWorker) error {
+	ref, ok, err := e.cfg.Runtime.FindWorker(ctx, *p)
 	if err != nil {
-		return fmt.Errorf("failed to find out whether the worker for issue #%d was started: %w", p.Issue, err)
+		return e.leaveStarting(ctx, p.Issue, fmt.Errorf("failed to find out whether the worker for issue #%d was started: %w", p.Issue, err))
 	}
+
+	e.startUnknown = false
 
 	if ok {
 		return e.recordStarted(ctx, p.Issue, ref)
@@ -297,6 +357,27 @@ func (e *Engine) findWorker(ctx context.Context, cmd *core.Command) error {
 	return e.record(ctx, core.EventWorkerStartFailed, core.WorkerStartFailed{
 		Issue: p.Issue, Kind: core.StartFailedNoSession, Reason: "the start was cut short and left no session",
 	})
+}
+
+// leaveStarting returns err, which says why it is not known whether the worker of issue was started, unless the run has
+// other workers or pull requests to watch. Then the worker stays starting, and takes up its slot, until it is known.
+func (e *Engine) leaveStarting(ctx context.Context, issue int, err error) error {
+	if ctx.Err() != nil || !e.watching() {
+		return err
+	}
+
+	if !e.startUnknown {
+		slog.Warn("Looking for a session again later", slog.Int("issue", issue), slog.Any("error", err))
+	}
+
+	e.startUnknown = true
+
+	return nil
+}
+
+// watching reports whether the run has an active worker with a session or a pull request that waits.
+func (e *Engine) watching() bool {
+	return len(e.activeWorkers()) > 0 || len(core.WaitingPRs(&e.state)) > 0
 }
 
 // recordStarted records the session ref of the worker for issue.
@@ -319,6 +400,8 @@ func (e *Engine) checkPullRequest(ctx context.Context, cmd *core.Command) error 
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
+	case errors.Is(err, core.ErrNoPullRequest):
+		observed.State, observed.Reason = core.PullRequestNone, err.Error()
 	case err != nil:
 		observed.State, observed.Reason = core.PullRequestUnknown, err.Error()
 	default:
@@ -373,13 +456,143 @@ func (e *Engine) finish(ctx context.Context, reason string) error {
 	return e.record(ctx, core.EventRunFinished, core.RunFinished{Reason: reason})
 }
 
+// observeBacklog reads the backlog when it is time to, or when core waits for a fresh one, and records it. One that
+// cannot be read is tried again after PullRequestInterval, and no issue is started meanwhile. A run with no worker and
+// no pull request to watch gives up at once when it has read no backlog yet, and else after maxBacklogFailures.
+func (e *Engine) observeBacklog(ctx context.Context) error {
+	wanted := (!e.state.Backlog.Observed || e.state.Backlog.Stale) && e.backlogFailures == 0
+	if !wanted && time.Now().Before(e.nextBacklog) {
+		return nil
+	}
+
+	cfg := &e.state.Run.Config
+
+	err := observe.Backlog(ctx, e.cfg.Tracker, e.cfg.Store, &e.state.Backlog, cfg.Repo, cfg.Milestone)
+	if err == nil {
+		if err := e.sync(ctx); err != nil {
+			return err
+		}
+
+		interval := e.cfg.BacklogInterval
+		if core.Closing(&e.state) {
+			interval = min(interval, e.cfg.PullRequestInterval)
+		}
+
+		e.backlogFailures, e.nextBacklog = 0, time.Now().Add(interval)
+
+		return nil
+	}
+
+	if ctx.Err() != nil || !errors.Is(err, observe.ErrUnreadable) {
+		return err
+	}
+
+	e.backlogFailures++
+
+	if !e.watching() && (!e.state.Backlog.Observed || e.backlogFailures >= maxBacklogFailures) {
+		return err
+	}
+
+	if e.backlogFailures == 1 {
+		slog.Warn("No issue is started until the backlog can be read, trying again", slog.Any("error", err))
+	}
+
+	e.nextBacklog = time.Now().Add(e.cfg.PullRequestInterval)
+
+	return nil
+}
+
+// observePullRequests looks at the pull requests that wait to be merged, when it is time to, and records what changed.
+// One that cannot be read is left as it is; the next look may work.
+func (e *Engine) observePullRequests(ctx context.Context) error {
+	if time.Now().Before(e.nextPullRequests) {
+		return nil
+	}
+
+	var unreadable error
+
+	lookCtx, cancel := context.WithTimeout(ctx, e.cfg.PullRequestsTimeout)
+	defer cancel()
+
+	issues := slices.Sorted(maps.Keys(e.state.Workers))
+	first, _ := slices.BinarySearch(issues, e.firstPullRequest)
+	e.firstPullRequest = 0
+
+	for _, issue := range slices.Concat(issues[first:], issues[:first]) {
+		w := e.state.Workers[issue]
+		if !w.WaitsForMerge() {
+			continue
+		}
+
+		p := core.PullRequestObserved{Issue: issue, URL: w.Result.PRURL}
+		state, err := e.cfg.Forge.PullRequestState(lookCtx, e.state.Run.Config.Repo, p.URL)
+
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case err != nil && lookCtx.Err() != nil:
+			if e.firstPullRequest == 0 {
+				e.firstPullRequest = issue
+			}
+
+			unreadable = errors.Join(unreadable, err)
+
+			continue
+		case errors.Is(err, core.ErrNoPullRequest):
+			state, p.Reason = core.PullRequestNone, err.Error()
+		case err != nil:
+			unreadable = errors.Join(unreadable, err)
+
+			continue
+		case state == w.PullRequest:
+			continue
+		}
+
+		p.State = state
+		if err := e.record(ctx, core.EventPullRequestObserved, p); err != nil {
+			return err
+		}
+	}
+
+	if unreadable != nil && !e.pullRequestsUnreadable {
+		slog.Warn("Failed to read the pull requests, trying again", slog.Any("error", unreadable))
+	}
+
+	e.pullRequestsUnreadable = unreadable != nil
+	e.nextPullRequests = time.Now().Add(e.cfg.PullRequestInterval)
+
+	return nil
+}
+
+// observeStarts looks for the sessions of workers whose start is not settled.
+func (e *Engine) observeStarts(ctx context.Context) error {
+	for _, issue := range slices.Sorted(maps.Keys(e.state.Workers)) {
+		w := e.state.Workers[issue]
+		if w.Phase != core.PhaseStarting {
+			continue
+		}
+
+		p := core.FindWorker{Issue: issue, Name: w.Name, Worktree: w.Worktree, RequestedAt: w.RequestedAt}
+		if err := e.lookForWorker(ctx, &p); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // observeWorkers looks at the active workers once and records what changed. Workers that cannot be read are left as
 // they are; the next look may work.
 //
 // An end is recorded only when two looks in a row find it: a session can be missing from the list right after its start
 // or while Claude's daemon restarts, and an issue whose worker ended is never started again.
 func (e *Engine) observeWorkers(ctx context.Context) error {
-	observations, err := e.cfg.Runtime.ObserveWorkers(ctx, e.activeWorkers())
+	active := e.activeWorkers()
+	if len(active) == 0 {
+		return nil
+	}
+
+	observations, err := e.cfg.Runtime.ObserveWorkers(ctx, active)
 
 	if err != nil && !e.unreadable && ctx.Err() == nil {
 		slog.Warn("Failed to read the workers, trying again", slog.Any("error", err))
@@ -419,12 +632,12 @@ func (e *Engine) observeWorkers(ctx context.Context) error {
 	return nil
 }
 
-// activeWorkers returns the workers that have not reached their end, by issue number.
+// activeWorkers returns the workers with a session that have not reached their end, by issue number.
 func (e *Engine) activeWorkers() []core.Worker {
 	var active []core.Worker
 
 	for _, issue := range slices.Sorted(maps.Keys(e.state.Workers)) {
-		if w := e.state.Workers[issue]; w.Active() {
+		if w := e.state.Workers[issue]; w.Active() && w.Phase != core.PhaseStarting {
 			active = append(active, w)
 		}
 	}

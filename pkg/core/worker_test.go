@@ -109,7 +109,7 @@ func TestReduce_WorkerEvents(t *testing.T) {
 				assert.Equal(t, PhaseStartFailed, w.Phase)
 				assert.Equal(t, StartFailedWorktreeExists, w.StartFailure)
 				assert.Equal(t, "there", w.Reason)
-				assert.False(t, s.Run.Settled)
+				assert.False(t, s.Backlog.Stale)
 			},
 		},
 		{
@@ -118,7 +118,7 @@ func TestReduce_WorkerEvents(t *testing.T) {
 			check: func(t *testing.T, s State) {
 				t.Helper()
 				assert.Empty(t, s.Workers)
-				assert.False(t, s.Run.Settled)
+				assert.False(t, s.Backlog.Stale)
 			},
 		},
 		{
@@ -147,7 +147,7 @@ func TestReduce_WorkerEvents(t *testing.T) {
 				assert.Equal(t, PhaseBlocked, w.Phase)
 				assert.Equal(t, BlockedOnQuestion, w.BlockedOn)
 				assert.Equal(t, askedTime, w.AskedAt)
-				assert.False(t, s.Run.Settled)
+				assert.False(t, s.Backlog.Stale)
 			},
 		},
 		{
@@ -157,7 +157,7 @@ func TestReduce_WorkerEvents(t *testing.T) {
 				t.Helper()
 				assert.Equal(t, PhaseEnded, s.Workers[1].Phase)
 				assert.Equal(t, EndGone, s.Workers[1].EndState)
-				assert.True(t, s.Run.Settled)
+				assert.True(t, s.Backlog.Stale)
 			},
 		},
 		{
@@ -216,7 +216,7 @@ func TestReduce_WorkerEvents(t *testing.T) {
 				assert.Equal(t, &WorkerFinished{
 					Issue: 1, ID: "aaaa0001", Status: ResultPROpen, PRURL: "https://x/1", CI: "green",
 				}, w.Result)
-				assert.True(t, s.Run.Settled)
+				assert.True(t, s.Backlog.Stale)
 			},
 		},
 		{
@@ -265,7 +265,7 @@ func TestReduce_WorkerEvents(t *testing.T) {
 
 func TestReduce_RunResumed(t *testing.T) {
 	in := workerState(PhaseWorking)
-	in.Run.Finished, in.Run.FinishedAt, in.Run.FinishReason, in.Run.Settled = true, finishTime, ReasonInterrupted, true
+	in.Run.Finished, in.Run.FinishedAt, in.Run.FinishReason = true, finishTime, ReasonInterrupted
 	in.Workers[2] = Worker{Issue: 2, Phase: PhaseStartFailed, StartFailure: StartFailedRefused}
 	in.Backlog.Pending = []int{1}
 
@@ -295,17 +295,44 @@ func TestDecide(t *testing.T) {
 		{name: "no run, as in muster plan", change: func(s *State) { s.Run = Run{} }},
 		{name: "run finished", change: func(s *State) { s.Run.Finished = true }},
 		{name: "backlog not read", change: func(s *State) { s.Backlog = Backlog{} }},
+		{name: "backlog may have changed", change: func(s *State) { s.Backlog.Stale = true }},
 		{
-			name:   "worker active",
+			name:   "no slot free",
 			change: func(s *State) { s.Workers = map[int]Worker{2: {Issue: 2, Phase: PhaseIdle}} },
 		},
 		{
-			name: "worker reached its end",
+			name: "more workers than slots, after a resume with fewer",
 			change: func(s *State) {
-				s.Run.Settled = true
-				s.Workers = map[int]Worker{1: {Issue: 1, Phase: PhaseFinished}}
+				s.Workers = map[int]Worker{2: {Issue: 2, Phase: PhaseIdle}, 4: {Issue: 4, Phase: PhaseWorking}}
 			},
-			wantID: "finish_run", payload: `{"reason":"done"}`,
+		},
+		{
+			name: "a slot free",
+			change: func(s *State) {
+				s.Run.Config.Parallel = 2
+				s.Workers = map[int]Worker{2: {Issue: 2, Phase: PhaseBlocked}}
+			},
+			wantID: "start_worker/1", payload: start("1"),
+		},
+		{
+			name: "a worker being started takes a slot",
+			change: func(s *State) {
+				s.Run.Config.Parallel = 2
+				s.Workers = map[int]Worker{2: {Issue: 2, Phase: PhaseStarting}, 4: {Issue: 4, Phase: PhaseStarted}}
+			},
+		},
+		{
+			name:   "a worker whose pull request waits takes no slot",
+			change: func(s *State) { s.Workers = map[int]Worker{2: withPR(2, PullRequestOpen)} },
+			wantID: "start_worker/1", payload: start("1"),
+		},
+		{
+			name: "a worker sent back to fix its pull request takes a slot",
+			change: func(s *State) {
+				w := withPR(2, PullRequestOpen)
+				w.Phase = PhaseWorking
+				s.Workers = map[int]Worker{2: w}
+			},
 		},
 		{
 			name:   "handled issue is not started again",
@@ -313,11 +340,42 @@ func TestDecide(t *testing.T) {
 			wantID: "start_worker/2", payload: start("2"),
 		},
 		{
+			name: "every issue handled",
+			change: func(s *State) {
+				s.Workers = map[int]Worker{
+					1: {Issue: 1, Phase: PhaseFinished, Result: &WorkerFinished{Status: ResultStopped}},
+					2: {Issue: 2, Phase: PhaseEnded, EndState: EndGone},
+				}
+			},
+			wantID: "finish_run", payload: `{"reason":"done"}`,
+		},
+		{
+			name:   "empty queue",
+			change: func(s *State) { s.Backlog.Scope = nil },
+			wantID: "finish_run", payload: `{"reason":"done"}`,
+		},
+		{
+			name: "only a pull request waits",
+			change: func(s *State) {
+				s.Workers = map[int]Worker{1: withPR(1, PullRequestOpen), 2: withPR(2, PullRequestMerged)}
+			},
+		},
+		{
 			name: "worktree exists",
 			change: func(s *State) {
 				s.Workers = map[int]Worker{1: {Issue: 1, Phase: PhaseStartFailed, StartFailure: StartFailedWorktreeExists}}
 			},
 			wantID: "start_worker/2", payload: start("2"),
+		},
+		{
+			name: "worktrees exist for every issue",
+			change: func(s *State) {
+				s.Workers = map[int]Worker{
+					1: {Issue: 1, Phase: PhaseStartFailed, StartFailure: StartFailedWorktreeExists},
+					2: {Issue: 2, Phase: PhaseStartFailed, StartFailure: StartFailedWorktreeExists},
+				}
+			},
+			wantID: "finish_run", payload: `{"reason":"nothing ready"}`,
 		},
 		{
 			name: "refused, also before the backlog is read",
@@ -328,12 +386,37 @@ func TestDecide(t *testing.T) {
 			wantID: "finish_run", payload: `{"reason":"worker not started"}`,
 		},
 		{
+			name: "refused while another worker runs",
+			change: func(s *State) {
+				s.Run.Config.Parallel = 3
+				s.Workers = map[int]Worker{
+					1: {Issue: 1, Phase: PhaseStartFailed, StartFailure: StartFailedRefused}, 4: {Issue: 4, Phase: PhaseWorking},
+				}
+			},
+		},
+		{
+			name: "refused while another worker is put away",
+			change: func(s *State) {
+				w := withPR(4, PullRequestOpen)
+				w.Cleanup = CleanupKeepNotes
+				s.Workers = map[int]Worker{1: {Issue: 1, Phase: PhaseStartFailed, StartFailure: StartFailedRefused}, 4: w}
+			},
+		},
+		{
 			name: "nothing ready",
 			change: func(s *State) {
 				s.Workers = map[int]Worker{1: {Issue: 1, Phase: PhaseEnded}}
 				s.Backlog.Tasks[2] = TaskObserved{Number: 2, Labels: []string{"needs-triage"}}
 			},
 			wantID: "finish_run", payload: `{"reason":"nothing ready"}`,
+		},
+		{
+			name: "only an issue of someone else is left",
+			change: func(s *State) {
+				s.Workers = map[int]Worker{1: {Issue: 1, Phase: PhaseEnded}}
+				s.Backlog.Tasks[2] = TaskObserved{Number: 2, Assignees: []string{"you"}}
+			},
+			wantID: "finish_run", payload: `{"reason":"done"}`,
 		},
 	}
 
