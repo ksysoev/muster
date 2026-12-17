@@ -2,17 +2,19 @@
 //
 // A replay test keeps a log in testdata and the expected outcome next to it:
 //
+//	var update = flag.Bool("update", false, "rewrite golden files from the replayed event logs")
+//
 //	func TestReplay(t *testing.T) {
-//		replaytest.Run(t, "testdata/replay/started.jsonl", "testdata/replay/started.golden.json")
+//		replaytest.Run(t, "testdata/replay/started.jsonl", "testdata/replay/started.golden.json", *update)
 //	}
 //
-// Run the tests with -update to write the golden files from the current reducer.
+// The package registers no flags: the calling test package owns its -update flag (or any other switch) and passes
+// its value to Run, which then writes the golden files from the current reducer.
 package replaytest
 
 import (
 	"bytes"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,8 +26,6 @@ import (
 	"github.com/ksysoev/muster/pkg/core"
 	"github.com/ksysoev/muster/pkg/store"
 )
-
-var update = flag.Bool("update", false, "rewrite golden files from the replayed event logs")
 
 // Step holds the commands Reduce returned for one event.
 type Step struct {
@@ -86,14 +86,14 @@ func Golden(logPath string) ([]byte, error) {
 }
 
 // Run replays the event log at logPath and fails tb unless the result equals the golden file at goldenPath.
-// With the -update flag it writes the golden file instead.
-func Run(tb testing.TB, logPath, goldenPath string) {
+// When update is true it writes the golden file instead, creating its directory if needed.
+func Run(tb testing.TB, logPath, goldenPath string, update bool) {
 	tb.Helper()
 
 	got, err := Golden(logPath)
 	require.NoError(tb, err)
 
-	if *update {
+	if update {
 		require.NoError(tb, os.MkdirAll(filepath.Dir(goldenPath), 0o750))
 		require.NoError(tb, os.WriteFile(goldenPath, got, 0o600))
 
@@ -101,10 +101,10 @@ func Run(tb testing.TB, logPath, goldenPath string) {
 	}
 
 	want, err := os.ReadFile(goldenPath)
-	require.NoError(tb, err, "missing golden file: run the test with -update to create it")
+	require.NoError(tb, err, "missing golden file: run the test in update mode (-update) to create it")
 
 	if !bytes.Equal(want, got) {
-		assert.Equal(tb, string(want), string(got), "replay of %s differs from %s (run with -update to accept)",
+		assert.Equal(tb, string(want), string(got), "replay of %s differs from %s (run in update mode (-update) to accept)",
 			logPath, goldenPath)
 	}
 }

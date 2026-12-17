@@ -165,7 +165,7 @@ func (l *Log) load(dir string) error {
 }
 
 // Append records an event of type typ with payload, stamped with the next sequence number, SchemaVersion and the
-// clock's time in UTC. An empty payload is stored as {}; any other payload must be valid JSON and is stored
+// clock's time in UTC. An empty payload is stored as {}; any other payload must be a JSON object and is stored
 // compacted. It writes the event as one line and syncs the file to disk before returning.
 // On error the file is cut back to its previous length and the sequence number is not used. If that cut fails too,
 // the Log is broken: this and every later Append return an error wrapping ErrBroken.
@@ -197,6 +197,10 @@ func (l *Log) Append(ctx context.Context, typ core.EventType, payload json.RawMe
 	var compact bytes.Buffer
 	if err := json.Compact(&compact, payload); err != nil {
 		return core.Event{}, fmt.Errorf("failed to append event: invalid payload: %w", err)
+	}
+
+	if !isObject(compact.Bytes()) {
+		return core.Event{}, errors.New("failed to append event: invalid payload: not a JSON object")
 	}
 
 	e := core.Event{

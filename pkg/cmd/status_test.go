@@ -326,6 +326,9 @@ func TestParseRemoteURL_Errors(t *testing.T) {
 		{name: "user and password", in: "https://user:hunter2@github.com/ksysoev", secrets: []string{"user", "hunter2"}}, //nolint:gosec // G101: fake credentials, the test checks they are removed
 		{name: "ssh with password", in: "ssh://git:hunter2@gitlab.com/ksysoev/muster.git", secrets: []string{"hunter2"}}, //nolint:gosec // G101: fake credentials, the test checks they are removed
 		{name: "bad URL with token", in: "https://tok%zz@github.com/x", secrets: []string{"tok%zz"}},
+		{name: "token with slash", in: "https://user:to/ken@gitlab.com/o/r.git", secrets: []string{"user", "to/ken", "ken"}},
+		{name: "token with question mark", in: "https://to?ken@gitlab.com/o/r.git", secrets: []string{"to?ken", "ken"}},
+		{name: "token with hash", in: "https://to#ken@gitlab.com/o/r.git", secrets: []string{"to#ken", "ken"}},
 	}
 
 	for _, tt := range tests {
@@ -351,7 +354,10 @@ func TestStripUserinfo(t *testing.T) {
 		{in: "https://tok@github.com/o/r.git", want: "https://github.com/o/r.git"},
 		{in: "https://u:p@ss@github.com/o/r", want: "https://github.com/o/r"},
 		{in: "ssh://git@github.com:22/o/r.git", want: "ssh://github.com:22/o/r.git"},
-		{in: "https://github.com/o/r@v1", want: "https://github.com/o/r@v1"},
+		{in: "https://github.com/o/r@v1", want: "https://v1"},
+		{in: "https://u:p/ss@github.com/o/r", want: "https://github.com/o/r"},
+		{in: "https://tok?en@github.com/o/r", want: "https://github.com/o/r"},
+		{in: "https://tok#en@github.com/o/r", want: "https://github.com/o/r"},
 		{in: "https://u:p@github.com", want: "https://github.com"}, //nolint:gosec // G101: fake credentials, the test checks they are removed
 		{in: "git@github.com:o/r.git", want: "git@github.com:o/r.git"},
 	}

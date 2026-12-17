@@ -142,7 +142,9 @@ func notGitHubRemoteError(s string, err error) error {
 }
 
 // stripUserinfo removes the user name and password, which may hold an access token, from a URL of the form
-// scheme://user:password@host/path. Other strings, scp-like "git@host:path" included, are returned unchanged.
+// scheme://user:password@host/path. Everything between "://" and the last '@' in the string is dropped, so userinfo
+// holding an unencoded '/', '?' or '#' is removed too; an '@' in the path drops part of the path as well, which only
+// matters for URLs muster rejects anyway. Other strings, scp-like "git@host:path" included, are returned unchanged.
 func stripUserinfo(s string) string {
 	i := strings.Index(s, "://")
 	if i < 0 {
@@ -150,19 +152,13 @@ func stripUserinfo(s string) string {
 	}
 
 	start := i + len("://")
-	rest := s[start:]
 
-	authority := rest
-	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
-		authority = rest[:end]
-	}
-
-	at := strings.LastIndex(authority, "@")
+	at := strings.LastIndex(s[start:], "@")
 	if at < 0 {
 		return s
 	}
 
-	return s[:start] + rest[at+1:]
+	return s[:start] + s[start+at+1:]
 }
 
 // replay reduces events in order from the zero state and returns the final state. Commands are ignored: status

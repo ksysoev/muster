@@ -151,9 +151,24 @@ func decodeLine(b []byte, wantSeq uint64) (core.Event, error) {
 		return core.Event{}, fmt.Errorf("%w: missing type", ErrCorrupt)
 	}
 
+	if e.Time.IsZero() {
+		return core.Event{}, fmt.Errorf("%w: missing time", ErrCorrupt)
+	}
+
+	if !isObject(e.Payload) {
+		return core.Event{}, fmt.Errorf("%w: payload is missing or not a JSON object", ErrCorrupt)
+	}
+
 	if e.Seq != wantSeq {
 		return core.Event{}, fmt.Errorf("%w: want seq %d, got %d", ErrSequence, wantSeq, e.Seq)
 	}
 
 	return e, nil
+}
+
+// isObject reports whether b, valid JSON, is a JSON object.
+func isObject(b []byte) bool {
+	b = bytes.TrimLeft(b, " \t\r\n")
+
+	return len(b) > 0 && b[0] == '{'
 }

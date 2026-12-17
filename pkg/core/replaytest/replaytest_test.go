@@ -2,6 +2,7 @@ package replaytest
 
 import (
 	"encoding/json"
+	"flag"
 	"os"
 	"path/filepath"
 	"testing"
@@ -82,11 +83,7 @@ func TestRun_Update(t *testing.T) {
 	logPath := writeFile(t, "started.jsonl", startedLog)
 	goldenPath := filepath.Join(t.TempDir(), "sub", "started.golden.json")
 
-	*update = true
-
-	t.Cleanup(func() { *update = false })
-
-	Run(t, logPath, goldenPath)
+	Run(t, logPath, goldenPath, true)
 
 	written, err := os.ReadFile(goldenPath)
 	require.NoError(t, err)
@@ -95,10 +92,8 @@ func TestRun_Update(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, string(want), string(written))
 
-	// Without -update the freshly written golden file matches.
-	*update = false
-
-	Run(t, logPath, goldenPath)
+	// Without update the freshly written golden file matches.
+	Run(t, logPath, goldenPath, false)
 }
 
 func TestRun_Mismatch(t *testing.T) {
@@ -106,7 +101,7 @@ func TestRun_Mismatch(t *testing.T) {
 	goldenPath := writeFile(t, "started.golden.json", "{}\n")
 
 	rec := &recorder{TB: t}
-	Run(rec, logPath, goldenPath)
+	Run(rec, logPath, goldenPath, false)
 
 	assert.True(t, rec.failed, "a golden file that differs must fail the test")
 }
@@ -122,3 +117,9 @@ func (r *recorder) Errorf(string, ...any) { r.failed = true }
 func (r *recorder) FailNow() { r.failed = true }
 
 func (*recorder) Helper() {}
+
+// TestPackage_RegistersNoFlags checks that importing replaytest leaves the flag namespace to the test package, so a
+// test package that defines its own -update flag does not panic on a duplicate.
+func TestPackage_RegistersNoFlags(t *testing.T) {
+	assert.Nil(t, flag.Lookup("update"), "replaytest must not register an -update flag")
+}

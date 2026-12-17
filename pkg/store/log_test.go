@@ -131,6 +131,11 @@ func TestLog_AppendRejects(t *testing.T) {
 	_, err := l.Append(context.Background(), core.EventRunStarted, json.RawMessage(`{broken`))
 	require.ErrorContains(t, err, "invalid payload")
 
+	for _, payload := range []string{`null`, `[]`, `"text"`, `42`, ` true `} {
+		_, err = l.Append(context.Background(), core.EventRunStarted, json.RawMessage(payload))
+		require.ErrorContains(t, err, "invalid payload: not a JSON object", "payload %s", payload)
+	}
+
 	_, err = l.Append(context.Background(), "", json.RawMessage(`{}`))
 	require.ErrorContains(t, err, "empty type")
 
@@ -379,6 +384,26 @@ func TestLoad_Errors(t *testing.T) {
 		{
 			name: "missing type", content: strings.Replace(line(1), `"type":"run_started",`, ``, 1) + "\n",
 			wantIs: ErrCorrupt, wantMsg: "line 1: corrupt event: missing type",
+		},
+		{
+			name: "missing time", content: strings.Replace(line(1), `"time":"2026-12-17T10:00:00Z",`, ``, 1) + "\n",
+			wantIs: ErrCorrupt, wantMsg: "line 1: corrupt event: missing time",
+		},
+		{
+			name: "zero time", content: line(1) + "\n" + strings.Replace(line(2), `2026-12-17T10:00:00Z`, `0001-01-01T00:00:00Z`, 1) + "\n",
+			wantIs: ErrCorrupt, wantMsg: "line 2: corrupt event: missing time",
+		},
+		{
+			name: "missing payload", content: strings.Replace(line(1), `,"payload":{}`, ``, 1) + "\n",
+			wantIs: ErrCorrupt, wantMsg: "line 1: corrupt event: payload is missing or not a JSON object",
+		},
+		{
+			name: "null payload", content: line(1) + "\n" + strings.Replace(line(2), `"payload":{}`, `"payload":null`, 1) + "\n",
+			wantIs: ErrCorrupt, wantMsg: "line 2: corrupt event: payload is missing or not a JSON object",
+		},
+		{
+			name: "array payload", content: strings.Replace(line(1), `"payload":{}`, `"payload":[]`, 1) + "\n",
+			wantIs: ErrCorrupt, wantMsg: "line 1: corrupt event: payload is missing or not a JSON object",
 		},
 		{
 			name: "bad field type", content: strings.Replace(line(1), `"seq":1`, `"seq":"one"`, 1) + "\n",

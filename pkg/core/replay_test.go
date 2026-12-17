@@ -1,6 +1,7 @@
 package core_test
 
 import (
+	"flag"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,6 +11,9 @@ import (
 
 	"github.com/ksysoev/muster/pkg/core/replaytest"
 )
+
+// update makes TestReplay rewrite the golden files instead of comparing against them.
+var update = flag.Bool("update", false, "rewrite golden files from the replayed event logs")
 
 // replayLogs returns the event logs in testdata/replay.
 func replayLogs(t *testing.T) []string {
@@ -27,7 +31,7 @@ func replayLogs(t *testing.T) []string {
 func TestReplay(t *testing.T) {
 	for _, log := range replayLogs(t) {
 		t.Run(filepath.Base(log), func(t *testing.T) {
-			replaytest.Run(t, log, strings.TrimSuffix(log, ".jsonl")+".golden.json")
+			replaytest.Run(t, log, strings.TrimSuffix(log, ".jsonl")+".golden.json", *update)
 		})
 	}
 }
