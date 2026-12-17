@@ -224,6 +224,108 @@ func TestReporter_Cleanup(t *testing.T) {
 	}
 }
 
+func TestReporter_Merge(t *testing.T) {
+	const left = " — muster leaves that to you and merges it once it passes\n"
+
+	gate := func(kind core.VerdictKind, wait core.Wait, detail string) core.Worker {
+		return core.Worker{Gate: core.Verdict{Kind: kind, Wait: wait, Detail: detail}}
+	}
+	queued := func(w core.Worker, state core.MergeState) core.Worker {
+		w.Merge.State = state
+
+		return w
+	}
+	passed := gate(core.VerdictPass, "", "abc")
+	wanted := passed
+	wanted.Merge.Wanted = true
+
+	tests := []struct {
+		name    string
+		typ     core.EventType
+		payload string
+		want    string
+		worker  core.Worker
+	}{
+		{name: "checks", worker: gate(core.VerdictPending, core.WaitChecks, "a,b"), want: "#7: pull request waits for its checks: a, b\n"},
+		{name: "first check", worker: gate(core.VerdictPending, core.WaitChecks, ""), want: "#7: pull request waits for its checks\n"},
+		{name: "review", worker: gate(core.VerdictPending, core.WaitReview, ""), want: "#7: pull request waits for a review\n"},
+		{name: "blocked", worker: gate(core.VerdictPending, core.WaitBlocked, ""), want: "#7: pull request is blocked by a rule of the repository\n"},
+		{name: "mergeable", worker: gate(core.VerdictPending, core.WaitMergeable, "")},
+		{name: "queued", worker: queued(gate(core.VerdictPending, core.WaitChecks, "a"), core.MergeQueued)},
+		{name: "red", worker: gate(core.VerdictRed, "", "a,b"), want: "#7: pull request failed its checks: a, b" + left},
+		{
+			name: "red in the queue", worker: queued(gate(core.VerdictRed, "", "a"), core.MergeQueued),
+			want: "#7: pull request failed its checks: a\n",
+		},
+		{name: "conflict", worker: gate(core.VerdictConflict, "", "main"), want: "#7: pull request has conflicts with main" + left},
+		{
+			name: "behind", worker: gate(core.VerdictBehind, "", "main"),
+			want: "#7: pull request is behind main and must be brought up to date" + left,
+		},
+		{name: "changes", worker: gate(core.VerdictChangesRequested, "", ""), want: "#7: pull request has changes requested" + left},
+		{
+			name: "draft", worker: gate(core.VerdictDraft, "", ""),
+			want: "#7: pull request is a draft, it is merged once it is ready for review and passes\n",
+		},
+		{name: "closed", worker: gate(core.VerdictClosed, "", ""), want: "#7: pull request is closed, worker aaaa0007 left in place\n"},
+		{
+			name: "unknown", worker: gate(core.VerdictUnknown, "", "no network, try it"),
+			want: "#7: pull request not checked (no network, try it), trying again\n",
+		},
+		{name: "passed", worker: wanted},
+		{name: "passed with auto-merge", worker: passed, want: "#7: pull request passed, GitHub merges it by itself\n"},
+		{name: "merged by the user", worker: core.Worker{PullRequest: core.PullRequestMerged}, want: "#7 merged → unblocks #8, #9\n"},
+		{name: "merging", typ: core.EventMergeStarted, worker: passed, want: "#7: pull request passed, merging it\n"},
+		{
+			name: "merge queued", typ: core.EventMergeFinished, payload: `{"issue":7,"state":"queued"}`,
+			want: "#7: merge queued, GitHub merges the pull request when it is its turn\n",
+		},
+		{
+			name: "merge failed", typ: core.EventMergeFinished, payload: `{"issue":7,"state":"failed","reason":"refused"}`,
+			want: "#7: merge failed (refused), trying again in 10 minutes if the pull request still passes\n",
+		},
+		{
+			name: "branch left", typ: core.EventBranchDeleteFailed, payload: `{"issue":7,"reason":"protected"}`,
+			worker: core.Worker{PullRequest: core.PullRequestMerged}, want: "#7: branch not deleted on GitHub (protected)\n",
+		},
+	}
+
+	blocker := []core.IssueRef{{Repo: "o/r", Number: 7, Open: true}}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+
+			e := core.Event{Type: tt.typ, Payload: json.RawMessage(tt.payload)}
+			if tt.typ == "" {
+				e.Type = core.EventGateObserved
+			}
+
+			if tt.payload == "" {
+				e.Payload = json.RawMessage(`{"issue":7}`)
+			}
+
+			tt.worker.Issue, tt.worker.ID = 7, "aaaa0007"
+
+			r := reporter{w: &out}
+			s := core.State{
+				Workers: map[int]core.Worker{7: tt.worker},
+				Backlog: core.Backlog{Repo: "o/r", Scope: []int{7, 8, 9}, Tasks: map[int]core.TaskObserved{
+					7: {Number: 7}, 8: {Number: 8, BlockedBy: blocker}, 9: {Number: 9, BlockedBy: blocker},
+				}},
+			}
+
+			r.event(e, &s)
+			assert.Equal(t, tt.want, out.String())
+
+			if e.Type == core.EventGateObserved && tt.worker.PullRequest == "" {
+				r.event(e, &s)
+				assert.Equal(t, tt.want, out.String(), "said once")
+			}
+		})
+	}
+}
+
 // What the run waits for is said once, and again when it changes.
 func TestReporter_Waiting(t *testing.T) {
 	var out bytes.Buffer
@@ -236,6 +338,7 @@ func TestReporter_Waiting(t *testing.T) {
 		}}
 	}
 	s := core.State{Workers: map[int]core.Worker{7: waits(7), 8: waits(8), 9: {Issue: 9, Phase: core.PhaseWorking}}}
+	s.Run.Config.NoMerge = true
 
 	r.event(observed, &s)
 	assert.Empty(t, out.String(), "a worker is active")
@@ -248,6 +351,17 @@ func TestReporter_Waiting(t *testing.T) {
 
 	assert.Equal(t, "Waiting for you to merge or close #7 → https://x/7, #8 → https://x/8 (Ctrl-C ends the wait, the same command resumes it)\n"+
 		"Waiting for you to merge or close #8 → https://x/8 (Ctrl-C ends the wait, the same command resumes it)\n", out.String())
+
+	// A run that merges waits for the rest.
+	s.Run.Config.NoMerge = false
+	dropped := waits(6)
+	dropped.Merge.State = core.MergeDropped
+	s.Workers[6] = dropped
+
+	out.Reset()
+	r.event(observed, &s)
+	assert.Equal(t, "Waiting for you to merge or close #6 → https://x/6 and for #8 → https://x/8 to pass "+
+		"(Ctrl-C ends the wait, the same command resumes it)\n", out.String())
 }
 
 func TestReporter_Left(t *testing.T) {

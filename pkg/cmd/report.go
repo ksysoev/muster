@@ -19,6 +19,8 @@ type reporter struct {
 	w io.Writer
 	// notifier gets the line of every item that opens. It may be nil.
 	notifier *notifier
+	// gates holds what the user was last told about the merge gate, by issue.
+	gates map[int]string
 	// waiting are the pull requests the user was last told about waiting for.
 	waiting string
 }
@@ -66,6 +68,10 @@ func (r *reporter) event(e core.Event, s *core.State) { //nolint:gocritic // hug
 		r.worker(&w)
 	case core.EventPullRequestObserved, core.EventNotesKept, core.EventWorkerRemoved, core.EventWorkerRemoveFailed:
 		if err := r.cleanup(&e, s); err != nil {
+			slog.Warn("Event not shown", slog.String("type", string(e.Type)), slog.Any("error", err))
+		}
+	case core.EventGateObserved, core.EventMergeStarted, core.EventMergeFinished, core.EventBranchDeleteFailed:
+		if err := r.merge(&e, s); err != nil {
 			slog.Warn("Event not shown", slog.String("type", string(e.Type)), slog.Any("error", err))
 		}
 	case core.EventAttentionOpened:
@@ -155,18 +161,149 @@ func (r *reporter) waits(s *core.State) {
 		return
 	}
 
-	var prs []string
+	var byUser, byMuster []string
+
 	for _, pr := range core.WaitingPRs(s) {
-		prs = append(prs, issueRef(pr.Issue)+" → "+pr.PullRequest)
+		text := issueRef(pr.Issue) + " → " + pr.PullRequest
+
+		if pr.ByUser {
+			byUser = append(byUser, text)
+		} else {
+			byMuster = append(byMuster, text)
+		}
 	}
 
-	waiting := strings.Join(prs, ", ")
+	var parts []string
+
+	if len(byUser) > 0 {
+		parts = append(parts, "for you to merge or close "+strings.Join(byUser, ", "))
+	}
+
+	if len(byMuster) > 0 {
+		parts = append(parts, "for "+strings.Join(byMuster, ", ")+" to pass")
+	}
+
+	waiting := strings.Join(parts, " and ")
 	if waiting == r.waiting {
 		return
 	}
 
 	r.waiting = waiting
-	r.line("Waiting for you to merge or close %s (Ctrl-C ends the wait, the same command resumes it)", waiting)
+	r.line("Waiting %s (Ctrl-C ends the wait, the same command resumes it)", waiting)
+}
+
+// merge prints what the merge gate says about a pull request when that is something else than before, and how a merge
+// went.
+func (r *reporter) merge(e *core.Event, s *core.State) error {
+	// The payloads of these events have fields of the same names.
+	var p core.MergeFinished
+	if err := json.Unmarshal(e.Payload, &p); err != nil {
+		return err
+	}
+
+	w := s.Workers[p.Issue]
+
+	if w.PullRequest == core.PullRequestMerged && e.Type != core.EventBranchDeleteFailed {
+		r.line("#%d merged → %s", p.Issue, unblocksText(core.Unblocks(s, p.Issue)))
+
+		return nil
+	}
+
+	switch e.Type {
+	case core.EventGateObserved:
+		text := gateText(&w)
+		if text != "" && text != r.gates[p.Issue] {
+			r.line("#%d: pull request %s", p.Issue, text)
+		}
+
+		if r.gates == nil {
+			r.gates = make(map[int]string)
+		}
+
+		r.gates[p.Issue] = text
+	case core.EventMergeStarted:
+		r.line("#%d: pull request passed, merging it", p.Issue)
+	case core.EventMergeFinished:
+		if p.State == core.MergeQueued {
+			r.line("#%d: merge queued, GitHub merges the pull request when it is its turn", p.Issue)
+
+			return nil
+		}
+
+		r.line("#%d: merge failed (%s), trying again in 10 minutes if the pull request still passes", p.Issue, p.Reason)
+	default:
+		r.line("#%d: branch not deleted on GitHub (%s)", p.Issue, p.Reason)
+	}
+
+	return nil
+}
+
+// unblocksText says which issues a merge unblocks.
+func unblocksText(issues []int) string {
+	if len(issues) == 0 {
+		return "unblocks nothing"
+	}
+
+	refs := make([]string, 0, len(issues))
+	for _, issue := range issues {
+		refs = append(refs, issueRef(issue))
+	}
+
+	return "unblocks " + strings.Join(refs, ", ")
+}
+
+// gateText says what the merge gate found about the pull request of w, or is empty when that is not worth a line.
+func gateText(w *core.Worker) string {
+	left := " — muster leaves that to you and merges it once it passes"
+
+	// muster does not ask for the merge of such a one again.
+	queued := w.Merge.State == core.MergeQueued || w.Merge.State == core.MergeDropped
+	if queued {
+		left = ""
+	}
+
+	names := strings.ReplaceAll(w.Gate.Detail, ",", ", ")
+
+	switch w.Gate.Kind {
+	case core.VerdictPending:
+		switch {
+		case queued:
+			return ""
+		case w.Gate.Wait == core.WaitChecks:
+			return "waits for its checks" + detail(names)
+		case w.Gate.Wait == core.WaitReview:
+			return "waits for a review"
+		case w.Gate.Wait == core.WaitBlocked:
+			return "is blocked by a rule of the repository"
+		default:
+			// GitHub knows in a moment.
+			return ""
+		}
+	case core.VerdictRed:
+		return "failed its checks" + detail(names) + left
+	case core.VerdictConflict:
+		return "has conflicts with " + w.Gate.Detail + left
+	case core.VerdictBehind:
+		return "is behind " + w.Gate.Detail + " and must be brought up to date" + left
+	case core.VerdictChangesRequested:
+		return "has changes requested" + left
+	case core.VerdictDraft:
+		return "is a draft, it is merged once it is ready for review and passes"
+	case core.VerdictClosed:
+		if w.Cleanup == core.CleanupDone {
+			return "is closed"
+		}
+
+		return "is closed, worker " + w.ID + " left in place"
+	case core.VerdictUnknown:
+		return "not checked (" + w.Gate.Detail + "), trying again"
+	default:
+		if !w.Merge.Wanted && !queued {
+			return "passed, GitHub merges it by itself"
+		}
+
+		return ""
+	}
 }
 
 // leftText says which issues of the queue a run that is out of work leaves behind and why, grouped by status.

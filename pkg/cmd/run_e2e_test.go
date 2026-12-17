@@ -91,11 +91,29 @@ esac
 // nine is there, which waits for issue 7, and no milestone. Pull request 4<n> is the one for issue 7+n. It is in the
 // state in the file pr-4<n>, open when there is none, and 40 is listed with issue 7 while that file says OPEN; once the number in the file merge-in is used up, one look at a
 // time, every pull request is merged and its issue closed. Its files are in %GITHUB%.
+//
+// The checks of a pull request passed, or are what the file checks-4<n> says. A merge is written to merges and is done
+// at once, unless the file queue is there: then it takes two looks at the merge gate. The head of 4<n> is abc4<n>, its
+// branch feat/4<n>, whose deletion is written to deleted.
 const fakeGHScript = `cd '%GITHUB%' || exit 1
 case "$1 $2" in
 "auth status") exit 0 ;;
 "api user") echo me ;;
 "api graphql")
+  case "$*" in *isInMergeQueue*)
+    n="$*"; n="${n##*number=}"; state=OPEN; queued=false; conclusion=SUCCESS
+    if [ -f "queued-$n" ]; then
+      queued=true; echo x >> "queued-$n"
+      if [ "$(wc -l < "queued-$n")" -gt 2 ]; then echo MERGED > "pr-$n"; : > "closed-$((n - 33))"; fi
+    fi
+    if [ -f "pr-$n" ]; then state="$(cat "pr-$n")"; fi
+    if [ -f "checks-$n" ]; then conclusion="$(cat "checks-$n")"; fi
+    echo '{"data":{"repository":{"pullRequest":{"url":"https://github.com/o/repo/pull/'"$n"'","state":"'"$state"'",
+      "mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"abc'"$n"'","baseRefName":"main","isInMergeQueue":'"$queued"',
+      "commits":{"nodes":[{"commit":{"oid":"abc'"$n"'","statusCheckRollup":{"contexts":{"nodes":[
+      {"name":"tests","status":"COMPLETED","conclusion":"'"$conclusion"'"}]}}}}]}}}}}'
+    exit ;;
+  esac
   nodes=""
   [ -f nine ] && [ ! -f closed-9 ] && nodes="$nodes"',{"number":9,"title":"Nine","body":"Blocked by: #7"}'
   [ -f closed-8 ] || nodes="$nodes"',{"number":8,"title":"Eight"}'
@@ -114,7 +132,14 @@ pr\ view)
     if [ "$left" -gt 0 ]; then echo $((left - 1)) > merge-in
     else state=MERGED; echo MERGED > "pr-$3"; : > "closed-$(($3 - 33))"; fi
   fi
-  echo '{"state":"'"$state"'","url":"https://github.com/o/repo/pull/'"$3"'"}' ;;
+  echo '{"state":"'"$state"'","url":"https://github.com/o/repo/pull/'"$3"'","headRefName":"feat/'"$3"'","headRefOid":"abc'"$3"'"}' ;;
+"repo view") echo '{"squashMergeAllowed":false,"mergeCommitAllowed":true,"rebaseMergeAllowed":true}' ;;
+"pr merge")
+  echo "$*" >> merges
+  if [ -f queue ]; then : > "queued-$3"; exit; fi
+  echo MERGED > "pr-$3"; : > "closed-$(($3 - 33))" ;;
+"api repos/o/repo/git/ref/heads/feat/"*) echo "abc${2##*/}" ;;
+"api --method") echo "$3 $4" >> deleted ;;
 *) echo "unexpected gh $*" >&2; exit 9 ;;
 esac`
 
@@ -309,6 +334,7 @@ func TestRun_EndToEnd(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(second.String(), "Waiting for you"), second.String())
 	assert.True(t, strings.HasSuffix(second.String(), "#7: pull request is merged\nRun finished: done\n"), second.String())
 	assert.NotContains(t, second.String(), "Reminder")
+	assert.NoFileExists(t, filepath.Join(w.github, "merges"), "the user merges")
 
 	assert.FileExists(t, filepath.Join(kept, "result.md"))
 	assert.NoDirExists(t, filepath.Join(w.repo, ".claude", "worktrees", "issue-7"))
@@ -352,6 +378,45 @@ func TestRun_Parallel(t *testing.T) {
 	}
 
 	assert.Contains(t, out.String(), "#9 failed: no network — claude attach aaaa0009\nRun finished: done\n")
+}
+
+// file returns what the fake gh wrote to its file name.
+func (w *world) file(t *testing.T, name string) string {
+	t.Helper()
+
+	data, err := os.ReadFile(filepath.Join(w.github, name))
+	require.NoError(t, err)
+
+	return string(data)
+}
+
+// Without --no-merge muster merges what passes, also through a merge queue, and starts what that unblocks. A pull
+// request whose checks fail is left alone until they pass.
+func TestRun_Merges(t *testing.T) {
+	w := newWorld(t)
+	w.write(t, "", w.github, "nine")
+	w.write(t, "", w.github, "closed-8")
+	w.write(t, "FAILURE", w.github, "checks-40")
+	w.write(t, "status: pr-open https://github.com/o/repo/pull/40 ci=red\n", w.bin, "result-7")
+	w.write(t, "status: pr-open https://github.com/o/repo/pull/42 ci=green\n", w.bin, "result-9")
+
+	var out output
+
+	out.when(t, func() { _ = os.WriteFile(filepath.Join(w.github, "checks-40"), []byte("SUCCESS"), 0o600) },
+		"#7: pull request failed its checks: tests — ", "Waiting for #7 → https://github.com/o/repo/pull/40 to pass (")
+	out.when(t, func() { _ = os.WriteFile(filepath.Join(w.github, "queue"), nil, 0o600) }, "#7 merged → ")
+	require.NoError(t, w.muster(t.Context(), &out, "--no-merge=false"))
+
+	kept := filepath.Join(w.gitDir(t), "implement-issue")
+	assert.Contains(t, out.String(), "#7: pull request passed, merging it\n#7 merged → unblocks #9\n"+
+		"#7: notes kept in "+filepath.Join(kept, "7")+"\n#7: worker aaaa0007 removed\n")
+	assert.Contains(t, out.String(), "#9: pull request passed, merging it\n#9: merge queued, ")
+	assert.True(t, strings.HasSuffix(out.String(), "#9 merged → unblocks nothing\n"+
+		"#9: notes kept in "+filepath.Join(kept, "9")+"\n#9: worker aaaa0009 removed\nRun finished: done\n"), out.String())
+
+	assert.Equal(t, "pr merge 40 --repo o/repo --merge --match-head-commit abc40\n"+
+		"pr merge 42 --repo o/repo --merge --match-head-commit abc42\n", w.file(t, "merges"))
+	assert.Equal(t, "DELETE repos/o/repo/git/refs/heads/feat/40\nDELETE repos/o/repo/git/refs/heads/feat/42\n", w.file(t, "deleted"))
 }
 
 // A pull request that is closed and not merged unblocks nothing, so the run ends at once.
@@ -640,7 +705,6 @@ func TestRun_StartupChecks(t *testing.T) {
 			name: "permission mode not allowed", args: []string{"--permission-mode", "bypassPermissions"},
 			wantErr: []string{"must be one of auto, manual, acceptEdits, dontAsk"},
 		},
-		{name: "merging", args: []string{"--no-merge=false"}, wantErr: []string{"not implemented yet: pass --no-merge"}},
 		{name: "another repository", args: []string{"o/other"}, wantErr: []string{"run muster from a local clone of o/other"}},
 		{
 			name: "another muster",
