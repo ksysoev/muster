@@ -31,6 +31,10 @@
         "issue": 7
       }
     },
+    "seen": {
+      "7": "ready",
+      "8": "ready"
+    },
     "backlog": {
       "observed_at": "2026-12-17T10:04:00Z",
       "tasks": {

@@ -386,6 +386,54 @@ func TestRun_NothingReady(t *testing.T) {
 	assert.Len(t, w.starts(t), 2)
 }
 
+// A run with --idle-exit goes on when its queue is empty, tells what changes and starts what comes up. After Ctrl-C it
+// goes on with the same wait.
+func TestRun_IdleExit(t *testing.T) {
+	w := newWorld(t)
+	w.write(t, "", w.github, "closed-7")
+	w.write(t, "", w.github, "closed-8")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	var first output
+
+	const wait = "queue empty, watching for new issues (60 min left)\n"
+
+	w.write(t, "status: stopped needs a decision\n", w.bin, "result-7")
+	first.when(t, func() {
+		_ = os.WriteFile(filepath.Join(w.github, "nine"), nil, 0o600)
+		_ = os.Remove(filepath.Join(w.github, "closed-7"))
+	}, wait)
+	first.when(t, func() { _ = os.WriteFile(filepath.Join(w.github, "closed-9"), nil, 0o600) }, "#7 stopped: ", "#9 ")
+	first.when(t, cancel, "gone #9: ")
+	require.NoError(t, w.muster(ctx, &first, "--idle-exit", "60"))
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+
+	out := first.String()
+	assert.Contains(t, out, "new #7 ready\n")
+	assert.Contains(t, out, "new #9 ")
+	assert.Contains(t, out, "#7 started: ")
+	assert.Equal(t, 2, strings.Count(out, wait), "once for each wait\n"+out)
+	assert.True(t, strings.HasSuffix(out, "Interrupted. Workers that still run keep going; run the same command again to resume.\n"), out)
+
+	ctx, cancel = context.WithCancel(t.Context())
+	defer cancel()
+
+	var second output
+
+	second.when(t, cancel, "Still watching for new issues (60 min left)\n")
+	require.NoError(t, w.muster(ctx, &second, "--idle-exit", "60"))
+	assert.NotContains(t, second.String(), wait)
+
+	// Without it the run ends at once.
+	var third output
+
+	require.NoError(t, w.muster(t.Context(), &third))
+	assert.True(t, strings.HasSuffix(third.String(), "Run finished: done\n"), third.String())
+	assert.Len(t, w.starts(t), 1)
+}
+
 // gitDir returns the git directory of the checkout as git prints it.
 func (w *world) gitDir(t *testing.T) string {
 	t.Helper()

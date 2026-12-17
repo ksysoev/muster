@@ -24,6 +24,13 @@ const (
 	// EventBacklogObserved closes one read of the backlog, after the task_observed events of that read.
 	// Its payload is BacklogObserved.
 	EventBacklogObserved EventType = "backlog_observed"
+	// EventIssueChanged records that an issue appeared in the backlog, has another status or is gone, compared with what
+	// the run saw before. Its payload is IssueChanged.
+	EventIssueChanged EventType = "issue_changed"
+	// EventIdleStarted records that the run has nothing left to do and waits for new work. Its payload is IdleStarted.
+	EventIdleStarted EventType = "idle_started"
+	// EventIdleExpired records that no new work came up in that time. It has no payload.
+	EventIdleExpired EventType = "idle_expired"
 	// EventWorkerStarting records that a worker is about to be started, before the runtime is asked to.
 	// Its payload is WorkerStarting.
 	EventWorkerStarting EventType = "worker_starting"

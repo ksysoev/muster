@@ -7,6 +7,11 @@ import "time"
 type State struct {
 	// Workers holds the workers of the run by issue number. An issue with a worker here is never started again.
 	Workers map[int]Worker `json:"workers,omitempty"`
+	// Seen holds the status of every issue in scope as the user last heard of it, by issue number: what the next read of the
+	// backlog is compared with. It is nil until the run has read the backlog, and outlives a pause of the run.
+	Seen map[int]Status `json:"seen,omitzero"`
+	// Idle is the wait for new work, or nil when the run does not wait. A finished run keeps it.
+	Idle *Idle `json:"idle,omitempty"`
 	// Unreadable is set while the workers' states cannot be read.
 	Unreadable *Unreadable `json:"unreadable,omitempty"`
 	// Attention holds what needs the user now, in the order it came up.

@@ -6,8 +6,10 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ksysoev/muster/pkg/core"
 )
@@ -25,7 +27,7 @@ type reporter struct {
 func (r *reporter) event(e core.Event, s *core.State) { //nolint:gocritic // hugeParam: the signature is engine.Config's
 	switch e.Type {
 	case core.EventRunResumed:
-		r.resumed(s)
+		r.resumed(s, e.Time)
 	case core.EventRunFinished:
 		if s.Run.FinishReason == core.ReasonInterrupted {
 			r.line("Interrupted. Workers that still run keep going; run the same command again to resume.")
@@ -33,9 +35,13 @@ func (r *reporter) event(e core.Event, s *core.State) { //nolint:gocritic // hug
 			return
 		}
 
-		r.line("Run finished: %s%s", s.Run.FinishReason, leftText(s))
+		r.line("Run finished: %s%s%s", s.Run.FinishReason, waitedText(s), leftText(s))
 	case core.EventBacklogObserved:
 		r.waits(s)
+	case core.EventIssueChanged:
+		r.change(&e)
+	case core.EventIdleStarted:
+		r.line("queue empty, watching for new issues (%d min left)", minutesLeft(s.Idle, e.Time))
 	case core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerStartFailed, core.EventWorkerObserved, core.EventWorkerFinished:
 		var p struct {
 			Kind   core.StartFailure `json:"kind"`
@@ -105,6 +111,44 @@ func (r *reporter) answer(e *core.Event, s *core.State) {
 	}
 }
 
+// change prints how an issue of the backlog changed, as recorded by e.
+func (r *reporter) change(e *core.Event) {
+	var p core.IssueChanged
+	if err := json.Unmarshal(e.Payload, &p); err != nil {
+		slog.Warn("Event not shown", slog.String("type", string(e.Type)), slog.Any("error", err))
+
+		return
+	}
+
+	switch {
+	case p.Kind != core.ChangeGone:
+		detail := p.Detail
+		if detail != "" && p.Status == core.StatusBlocked {
+			detail = "by " + strings.ReplaceAll(detail, ",", ", ")
+		}
+
+		r.line("%s #%d %s%s", p.Kind, p.Issue, p.Status, within(detail))
+	case p.Worker != "":
+		r.line("gone #%d %s: closed or not in scope any more, its worker keeps running: claude attach %s", p.Issue, p.Worker, p.Worker)
+	default:
+		r.line("gone #%d: closed or not in scope any more", p.Issue)
+	}
+}
+
+// minutesLeft returns how many minutes of the wait idle are left at the time now, rounded up.
+func minutesLeft(idle *core.Idle, now time.Time) int {
+	return int(math.Ceil(idle.Until.Sub(now).Minutes()))
+}
+
+// waitedText says that a run ended because no new work came up in the time it waited for some, or is empty.
+func waitedText(s *core.State) string {
+	if s.Idle == nil || !s.Idle.Expired {
+		return ""
+	}
+
+	return fmt.Sprintf(", no new work for %d min", s.Run.Config.IdleExit)
+}
+
 // waits prints which pull requests the run waits for when nothing else keeps it going, once for the same ones.
 func (r *reporter) waits(s *core.State) {
 	if core.Remaining(s) != core.ActivityPullRequest {
@@ -167,9 +211,9 @@ func leftText(s *core.State) string {
 	return ". Left: " + strings.Join(parts, "; ")
 }
 
-// resumed prints that an earlier run goes on, which workers it still has and what still needs the user. Nobody is
-// notified again.
-func (r *reporter) resumed(s *core.State) {
+// resumed prints that an earlier run goes on at the time now, which workers it still has, what still needs the user and
+// whether it still waits for new work. Nobody is notified again.
+func (r *reporter) resumed(s *core.State, now time.Time) {
 	r.line("Resuming the run started at %s", formatTime(s.Run.StartedAt))
 
 	for _, issue := range slices.Sorted(maps.Keys(s.Workers)) {
@@ -190,6 +234,10 @@ func (r *reporter) resumed(s *core.State) {
 
 	for i := range s.Attention {
 		r.line("%s", attentionText(&s.Attention[i], s))
+	}
+
+	if core.WaitsForWork(s) && !core.IdleOver(s, now) {
+		r.line("Still watching for new issues (%d min left)", minutesLeft(s.Idle, now))
 	}
 }
 

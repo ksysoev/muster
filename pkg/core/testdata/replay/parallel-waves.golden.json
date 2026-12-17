@@ -259,6 +259,11 @@
         "issue": 5
       }
     },
+    "seen": {
+      "3": "ready",
+      "4": "ready",
+      "5": "ready"
+    },
     "backlog": {
       "observed_at": "2026-12-17T10:23:00Z",
       "tasks": {

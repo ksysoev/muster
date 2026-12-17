@@ -200,7 +200,7 @@ func (e *Engine) work(ctx context.Context) error {
 	}
 
 	looks := []func(context.Context) error{
-		e.observeStarts, e.observeWorkers, e.takeAnswers, e.observePullRequests, e.observeBacklog,
+		e.observeStarts, e.observeWorkers, e.takeAnswers, e.observePullRequests, e.observeIdle, e.observeBacklog,
 	}
 
 	for {
@@ -302,6 +302,8 @@ func (e *Engine) execute(ctx context.Context) error {
 			err = e.removeWorker(ctx, &cmd)
 		case core.CommandSendMessage:
 			err = e.sendMessage(ctx, &cmd)
+		case core.CommandWaitForWork:
+			err = e.waitForWork(ctx, &cmd)
 		case core.CommandFinishRun:
 			var p core.FinishRun
 			if err = decode(&cmd, &p); err == nil {
@@ -390,7 +392,8 @@ func (e *Engine) lookForWorker(ctx context.Context, p *core.FindWorker) error {
 }
 
 // leaveStarting returns err, which says why it is not known whether the worker of issue was started, unless the run has
-// other workers or pull requests to watch. Then the worker stays starting, and takes up its slot, until it is known.
+// other workers or pull requests to watch or waits for new work. Then the worker stays starting, and takes up its slot,
+// until it is known.
 func (e *Engine) leaveStarting(ctx context.Context, issue int, err error) error {
 	if ctx.Err() != nil || !e.watching() {
 		return err
@@ -405,9 +408,10 @@ func (e *Engine) leaveStarting(ctx context.Context, issue int, err error) error 
 	return nil
 }
 
-// watching reports whether the run has an active worker with a session or a pull request that waits.
+// watching reports whether the run has an active worker with a session or a pull request that waits, or waits for new
+// work.
 func (e *Engine) watching() bool {
-	return len(e.activeWorkers()) > 0 || len(core.WaitingPRs(&e.state)) > 0
+	return core.WaitsForWork(&e.state) || len(e.activeWorkers()) > 0 || len(core.WaitingPRs(&e.state)) > 0
 }
 
 // recordStarted records the session ref of the worker for issue.
@@ -481,14 +485,38 @@ func (e *Engine) removeWorker(ctx context.Context, cmd *core.Command) error {
 	return e.record(ctx, core.EventWorkerRemoved, core.WorkerRemoved{Issue: p.Issue, ID: p.ID})
 }
 
+// waitForWork records until when the run waits for new work.
+func (e *Engine) waitForWork(ctx context.Context, cmd *core.Command) error {
+	var p core.WaitForWork
+	if err := decode(cmd, &p); err != nil {
+		return err
+	}
+
+	until := e.cfg.Clock.Now().Add(time.Duration(p.Minutes) * time.Minute)
+
+	return e.record(ctx, core.EventIdleStarted, core.IdleStarted{Until: until})
+}
+
+// observeIdle records when the time to wait for new work has run out. The last read of the backlog gets its own tries:
+// the failures that were put up with during the wait do not count.
+func (e *Engine) observeIdle(ctx context.Context) error {
+	if !core.IdleOver(&e.state, e.cfg.Clock.Now()) {
+		return nil
+	}
+
+	e.backlogFailures = 0
+
+	return e.record(ctx, core.EventIdleExpired, struct{}{})
+}
+
 // finish records the end of the run.
 func (e *Engine) finish(ctx context.Context, reason string) error {
 	return e.record(ctx, core.EventRunFinished, core.RunFinished{Reason: reason})
 }
 
-// observeBacklog reads the backlog when it is time to, or when core waits for a fresh one, and records it. One that
-// cannot be read is tried again after PullRequestInterval, and no issue is started meanwhile. A run with no worker and
-// no pull request to watch gives up at once when it has read no backlog yet, and else after maxBacklogFailures.
+// observeBacklog reads the backlog when it is time to, or when core waits for a fresh one, and records it and what
+// changed in it. One that cannot be read is tried again after PullRequestInterval, and no issue is started meanwhile. A
+// run with no worker and no pull request to watch that does not wait for new work gives up at once when it has read no backlog yet, and else after maxBacklogFailures.
 func (e *Engine) observeBacklog(ctx context.Context) error {
 	wanted := (!e.state.Backlog.Observed || e.state.Backlog.Stale || core.IdleUnchecked(&e.state)) && e.backlogFailures == 0
 	if !wanted && time.Now().Before(e.nextBacklog) {
@@ -501,6 +529,17 @@ func (e *Engine) observeBacklog(ctx context.Context) error {
 	if err == nil {
 		if err := e.sync(ctx); err != nil {
 			return err
+		}
+
+		for _, change := range core.BacklogChanges(&e.state) {
+			// The last look did not find the worker, and the next one tells whether it ended.
+			if change.Worker != "" && e.ended[change.Issue] {
+				continue
+			}
+
+			if err := e.record(ctx, core.EventIssueChanged, change); err != nil {
+				return err
+			}
 		}
 
 		interval := e.cfg.BacklogInterval
@@ -519,7 +558,10 @@ func (e *Engine) observeBacklog(ctx context.Context) error {
 
 	e.backlogFailures++
 
-	if !e.watching() && (!e.state.Backlog.Observed || e.backlogFailures >= maxBacklogFailures) {
+	// A run that waited for new work had read the backlog, if perhaps in an earlier process.
+	unread := !e.state.Backlog.Observed && e.state.Idle == nil
+
+	if !e.watching() && (unread || e.backlogFailures >= maxBacklogFailures) {
 		return err
 	}
 

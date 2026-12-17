@@ -35,7 +35,13 @@ func Reduce(s State, e Event) (State, []Command, error) {
 	case EventTaskObserved:
 		err = applyTaskObserved(&next, &e)
 	case EventBacklogObserved:
-		err = applyBacklogObserved(&next.Backlog, &e)
+		err = applyBacklogObserved(&next, &e)
+	case EventIssueChanged:
+		err = applyIssueChanged(&next, &e)
+	case EventIdleStarted:
+		err = applyIdleStarted(&next, &e)
+	case EventIdleExpired:
+		err = applyIdleExpired(&next, &e)
 	case EventWorkerStarting:
 		err = applyWorkerStarting(&next, &e)
 	case EventWorkerStarted:
@@ -105,7 +111,8 @@ func applyRunStarted(run *Run, e *Event) error {
 
 // applyRunResumed continues the run with a new configuration. The backlog is forgotten, so that nothing is decided on
 // facts from before the pause, and so are workers that never got a session: their issues may be tried again. A cleanup
-// that did not come to its end starts again.
+// that did not come to its end starts again. What the user knows of the backlog is kept, and so is a wait for new work,
+// see keepsWait.
 func applyRunResumed(s *State, e *Event) error {
 	if !s.Run.Started {
 		return invalidEvent(e, "run not started")
@@ -114,6 +121,10 @@ func applyRunResumed(s *State, e *Event) error {
 	var p RunResumed
 	if err := decodePayload(e, &p); err != nil {
 		return err
+	}
+
+	if !keepsWait(s, &p.Config) {
+		s.Idle = nil
 	}
 
 	s.Run = Run{Started: true, StartedAt: s.Run.StartedAt, Config: p.Config}
@@ -214,7 +225,10 @@ func applyTaskObserved(s *State, e *Event) error {
 // issues in it, so issues that were closed or left the scope drop out. Every issue in scope must have been
 // observed by a task_observed event of this read, that is since the previous backlog_observed event, or be named as
 // unchanged: other facts left over from an earlier read do not count.
-func applyBacklogObserved(backlog *Backlog, e *Event) error {
+// A pull request that the run has to wait for is work, so it ends the wait for new work.
+func applyBacklogObserved(s *State, e *Event) error {
+	backlog := &s.Backlog
+
 	var p BacklogObserved
 	if err := decodePayload(e, &p); err != nil {
 		return err
@@ -242,6 +256,13 @@ func applyBacklogObserved(backlog *Backlog, e *Event) error {
 	backlog.ObservedAt = e.Time
 	backlog.Observed = true
 	backlog.Stale = false
+
+	sc := newSchedule(s)
+	s.settleSeen(sc.queue)
+
+	if s.Idle != nil && sc.remaining() == ActivityPullRequest {
+		s.Idle = nil
+	}
 
 	return nil
 }
