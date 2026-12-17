@@ -12,8 +12,13 @@ const getLockCmd = unix.F_OFD_GETLK
 // tryLock takes an exclusive lock on the whole file fd without waiting. It fails with EWOULDBLOCK when another open
 // file holds it.
 //
-// It is an open file description lock and not a flock, because on Linux fcntl cannot see a flock: the only way to
-// find one is to try to take it.
+// The flock keeps other writers out, those of muster versions that take nothing else included. On Linux fcntl cannot
+// see a flock, so an open file description lock, which belongs to the open file just the same, is taken on top for
+// InUse to find.
 func tryLock(fd uintptr) error {
+	if err := syscall.Flock(int(fd), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return err
+	}
+
 	return syscall.FcntlFlock(fd, unix.F_OFD_SETLK, &syscall.Flock_t{Type: syscall.F_WRLCK})
 }
