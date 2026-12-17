@@ -203,6 +203,65 @@ func (_c *MockRuntime_ObserveWorkers_Call) RunAndReturn(run func(context.Context
 	return _c
 }
 
+// ReadResults provides a mock function with given fields: ctx, workers
+func (_m *MockRuntime) ReadResults(ctx context.Context, workers []Worker) ([]WorkerFinished, error) {
+	ret := _m.Called(ctx, workers)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ReadResults")
+	}
+
+	var r0 []WorkerFinished
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, []Worker) ([]WorkerFinished, error)); ok {
+		return rf(ctx, workers)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, []Worker) []WorkerFinished); ok {
+		r0 = rf(ctx, workers)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]WorkerFinished)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, []Worker) error); ok {
+		r1 = rf(ctx, workers)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MockRuntime_ReadResults_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ReadResults'
+type MockRuntime_ReadResults_Call struct {
+	*mock.Call
+}
+
+// ReadResults is a helper method to define mock.On call
+//   - ctx context.Context
+//   - workers []Worker
+func (_e *MockRuntime_Expecter) ReadResults(ctx interface{}, workers interface{}) *MockRuntime_ReadResults_Call {
+	return &MockRuntime_ReadResults_Call{Call: _e.mock.On("ReadResults", ctx, workers)}
+}
+
+func (_c *MockRuntime_ReadResults_Call) Run(run func(ctx context.Context, workers []Worker)) *MockRuntime_ReadResults_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].([]Worker))
+	})
+	return _c
+}
+
+func (_c *MockRuntime_ReadResults_Call) Return(_a0 []WorkerFinished, _a1 error) *MockRuntime_ReadResults_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MockRuntime_ReadResults_Call) RunAndReturn(run func(context.Context, []Worker) ([]WorkerFinished, error)) *MockRuntime_ReadResults_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RemoveWorker provides a mock function with given fields: ctx, cmd
 func (_m *MockRuntime) RemoveWorker(ctx context.Context, cmd RemoveWorker) error {
 	ret := _m.Called(ctx, cmd)

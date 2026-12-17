@@ -439,6 +439,20 @@ func TestTracker_ReadBacklog_GraphQLCommandErrorKept(t *testing.T) {
 	assert.Equal(t, "gh: Something went wrong", cmdErr.Stderr)
 }
 
+// A rate limit that gh ran into is found by the caller.
+func TestTracker_ReadBacklog_RateLimited(t *testing.T) {
+	reset := time.Date(2026, 12, 17, 11, 0, 0, 0, time.UTC)
+	limited := &core.RateLimitError{Reset: reset, Err: newCommandError([]string{"api", "graphql"}, 1, "GraphQL: API rate limit exceeded")}
+	f := &fakeGitHub{viewer: "me", graphQLErr: limited}
+
+	_, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", "")
+
+	var got *core.RateLimitError
+
+	require.ErrorAs(t, err, &got)
+	assert.Equal(t, reset, got.Reset)
+}
+
 func TestTracker_MilestoneTitle(t *testing.T) {
 	milestones := []map[string]any{
 		{"number": 1, "title": " Muster: 1 "},

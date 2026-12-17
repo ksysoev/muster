@@ -2,13 +2,18 @@ package github
 
 import (
 	"context"
+	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ksysoev/muster/pkg/core"
 )
 
 func TestExecRunner_Run(t *testing.T) {
@@ -87,6 +92,109 @@ func TestExecRunner_PipeKeptOpen(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "started\n", string(out))
 	assert.Less(t, time.Since(start), 15*time.Second)
+}
+
+// fakeGH writes a gh that fails with stderr, and answers "gh api rate_limit" with limits, or fails like the call when
+// limits is empty. Every call is written to the file it returns.
+func fakeGH(t *testing.T, stderr, limits string) (path, calls string) {
+	t.Helper()
+
+	dir := t.TempDir()
+	path, calls = filepath.Join(dir, "gh"), filepath.Join(dir, "calls")
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "stderr"), []byte(stderr), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "limits"), []byte(limits), 0o600))
+
+	script := `#!/bin/sh
+dir=$(dirname "$0")
+echo "$*" >> "$dir/calls"
+if [ "$1 $2" = "api rate_limit" ] && [ -s "$dir/limits" ]; then
+	cat "$dir/limits"
+	exit 0
+fi
+cat "$dir/stderr" >&2
+exit 1
+`
+	require.NoError(t, os.WriteFile(path, []byte(script), 0o700)) //nolint:gosec // G306: the fake gh must be executable
+
+	return path, calls
+}
+
+func TestExecRunner_RateLimited(t *testing.T) {
+	const limits = `{"resources":{"core":{"limit":5000,"remaining":10,"reset":1700000000},` +
+		`"graphql":{"limit":5000,"remaining":0,"reset":1800000000},"search":{"limit":30,"remaining":0,"reset":1790000000}}}`
+
+	tests := []struct {
+		wantReset time.Time
+		name      string
+		stderr    string
+		limits    string
+		wantCalls int
+		limited   bool
+	}{
+		{
+			name: "rate limited, reset known", stderr: "GraphQL: API rate limit exceeded for user ID 1.", limits: limits,
+			limited: true, wantReset: time.Unix(1800000000, 0), wantCalls: 2,
+		},
+		{
+			name: "rate limit already exceeded", stderr: "GraphQL: API rate limit already exceeded for user ID 1.", limits: limits,
+			limited: true, wantReset: time.Unix(1800000000, 0), wantCalls: 2,
+		},
+		{
+			name: "secondary rate limit", stderr: "HTTP 403: You have exceeded a secondary rate limit.", limits: limits,
+			limited: true, wantReset: time.Unix(1800000000, 0), wantCalls: 2,
+		},
+		{
+			name: "too many requests", stderr: "HTTP 429: rate limit hit (https://api.github.com/graphql)", limits: limits,
+			limited: true, wantReset: time.Unix(1800000000, 0), wantCalls: 2,
+		},
+		{
+			name: "nothing used up", stderr: "API rate limit exceeded", limits: `{"resources":{"core":{"remaining":3,"reset":1800000000}}}`,
+			limited: true, wantCalls: 2,
+		},
+		{
+			name: "only other limits used up", stderr: "API rate limit exceeded",
+			limits:  `{"resources":{"core":{"remaining":3,"reset":1800000000},"search":{"remaining":0,"reset":1900000000}}}`,
+			limited: true, wantCalls: 2,
+		},
+		{
+			name: "a later reset of another limit", stderr: "API rate limit exceeded",
+			limits:  `{"resources":{"core":{"remaining":0,"reset":1800000000},"code_search":{"remaining":0,"reset":1900000000}}}`,
+			limited: true, wantReset: time.Unix(1800000000, 0), wantCalls: 2,
+		},
+		{name: "reset not readable", stderr: "API rate limit exceeded", limits: "not json", limited: true, wantCalls: 2},
+		// The lookup fails as the call did, and is not looked at again.
+		{name: "lookup rate limited too", stderr: "API rate limit exceeded", limited: true, wantCalls: 2},
+		{name: "another failure", stderr: "HTTP 404: Not Found", limits: limits, wantCalls: 1},
+		{name: "forbidden without a rate limit", stderr: "HTTP 403: Resource not accessible", limits: limits, wantCalls: 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path, calls := fakeGH(t, tt.stderr, tt.limits)
+
+			out, err := ExecRunner{Path: path}.Run(t.Context(), "api", "graphql", "-f", "query=x")
+
+			assert.Nil(t, out)
+
+			var cmdErr *CommandError
+
+			require.ErrorAs(t, err, &cmdErr, "the command's error is kept")
+			assert.Equal(t, tt.stderr, cmdErr.Stderr)
+
+			var limited *core.RateLimitError
+
+			assert.Equal(t, tt.limited, errors.As(err, &limited))
+
+			if tt.limited {
+				assert.True(t, tt.wantReset.Equal(limited.Reset), "reset %v, want %v", limited.Reset, tt.wantReset)
+			}
+
+			raw, err := os.ReadFile(calls)
+			require.NoError(t, err)
+			assert.Len(t, strings.Split(strings.TrimSpace(string(raw)), "\n"), tt.wantCalls)
+		})
+	}
 }
 
 func TestCommandError_Error(t *testing.T) {

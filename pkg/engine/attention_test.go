@@ -25,8 +25,14 @@ type scene struct {
 	sendErr error
 	// looks are what the looks at the worker see, in order. After the last one the worker stops with a result.
 	looks []look
+	// backlogErr, when set, is what the read of the backlog with this number, from 1, fails with, nil for none.
+	backlogErr func(read int) error
+	// results, when set, are the results that a read of the notes alone finds.
+	results func() []core.WorkerFinished
 	// backlogs are the reads of the backlog; the last one stays.
 	backlogs [][]core.TaskObserved
+	// readAt are the times of the reads of the backlog.
+	readAt []time.Time
 	// sent are the answers the worker got.
 	sent []core.SendMessage
 	// requests are handed over once the attention item they are for is open, or at once when it is 0.
@@ -55,6 +61,13 @@ func (s *scene) ReadBacklog(context.Context, string, string) (core.BacklogRead, 
 	}
 
 	s.reads++
+	s.readAt = append(s.readAt, s.now)
+
+	if s.backlogErr != nil {
+		if err := s.backlogErr(s.reads); err != nil {
+			return core.BacklogRead{}, err
+		}
+	}
 
 	read := core.BacklogRead{Tasks: tasks, Backlog: core.BacklogObserved{Repo: "o/r", Viewer: "me"}}
 	for i := range tasks {
@@ -107,6 +120,15 @@ func (s *scene) ObserveWorkers(context.Context, []core.Worker) ([]core.Observati
 	l.seen.Issue, l.seen.ID = 7, testID
 
 	return []core.Observation{{Observed: l.seen}}, nil
+}
+
+// ReadResults reads the result that results tells, none when it is nil.
+func (s *scene) ReadResults(context.Context, []core.Worker) ([]core.WorkerFinished, error) {
+	if s.results == nil {
+		return nil, nil
+	}
+
+	return s.results(), nil
 }
 
 func (*scene) KeepNotes(context.Context, core.KeepNotes) (core.NotesKept, error) {
@@ -173,7 +195,7 @@ func marks(t *testing.T, s core.Store) []string {
 		case core.EventAttentionResolved:
 			out = append(out, "-"+p.Kind)
 		case core.EventAnswerGiven, core.EventAnswerDelivered, core.EventAnswerFailed, core.EventAnswerRefused,
-			core.EventWorkersUnreadable, core.EventWorkersReadable:
+			core.EventProviderDegraded, core.EventProviderRecovered:
 			out = append(out, string(e.Type))
 		default:
 		}
@@ -208,6 +230,11 @@ func fails(n int) []look {
 	}
 
 	return looks
+}
+
+// degradedTimes returns n marks of failed calls.
+func degradedTimes(n int) []string {
+	return slices.Repeat([]string{string(core.EventProviderDegraded)}, n)
 }
 
 func join(looks ...[]look) []look {
@@ -309,16 +336,17 @@ func TestEngine_Run_Attention(t *testing.T) {
 		},
 		{
 			name: "workers unreadable for a moment", looks: join(sees(1, working), fails(4), sees(1, working)),
-			want: []string{"workers_unreadable", "workers_readable"},
+			want: slices.Concat(degradedTimes(4), []string{"provider_recovered"}),
 		},
 		{
 			name: "workers unreadable", looks: join(sees(1, working), fails(8), sees(1, working)),
-			want: []string{"workers_unreadable", "+workers_unreadable", "workers_readable", "-workers_unreadable"},
+			want: slices.Concat(degradedTimes(6), []string{"+workers_unreadable"}, degradedTimes(2),
+				[]string{"provider_recovered", "-workers_unreadable"}),
 		},
 		{
 			name: "a prompt stays open while nothing can be read", looks: join(sees(1, asks(core.BlockedOnPermission, "x")), fails(2),
 				sees(1, asks(core.BlockedOnPermission, "x"))),
-			want: []string{"+permission", "workers_unreadable", "workers_readable", "-permission"},
+			want: slices.Concat([]string{"+permission"}, degradedTimes(2), []string{"provider_recovered", "-permission"}),
 		},
 	}
 
@@ -379,12 +407,14 @@ func TestEngine_Run_AttentionPause(t *testing.T) {
 		{name: "idle for long after", before: sees(2, idle), after: join(sees(25, idle), sees(1, working)), want: []string{"+stalled", "-stalled"}},
 		{name: "stalled before", before: sees(25, idle), after: join(sees(25, idle), sees(1, working)), want: []string{"+stalled", "-stalled"}},
 		{
+			// The failure that the pause cut short is not one.
 			name: "unreadable", before: unreadable, after: join(fails(2), sees(1, working)),
-			want: []string{"workers_unreadable", "workers_unreadable", "workers_readable"},
+			want: slices.Concat(degradedTimes(4), []string{"provider_recovered"}),
 		},
 		{
 			name: "unreadable for long before", before: join(sees(1, working), fails(8)), after: join(fails(2), sees(1, working)),
-			want: []string{"workers_unreadable", "+workers_unreadable", "workers_readable", "-workers_unreadable"},
+			want: slices.Concat(degradedTimes(6), []string{"+workers_unreadable"}, degradedTimes(4),
+				[]string{"provider_recovered", "-workers_unreadable"}),
 		},
 	}
 

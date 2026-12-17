@@ -54,6 +54,9 @@ func attentionText(item *core.Attention, s *core.State) string {
 	case core.AttentionUnreadable:
 		what = "cannot read the workers' states for " + minutes(core.UnreadableAfter) + detail(item.Text)
 		action = "check claude agents --json"
+	case core.AttentionGitHubUnreadable:
+		what = "muster can't reach GitHub for " + minutes(core.UnreadableAfter) + detail(item.Text)
+		action = "check gh auth status and gh api rate_limit"
 	default:
 		what, action = ref+" needs you ("+string(item.Kind)+")", "claude agents"
 	}

@@ -32,9 +32,10 @@ const (
 // do not keep the run from watching its workers.
 const DefaultPullRequestsTimeout = time.Minute
 
-// maxBacklogFailures is how many reads of the backlog may fail in a row before a run with nothing to watch gives up. At
-// one try a minute that is enough for a network that comes back.
-const maxBacklogFailures = 15
+// maxBacklogFailures is how many reads of the backlog may fail in a row before a run with nothing to watch gives up. As
+// the time between two tries doubles from PollInterval, that is about a quarter of an hour by default: enough for a
+// network that comes back.
+const maxBacklogFailures = 7
 
 // Config holds what an Engine needs.
 type Config struct {
@@ -55,10 +56,11 @@ type Config struct {
 	// the events of earlier processes.
 	OnEvent func(core.Event, *core.State)
 	// PollInterval is the time between two looks at the workers, DefaultPollInterval when zero. The other intervals are
-	// checked as often, so shorter ones have no effect.
+	// checked as often, so shorter ones have no effect. A call that failed is made again after PollInterval, and after
+	// twice as long each time it fails again, up to core.MaxRetryDelay.
 	PollInterval time.Duration
 	// PullRequestInterval is the time between two looks at the waiting pull requests, DefaultPullRequestInterval when
-	// zero. A backlog that could not be read is tried again after the same time.
+	// zero.
 	PullRequestInterval time.Duration
 	// PullRequestsTimeout limits one look at all waiting pull requests, DefaultPullRequestsTimeout when zero. The next look
 	// begins with those that were left.
@@ -90,13 +92,13 @@ type Engine struct {
 	firstPullRequest int
 	// backlogFailures is the number of reads of the backlog that failed in a row.
 	backlogFailures int
-	// unreadable is true while the workers cannot be read, so that a lasting failure is logged once.
-	unreadable bool
-	// pullRequestsUnreadable is the same for the pull requests.
-	pullRequestsUnreadable bool
-	// startUnknown is the same for the sessions of workers whose start is not settled.
+	// workersUnread is true while some workers cannot be read although their sessions can be listed, so that it is
+	// logged once.
+	workersUnread bool
+	// startUnknown is true while a start that nobody can tell the outcome of is left for later, so that it is logged once.
 	startUnknown bool
-	// answersUnreadable is the same for the answers of other processes.
+	// answersUnreadable is true while the answers of other processes cannot be taken, so that a lasting failure is logged
+	// once.
 	answersUnreadable bool
 	// looked is true once this process has looked at the workers. What the log says about them may be long out of date
 	// before that.
@@ -200,7 +202,7 @@ func (e *Engine) work(ctx context.Context) error {
 	}
 
 	looks := []func(context.Context) error{
-		e.observeStarts, e.observeWorkers, e.takeAnswers, e.observePullRequests, e.observeIdle, e.observeBacklog,
+		e.observeAgents, e.takeAnswers, e.observePullRequests, e.observeIdle, e.observeBacklog,
 	}
 
 	for {
@@ -355,7 +357,9 @@ func (e *Engine) startWorker(ctx context.Context, cmd *core.Command) error {
 		// Another slot may be free. No event says so, hence a fresh backlog leads to the next decision.
 		e.nextBacklog = time.Time{}
 
-		return e.leaveStarting(ctx, p.Issue, fmt.Errorf("failed to start a worker for issue #%d, run again to look for it: %w", p.Issue, err))
+		err = fmt.Errorf("failed to start a worker for issue #%d, run again to look for it: %w", p.Issue, err)
+
+		return e.leaveStarting(ctx, p.Issue, err)
 	}
 
 	failure := core.WorkerStartFailed{Issue: p.Issue, Kind: core.StartFailedRefused, Reason: err.Error()}
@@ -379,37 +383,73 @@ func (e *Engine) findWorker(ctx context.Context, cmd *core.Command) error {
 	return e.lookForWorker(ctx, &p)
 }
 
-// lookForWorker does the work of findWorker.
+// lookForWorker does the work of findWorker. The look is a call of core.CallAgents, so it is not made while that call
+// is to be made again later, and how it went is recorded as how that call went.
 func (e *Engine) lookForWorker(ctx context.Context, p *core.FindWorker) error {
-	ref, ok, err := e.cfg.Runtime.FindWorker(ctx, *p)
+	started := e.cfg.Clock.Now()
+	if !e.due(core.CallAgents, started) {
+		return nil
+	}
+
+	failed, err := e.find(ctx, p)
 	if err != nil {
-		return e.leaveStarting(ctx, p.Issue, fmt.Errorf("failed to find out whether the worker for issue #%d was started: %w", p.Issue, err))
+		return err
+	}
+
+	if err := e.settleAgents(ctx, started, failed, true); err != nil {
+		return err
+	}
+
+	if failed != nil {
+		return e.leaveStarting(ctx, p.Issue, unknownStart(p.Issue, failed))
+	}
+
+	return nil
+}
+
+// unknownStart returns the error that it is not known whether the worker for issue was started, as err says.
+func unknownStart(issue int, err error) error {
+	return fmt.Errorf("failed to find out whether the worker for issue #%d was started: %w", issue, err)
+}
+
+// find looks for the session of the worker that p is about and records whether there is one. It returns failed, the
+// runtime's error, and has recorded nothing, when that cannot be told, and err when what it found cannot be recorded.
+func (e *Engine) find(ctx context.Context, p *core.FindWorker) (failed, err error) {
+	ref, ok, failed := e.cfg.Runtime.FindWorker(ctx, *p)
+	if failed != nil {
+		return failed, nil
 	}
 
 	e.startUnknown = false
 
 	if ok {
-		return e.recordStarted(ctx, p.Issue, ref)
+		return nil, e.recordStarted(ctx, p.Issue, ref)
 	}
 
-	return e.record(ctx, core.EventWorkerStartFailed, core.WorkerStartFailed{
+	return nil, e.record(ctx, core.EventWorkerStartFailed, core.WorkerStartFailed{
 		Issue: p.Issue, Kind: core.StartFailedNoSession, Reason: "the start was cut short and left no session",
 	})
 }
 
-// leaveStarting returns err, which says why it is not known whether the worker of issue was started, unless the run has
-// other workers or pull requests to watch or waits for new work. Then the worker stays starting, and takes up its slot,
-// until it is known.
-func (e *Engine) leaveStarting(ctx context.Context, issue int, err error) error {
-	if ctx.Err() != nil || !e.watching() {
-		return err
-	}
+// settleAgents records how the calls of core.CallAgents that began at the time started went, see settle.
+func (e *Engine) settleAgents(ctx context.Context, started time.Time, failed error, read bool) error {
+	return e.settle(ctx, core.ProviderClaude, core.CallAgents, started, failed, read, core.ErrWorkersUnreadable.Error()+": ")
+}
 
-	if !e.startUnknown {
+// leaveStarting returns err, which says why it is not known whether the worker of issue was started, unless the run
+// has other workers or pull requests to watch or waits for new work. Then the worker stays starting, and takes up its
+// slot, until it is known; that is logged once, until a look tells.
+func (e *Engine) leaveStarting(ctx context.Context, issue int, err error) error {
+	keep := ctx.Err() == nil && e.watching()
+	if keep && !e.startUnknown {
 		slog.Warn("Looking for a session again later", slog.Int("issue", issue), slog.Any("error", err))
 	}
 
 	e.startUnknown = true
+
+	if !keep {
+		return err
+	}
 
 	return nil
 }
@@ -567,11 +607,17 @@ func (e *Engine) finish(ctx context.Context, reason string) error {
 }
 
 // observeBacklog reads the backlog when it is time to, or when core waits for a fresh one, and records it and what
-// changed in it. One that cannot be read is tried again after PullRequestInterval, and no issue is started meanwhile. A
-// run with no worker and no pull request to watch that does not wait for new work gives up at once when it has read no backlog yet, and else after maxBacklogFailures.
+// changed in it. A read that fails is recorded as a failure of core.CallBacklog and tried again after the delay that
+// gives, and no issue is started meanwhile. A run with no worker and no pull request to watch that does not wait for new
+// work gives up at once when it has read no backlog yet, and else after maxBacklogFailures.
 func (e *Engine) observeBacklog(ctx context.Context) error {
 	wanted := (!e.state.Backlog.Observed || e.state.Backlog.Stale || core.IdleUnchecked(&e.state)) && e.backlogFailures == 0
 	if !wanted && time.Now().Before(e.nextBacklog) {
+		return nil
+	}
+
+	started := e.cfg.Clock.Now()
+	if !e.due(core.CallBacklog, started) {
 		return nil
 	}
 
@@ -580,6 +626,10 @@ func (e *Engine) observeBacklog(ctx context.Context) error {
 	err := observe.Backlog(ctx, e.cfg.Tracker, e.cfg.Store, &e.state.Backlog, cfg.Repo, cfg.Milestone)
 	if err == nil {
 		if err := e.sync(ctx); err != nil {
+			return err
+		}
+
+		if err := e.recovered(ctx, core.CallBacklog); err != nil {
 			return err
 		}
 
@@ -608,6 +658,11 @@ func (e *Engine) observeBacklog(ctx context.Context) error {
 		return err
 	}
 
+	prefix := fmt.Sprintf("%s of %s: ", observe.ErrUnreadable, cfg.Repo)
+	if err := e.degraded(ctx, core.ProviderGitHub, core.CallBacklog, started, err, prefix); err != nil {
+		return err
+	}
+
 	e.backlogFailures++
 
 	// A run that waited for new work had read the backlog, if perhaps in an earlier process.
@@ -617,17 +672,17 @@ func (e *Engine) observeBacklog(ctx context.Context) error {
 		return err
 	}
 
-	if e.backlogFailures == 1 {
-		slog.Warn("No issue is started until the backlog can be read, trying again", slog.Any("error", err))
-	}
-
-	e.nextBacklog = time.Now().Add(e.cfg.PullRequestInterval)
+	// When it is tried again is up to the failure's delay.
+	e.nextBacklog = time.Time{}
 
 	return nil
 }
 
 // observePullRequests looks at the pull requests that wait to be merged, when it is time to, and records what changed.
-// One that cannot be read is left as it is; the next look may work.
+// One that cannot be read is left as it is; the next look may work. A look in which no read worked, or in which GitHub's
+// rate limit was hit, is recorded as a failure of core.CallPullRequests, and the next one waits for the delay that
+// gives; one in which a read worked is recorded as working. A look ends when its time is over or the rate limit is hit,
+// and the next one begins with the pull request it did not read.
 //
 // A run that merges reads what the merge gate needs to know. It does so once it knows the backlog, as it tells what a
 // merge unblocks. A pull request that is to be merged ends the look, and the next one begins after it: what was seen
@@ -635,11 +690,24 @@ func (e *Engine) observeBacklog(ctx context.Context) error {
 func (e *Engine) observePullRequests(ctx context.Context) error {
 	merges := !e.state.Run.Config.NoMerge
 
+	// A call that is no longer made has no failure to wait for: GitHub is told about by the calls that are made.
+	if !e.waitsForMerge() {
+		return e.recovered(ctx, core.CallPullRequests)
+	}
+
 	if time.Now().Before(e.nextPullRequests) || (merges && !e.state.Backlog.Observed) {
 		return nil
 	}
 
-	var unreadable error
+	started := e.cfg.Clock.Now()
+	if !e.due(core.CallPullRequests, started) {
+		return nil
+	}
+
+	var (
+		unreadable error
+		read       bool
+	)
 
 	lookCtx, cancel := context.WithTimeout(ctx, e.cfg.PullRequestsTimeout)
 	defer cancel()
@@ -653,47 +721,84 @@ func (e *Engine) observePullRequests(ctx context.Context) error {
 		look = e.lookAtGate
 	}
 
+pullRequests:
 	for _, issue := range slices.Concat(issues[first:], issues[:first]) {
 		w := e.state.Workers[issue]
 		if !w.WaitsForMerge() {
 			continue
 		}
 
+		if lookCtx.Err() != nil {
+			e.firstPullRequest = issue
+
+			break
+		}
+
 		err := look(lookCtx, &w)
 
-		var unread *unreadError
+		var (
+			unread  *unreadError
+			limited *core.RateLimitError
+		)
 
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
-		case errors.As(err, &unread):
-			if lookCtx.Err() != nil && e.firstPullRequest == 0 {
-				e.firstPullRequest = issue
-			}
+		case errors.As(err, &limited):
+			e.firstPullRequest = issue
+			e.nextPullRequests = time.Now().Add(e.cfg.PullRequestInterval)
 
+			return e.degraded(ctx, core.ProviderGitHub, core.CallPullRequests, started, err)
+		case errors.As(err, &unread):
 			unreadable = errors.Join(unreadable, err)
 
-			continue
+			if lookCtx.Err() == nil {
+				continue
+			}
+
+			// The read ran out of the time of the look: the next look begins with it.
+			e.firstPullRequest = issue
+
+			break pullRequests
 		case err != nil:
 			return err
 		}
+
+		read = true
 
 		if w = e.state.Workers[issue]; w.Merge.Wanted {
 			e.firstPullRequest = issue + 1
 			e.nextPullRequests = time.Time{}
 
-			return nil
+			return e.settlePullRequests(ctx, started, unreadable, read)
 		}
 	}
 
-	if unreadable != nil && !e.pullRequestsUnreadable {
-		slog.Warn("Failed to read the pull requests, trying again", slog.Any("error", unreadable))
-	}
-
-	e.pullRequestsUnreadable = unreadable != nil
 	e.nextPullRequests = time.Now().Add(e.cfg.PullRequestInterval)
 
-	return nil
+	return e.settlePullRequests(ctx, started, unreadable, read)
+}
+
+// waitsForMerge reports whether a worker's pull request waits, so that gh pull requests is called.
+func (e *Engine) waitsForMerge() bool {
+	for issue := range e.state.Workers {
+		if w := e.state.Workers[issue]; w.WaitsForMerge() {
+			return true
+		}
+	}
+
+	return false
+}
+
+// settlePullRequests records how a look at the pull requests that began at the time started went: failed is the error
+// of the reads that did not work, and read whether one did. A look in which a read worked is one in which GitHub works;
+// the pull requests that it could not read are left as they are.
+func (e *Engine) settlePullRequests(ctx context.Context, started time.Time, failed error, read bool) error {
+	if read {
+		failed = nil
+	}
+
+	return e.settle(ctx, core.ProviderGitHub, core.CallPullRequests, started, failed, read)
 }
 
 // unreadError is a pull request that could not be read, as opposed to one whose state could not be recorded.
@@ -725,9 +830,12 @@ func (e *Engine) lookAtPullRequest(ctx context.Context, w *core.Worker) error {
 }
 
 // lookAtGate reads what the merge gate needs to know about the pull request of w and records it when core finds that it
-// is news, also that it cannot be read. It returns an *unreadError when the time for the look is over.
+// is news, also that it cannot be read. It returns an *unreadError when the time for the look is over, and when the
+// facts cannot be read, once that is recorded.
 func (e *Engine) lookAtGate(ctx context.Context, w *core.Worker) error {
 	facts, err := e.cfg.Forge.ReadGate(ctx, e.state.Run.Config.Repo, w.Result.PRURL)
+
+	var failed error
 
 	switch {
 	case err != nil && ctx.Err() != nil:
@@ -735,16 +843,18 @@ func (e *Engine) lookAtGate(ctx context.Context, w *core.Worker) error {
 	case errors.Is(err, core.ErrNoPullRequest):
 		return e.recordNoPullRequest(ctx, w, err)
 	case err != nil:
-		facts = core.GateObserved{Reason: err.Error()}
+		facts, failed = core.GateObserved{Reason: err.Error()}, &unreadError{err: err}
 	}
 
 	facts.Issue, facts.URL = w.Issue, w.Result.PRURL
 
-	if !core.GateNews(&e.state, &facts, e.cfg.Clock.Now()) {
-		return nil
+	if core.GateNews(&e.state, &facts, e.cfg.Clock.Now()) {
+		if err := e.record(ctx, core.EventGateObserved, facts); err != nil {
+			return err
+		}
 	}
 
-	return e.record(ctx, core.EventGateObserved, facts)
+	return failed
 }
 
 // recordNoPullRequest records that the pull request that w reported does not exist, as err says.
@@ -754,16 +864,95 @@ func (e *Engine) recordNoPullRequest(ctx context.Context, w *core.Worker, err er
 	})
 }
 
-// observeStarts looks for the sessions of workers whose start is not settled.
-func (e *Engine) observeStarts(ctx context.Context) error {
-	for _, issue := range slices.Sorted(maps.Keys(e.state.Workers)) {
-		w := e.state.Workers[issue]
-		if w.Phase != core.PhaseStarting {
-			continue
-		}
+// observeAgents looks for the sessions of workers whose start is not settled and then at the active workers, and records
+// what changed. Both are calls of core.CallAgents: they are made together, once its last failure allows it, and are
+// recorded as one call that failed when either did.
+func (e *Engine) observeAgents(ctx context.Context) error {
+	e.looked = true
 
-		p := core.FindWorker{Issue: issue, Name: w.Name, Worktree: w.Worktree, RequestedAt: w.RequestedAt}
-		if err := e.lookForWorker(ctx, &p); err != nil {
+	started := e.cfg.Clock.Now()
+	if !e.due(core.CallAgents, started) {
+		return e.observeResults(ctx)
+	}
+
+	if !e.watchesAgents() {
+		return e.probeAgents(ctx, started)
+	}
+
+	issue, found, read, err := e.observeStarts(ctx)
+	if err != nil {
+		return err
+	}
+
+	unread, looked, err := e.observeWorkers(ctx)
+	if err != nil {
+		return err
+	}
+
+	// Only the list of sessions is the call. A worker whose notes cannot be read does not make it fail, and neither does a
+	// start look that failed when the list was read for the active workers.
+	failed := listFailure(unread)
+	if failed == nil && !looked {
+		failed = found
+	}
+
+	others := unread != nil && failed == nil
+	if others && !e.workersUnread {
+		slog.Warn("Failed to read some workers, trying again", slog.Any("error", unread))
+	}
+
+	e.workersUnread = others
+
+	if err := e.settleAgents(ctx, started, failed, read || looked); err != nil {
+		return err
+	}
+
+	if found != nil {
+		return e.leaveStarting(ctx, issue, unknownStart(issue, found))
+	}
+
+	return nil
+}
+
+// watchesAgents reports whether a worker is active, also one whose start is not settled, so that claude agents is called.
+func (e *Engine) watchesAgents() bool {
+	for issue := range e.state.Workers {
+		if w := e.state.Workers[issue]; w.Active() {
+			return true
+		}
+	}
+
+	return false
+}
+
+// probeAgents lists the sessions, when core.CallAgents failed last time, to find out whether it works again although no
+// worker needs it any more, and records how that went. Without it the streak would never end.
+func (e *Engine) probeAgents(ctx context.Context, started time.Time) error {
+	if _, ok := e.state.Degraded[core.CallAgents]; !ok {
+		return nil
+	}
+
+	_, err := e.cfg.Runtime.ObserveWorkers(ctx, nil)
+
+	return e.settleAgents(ctx, started, listFailure(err), true)
+}
+
+// observeResults records the results of the active workers while the sessions cannot be listed: they are in the
+// workers' notes, which do not need the list, and are not held back until it works again. A result that cannot be read
+// is read again at the next look.
+func (e *Engine) observeResults(ctx context.Context) error {
+	active := e.activeWorkers()
+	if len(active) == 0 {
+		return nil
+	}
+
+	results, err := e.cfg.Runtime.ReadResults(ctx, active)
+	if err != nil {
+		slog.Debug("Failed to read some results, trying again", slog.Any("error", err))
+	}
+
+	for i := range results {
+		if err := e.record(ctx, core.EventWorkerFinished, &results[i]); err != nil {
 			return err
 		}
 	}
@@ -771,30 +960,41 @@ func (e *Engine) observeStarts(ctx context.Context) error {
 	return nil
 }
 
+// observeStarts looks for the sessions of workers whose start is not settled, until a look fails. It returns failed, the
+// runtime's error, with the issue it was about, and read, whether a look was made; err when what was found cannot be
+// recorded.
+func (e *Engine) observeStarts(ctx context.Context) (issue int, failed error, read bool, err error) {
+	for _, n := range slices.Sorted(maps.Keys(e.state.Workers)) {
+		w := e.state.Workers[n]
+		if w.Phase != core.PhaseStarting {
+			continue
+		}
+
+		p := core.FindWorker{Issue: n, Name: w.Name, Worktree: w.Worktree, RequestedAt: w.RequestedAt}
+
+		read = true
+
+		if failed, err = e.find(ctx, &p); failed != nil || err != nil {
+			return n, failed, read, err
+		}
+	}
+
+	return 0, nil, read, nil
+}
+
 // observeWorkers looks at the active workers once and records what changed. Workers that cannot be read are left as
-// they are; the next look may work.
+// they are; the next look may work. It returns failed, the error of the look, and looked, whether the look was made;
+// err when what was seen cannot be recorded.
 //
 // An end is recorded only when two looks in a row find it: a session can be missing from the list right after its start
 // or while Claude's daemon restarts, and an issue whose worker ended is never started again.
-func (e *Engine) observeWorkers(ctx context.Context) error {
-	e.looked = true
-
+func (e *Engine) observeWorkers(ctx context.Context) (failed error, looked bool, err error) {
 	active := e.activeWorkers()
 	if len(active) == 0 {
-		return e.recordReadable(ctx, nil)
+		return nil, false, nil
 	}
 
-	observations, err := e.cfg.Runtime.ObserveWorkers(ctx, active)
-
-	if err != nil && !e.unreadable && ctx.Err() == nil {
-		slog.Warn("Failed to read the workers, trying again", slog.Any("error", err))
-	}
-
-	e.unreadable = err != nil
-
-	if err := e.recordReadable(ctx, err); err != nil {
-		return err
-	}
+	observations, failed := e.cfg.Runtime.ObserveWorkers(ctx, active)
 
 	endedBefore := e.ended
 	e.ended = make(map[int]bool)
@@ -804,7 +1004,7 @@ func (e *Engine) observeWorkers(ctx context.Context) error {
 
 		if o.Finished != nil {
 			if err := e.record(ctx, core.EventWorkerFinished, o.Finished); err != nil {
-				return err
+				return failed, true, err
 			}
 
 			continue
@@ -821,11 +1021,11 @@ func (e *Engine) observeWorkers(ctx context.Context) error {
 		}
 
 		if err := e.record(ctx, core.EventWorkerObserved, &o.Observed); err != nil {
-			return err
+			return failed, true, err
 		}
 	}
 
-	return nil
+	return failed, true, nil
 }
 
 // activeWorkers returns the workers with a session that have not reached their end, by issue number.

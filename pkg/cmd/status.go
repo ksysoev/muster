@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/url"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -315,6 +317,8 @@ func printStatus(w io.Writer, repo, milestone string, view *runView, now time.Ti
 	_, _ = fmt.Fprintf(w, "started: %s\n", formatTime(run.StartedAt))
 	_, _ = fmt.Fprintf(w, "status: %s\n", statusText(view))
 
+	printFailing(w, &view.state, now)
+
 	items := view.state.Attention
 	if len(items) == 0 {
 		_, _ = fmt.Fprintln(w, "attention: none")
@@ -334,6 +338,28 @@ func printStatus(w io.Writer, repo, milestone string, view *runView, now time.Ti
 		}
 
 		_, _ = fmt.Fprintf(w, "  %s  %s\n", ageText(now.Sub(items[i].OpenedAt)), text)
+	}
+}
+
+// printFailing writes to w the calls of providers that fail in the run of s that is not finished, one line each with
+// how long they have been failing at the time now. It writes nothing when none fails.
+func printFailing(w io.Writer, s *core.State, now time.Time) {
+	if s.Run.Finished || len(s.Degraded) == 0 {
+		return
+	}
+
+	_, _ = fmt.Fprintf(w, "failing: %d\n", len(s.Degraded))
+
+	for _, call := range slices.Sorted(maps.Keys(s.Degraded)) {
+		d := s.Degraded[call]
+
+		failures := "failures"
+		if d.Failures == 1 {
+			failures = "failure"
+		}
+
+		_, _ = fmt.Fprintf(w, "  %s  %s: %s (%d %s since %s)\n", ageText(now.Sub(d.Since)), call, cleanText(d.Error), d.Failures,
+			failures, formatTime(d.Since))
 	}
 }
 

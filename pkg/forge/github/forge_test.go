@@ -15,6 +15,7 @@ func TestForge_PullRequestState(t *testing.T) {
 	const pr = "https://github.com/o/r.x/pull/40"
 
 	broken := errors.New("gh broke")
+	limited := &core.RateLimitError{Err: broken}
 
 	answer := func(state, repo string) string {
 		return `{"state":"` + state + `","url":"https://github.com/` + repo + `/pull/40"}`
@@ -47,6 +48,7 @@ func TestForge_PullRequestState(t *testing.T) {
 		{name: "unknown state", url: pr, out: answer("ODD", "o/r.x"), wantErr: ErrUnexpectedState},
 		{name: "not JSON", url: pr, out: "", wantErr: ErrBadResponse},
 		{name: "not read", url: pr, ghErr: broken, wantErr: broken},
+		{name: "rate limited", url: pr, ghErr: limited, wantErr: limited},
 		{
 			name: "not found", url: pr, wantErr: core.ErrNoPullRequest,
 			ghErr: errors.New("GraphQL: Could not resolve to a PullRequest with the number of 40. (repository.pullRequest)"),

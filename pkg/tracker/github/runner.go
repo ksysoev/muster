@@ -5,11 +5,14 @@ package github
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/ksysoev/muster/pkg/core"
 )
 
 // ErrGHNotFound is returned when the gh executable cannot be found.
@@ -18,7 +21,8 @@ var ErrGHNotFound = errors.New("gh (GitHub CLI) not found in PATH: install it fr
 // Runner runs gh.
 type Runner interface {
 	// Run runs gh with args and returns what it wrote to standard output. It returns an error wrapping
-	// ErrGHNotFound when gh is not installed and a *CommandError when gh exits with a non-zero status.
+	// ErrGHNotFound when gh is not installed and a *CommandError when gh exits with a non-zero status. When GitHub
+	// refused the call because of its rate limit, the *CommandError is wrapped in a *core.RateLimitError.
 	Run(ctx context.Context, args ...string) ([]byte, error)
 }
 
@@ -61,6 +65,9 @@ func (e *CommandError) Error() string {
 // callTimeout limits one call of gh, so that a connection that hangs does not hold up a run.
 const callTimeout = time.Minute
 
+// rateLimitTimeout limits the call of gh that asks GitHub when its rate limit is reset.
+const rateLimitTimeout = 15 * time.Second
+
 // pipeDelay is how long to wait for gh's output to be closed once gh has exited or was stopped. A program that it started
 // may inherit the pipes and keep them open.
 const pipeDelay = 5 * time.Second
@@ -72,8 +79,74 @@ type ExecRunner struct {
 }
 
 // Run runs gh with args and returns its standard output. See Runner. gh gets a process group of its own, so that Ctrl-C in
-// the terminal reaches muster only and never cuts a merge short.
+// the terminal reaches muster only and never cuts a merge short. When GitHub's rate limit was hit, "gh api rate_limit"
+// tells when it is reset; the reset is zero when that cannot be found out.
 func (r ExecRunner) Run(ctx context.Context, args ...string) ([]byte, error) {
+	out, err := r.run(ctx, args...)
+
+	var cmdErr *CommandError
+	if errors.As(err, &cmdErr) && rateLimited(cmdErr.Stderr) {
+		return nil, &core.RateLimitError{Reset: r.rateLimitReset(ctx), Err: err}
+	}
+
+	return out, err
+}
+
+// rateLimited reports whether gh, which wrote stderr, failed because GitHub refused the call because of its rate limit.
+func rateLimited(stderr string) bool {
+	s := strings.ToLower(stderr)
+
+	switch {
+	case strings.Contains(s, "api rate limit exceeded"), strings.Contains(s, "rate limit already exceeded"),
+		strings.Contains(s, "secondary rate limit"):
+		return true
+	default:
+		return strings.Contains(s, "rate limit") && (strings.Contains(s, "http 403") || strings.Contains(s, "http 429"))
+	}
+}
+
+// rateLimits is the part of the answer of "gh api rate_limit" that tells when GitHub takes calls again.
+type rateLimits struct {
+	Resources map[string]struct {
+		Remaining int   `json:"remaining"`
+		Reset     int64 `json:"reset"`
+	} `json:"resources"`
+}
+
+// usedResources are the rate limits of GitHub that the calls of gh in muster count against. The others, such as that of
+// search, do not keep these calls from working.
+var usedResources = []string{"core", "graphql"}
+
+// rateLimitReset returns when the rate limits of usedResources that are used up are reset, the latest of them, or the
+// zero time when none is used up or it cannot be found out. Its own failure is not looked at again.
+func (r ExecRunner) rateLimitReset(ctx context.Context) time.Time {
+	ctx, cancel := context.WithTimeout(ctx, rateLimitTimeout)
+	defer cancel()
+
+	out, err := r.run(ctx, "api", "rate_limit")
+	if err != nil {
+		return time.Time{}
+	}
+
+	var limits rateLimits
+	if err := json.Unmarshal(out, &limits); err != nil {
+		return time.Time{}
+	}
+
+	var reset time.Time
+
+	for _, name := range usedResources {
+		l, ok := limits.Resources[name]
+		if at := time.Unix(l.Reset, 0); ok && l.Remaining == 0 && l.Reset > 0 && at.After(reset) {
+			reset = at
+		}
+	}
+
+	return reset
+}
+
+// run runs gh with args once and returns its standard output, as Run does but without looking at the rate limit.
+func (r ExecRunner) run(ctx context.Context, args ...string) ([]byte, error) {
 	path := r.Path
 	if path == "" {
 		path = "gh"
