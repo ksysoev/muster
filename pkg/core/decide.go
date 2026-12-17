@@ -27,7 +27,7 @@ const (
 func commands(s *State, typ EventType) ([]Command, error) {
 	switch typ {
 	case EventRunResumed:
-		return recoverStarts(s)
+		return findStarting(s)
 	case EventBacklogObserved, EventWorkerStartFailed, EventWorkerObserved, EventWorkerFinished:
 		return decide(s)
 	default:
@@ -35,9 +35,9 @@ func commands(s *State, typ EventType) ([]Command, error) {
 	}
 }
 
-// recoverStarts returns a command for every worker whose start was cut short. The repository comes from the
-// configuration, because a resumed run has no backlog yet.
-func recoverStarts(s *State) ([]Command, error) {
+// findStarting returns a command for every worker whose start was cut short: to look for its session, never to start
+// it, as what is ready is not known before the backlog is read.
+func findStarting(s *State) ([]Command, error) {
 	var cmds []Command
 
 	for _, issue := range slices.Sorted(maps.Keys(s.Workers)) {
@@ -46,10 +46,8 @@ func recoverStarts(s *State) ([]Command, error) {
 			continue
 		}
 
-		cmd, err := startCommand(&StartWorker{
-			Issue: w.Issue, Repo: s.Run.Config.Repo, Name: w.Name, Worktree: w.Worktree,
-			PermissionMode: s.Run.Config.PermissionMode, Rounds: s.Run.Config.Rounds,
-			Recover: true, RequestedAt: w.RequestedAt,
+		cmd, err := newCommand("find_worker/"+strconv.Itoa(issue), CommandFindWorker, FindWorker{
+			Issue: w.Issue, Name: w.Name, Worktree: w.Worktree, RequestedAt: w.RequestedAt,
 		})
 		if err != nil {
 			return nil, err
@@ -95,7 +93,7 @@ func decide(s *State) ([]Command, error) {
 
 	repo := s.Backlog.Repo
 
-	cmd, err := startCommand(&StartWorker{
+	cmd, err := newCommand("start_worker/"+strconv.Itoa(issue), CommandStartWorker, StartWorker{
 		Issue: issue, Repo: repo, Name: repo[strings.LastIndex(repo, "/")+1:] + "-" + strconv.Itoa(issue),
 		Worktree: "issue-" + strconv.Itoa(issue), PermissionMode: s.Run.Config.PermissionMode, Rounds: s.Run.Config.Rounds,
 	})
@@ -118,11 +116,6 @@ func nextIssue(s *State) (int, bool) {
 	}
 
 	return 0, false
-}
-
-// startCommand returns the command that starts the worker p describes.
-func startCommand(p *StartWorker) (Command, error) {
-	return newCommand("start_worker/"+strconv.Itoa(p.Issue), CommandStartWorker, p)
 }
 
 // finishCommand returns the command that ends the run for reason.

@@ -31,11 +31,20 @@ func (r *reporter) event(e core.Event, s *core.State) { //nolint:gocritic // hug
 		r.line("Run finished: %s", s.Run.FinishReason)
 	case core.EventWorkerStarted, core.EventWorkerStartFailed, core.EventWorkerObserved, core.EventWorkerFinished:
 		var p struct {
-			Issue int `json:"issue"`
+			Kind   core.StartFailure `json:"kind"`
+			Reason string            `json:"reason"`
+			Issue  int               `json:"issue"`
 		}
 
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			slog.Warn("Event not shown", slog.String("type", string(e.Type)), slog.Any("error", err))
+
+			return
+		}
+
+		// The state has no worker any more then.
+		if p.Kind == core.StartFailedNoSession {
+			r.line("#%d not started by the earlier run: %s", p.Issue, p.Reason)
 
 			return
 		}
@@ -53,6 +62,11 @@ func (r *reporter) resumed(s *core.State) {
 	for _, issue := range slices.Sorted(maps.Keys(s.Workers)) {
 		if w := s.Workers[issue]; w.Active() && w.ID != "" {
 			r.line("#%d already has session %s (%s), look in with: claude attach %s", w.Issue, w.Name, w.ID, w.ID)
+
+			// Only changes are events, so a worker that waits already would not be mentioned again.
+			if w.Phase == core.PhaseBlocked || w.Phase == core.PhaseIdle {
+				r.worker(&w)
+			}
 		}
 	}
 }

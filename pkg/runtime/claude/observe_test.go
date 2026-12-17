@@ -314,8 +314,23 @@ func TestParseResult(t *testing.T) {
 		{name: "blank", data: " \n\n", blank: true},
 		{name: "pr-open without a URL", data: "status: pr-open", want: failed(`"status: pr-open"`)},
 		{name: "pr-open with a bad URL", data: "status: pr-open javascript:x", want: failed(`"status: pr-open javascript:x"`)},
-		{name: "pr-open with more text", data: "status: pr-open https://x/1 and 2", want: failed(`"status: pr-open https://x/1 and 2"`)},
-		{name: "stopped without a reason", data: "status: stopped", want: failed(`"status: stopped"`)},
+		{
+			name: "pr-open with more text", data: "status: pr-open https://x/1 (draft), ci=pending, ci=later: slow",
+			want: core.WorkerFinished{Status: core.ResultPROpen, PRURL: "https://x/1", CI: "pending"},
+		},
+		{
+			name: "pr-open with other text only", data: "status: pr-open https://x/1 - fancy=1",
+			want: core.WorkerFinished{Status: core.ResultPROpen, PRURL: "https://x/1"},
+		},
+		{
+			name: "stopped without a reason", data: "status: stopped\nmore",
+			want: core.WorkerFinished{Status: core.ResultStopped, Reason: "no reason given"},
+		},
+		{
+			name: "failed without a reason", data: "status: failed ",
+			want: core.WorkerFinished{Status: core.ResultFailed, Reason: "no reason given"},
+		},
+		{name: "another word", data: "status: stoppedish", want: failed(`"status: stoppedish"`)},
 		{name: "something else", data: "# Report", want: failed(`"# Report"`)},
 		{name: "a long line", data: strings.Repeat("é", 300), want: failed(`"` + strings.Repeat("é", 200) + `..."`)},
 	}

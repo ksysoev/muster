@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -25,8 +26,15 @@ func newTestRuntime(t *testing.T) (*Runtime, *MockRunner) {
 	runner := NewMockRunner(t)
 	r := New(runner, t.TempDir(), t.TempDir())
 	r.managedSettings = ""
-	r.worktreeWait, r.worktreePoll = 50*time.Millisecond, time.Millisecond
-	r.now = func() time.Time { return time.UnixMilli(startedMilli) }
+	r.sessionPoll = time.Millisecond
+
+	// Every look at the clock takes 10 seconds, so that waiting ends without waiting.
+	now := time.UnixMilli(startedMilli)
+	r.now = func() time.Time {
+		defer func() { now = now.Add(10 * time.Second) }()
+
+		return now
+	}
 
 	return r, runner
 }
@@ -204,7 +212,7 @@ func TestRuntime_StartWorker_Fallback(t *testing.T) {
 			}
 
 			if list != "" {
-				runner.EXPECT().Run(mock.Anything, r.dir, listArgs).Return(Output{Stdout: []byte(list)}, nil).Once()
+				runner.EXPECT().Run(mock.Anything, r.dir, listArgs).Return(Output{Stdout: []byte(list)}, nil)
 			}
 
 			ref, err := r.StartWorker(t.Context(), startCmd(nil))
@@ -225,60 +233,138 @@ func TestRuntime_StartWorker_Fallback(t *testing.T) {
 	}
 }
 
-// A muster that was killed during a start can leave a claude behind that has made the worktree and not the session yet.
-func TestRuntime_StartWorker_RecoverWithWorktree(t *testing.T) {
-	setup := func(t *testing.T) (*Runtime, *MockRunner, core.StartWorker) {
-		t.Helper()
+// findCmd is the search for the worker that startCmd starts.
+func findCmd() core.FindWorker {
+	return core.FindWorker{Issue: 7, Name: "r-7", Worktree: "issue-7", RequestedAt: time.UnixMilli(startedMilli)}
+}
 
-		r, runner := newTestRuntime(t)
-		require.NoError(t, os.MkdirAll(r.worktreePath("issue-7"), 0o750))
+// How long the session is looked for depends on how clear claude's answer was.
+func TestRuntime_StartWorker_LooksForSession(t *testing.T) {
+	refusal := &CommandError{Args: []string{"--bg"}, ExitCode: 1, Message: "nope"}
 
-		cmd := startCmd(nil)
-		cmd.Recover, cmd.RequestedAt = true, time.UnixMilli(startedMilli)
-
-		return r, runner, cmd
+	tests := []struct {
+		launchErr error
+		wantErr   error // nil when the session is found
+		name      string
+		looks     int  // how often the sessions are listed
+		worktree  bool // whether claude made the worktree
+		found     bool // whether the last look finds the session
+	}{
+		{name: "refused", launchErr: refusal, looks: 1, wantErr: refusal},
+		{name: "failed after the worktree", launchErr: refusal, worktree: true, looks: 3, wantErr: core.ErrStartUnknown},
+		{name: "failed, session late", launchErr: refusal, worktree: true, looks: 2, found: true},
+		{name: "timed out", launchErr: context.DeadlineExceeded, looks: 3, wantErr: context.DeadlineExceeded},
+		{name: "timed out, session late", launchErr: context.DeadlineExceeded, looks: 3, found: true},
+		{name: "no id", looks: 3, wantErr: ErrNoSession},
+		{name: "no id after the worktree", worktree: true, looks: 3, wantErr: core.ErrStartUnknown},
 	}
 
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, runner := newTestRuntime(t)
+			looks := 0
+
+			runner.EXPECT().Run(mock.Anything, r.dir, mock.Anything).
+				RunAndReturn(func(_ context.Context, _ string, args ...string) (Output, error) {
+					if args[0] == "--bg" {
+						if tt.worktree {
+							require.NoError(t, os.MkdirAll(r.worktreePath("issue-7"), 0o750))
+						}
+
+						return Output{}, tt.launchErr
+					}
+
+					looks++
+
+					if tt.found && looks == tt.looks {
+						return Output{Stdout: []byte(sessionRow(r.dir))}, nil
+					}
+
+					return Output{Stdout: []byte("[]")}, nil
+				})
+
+			ref, err := r.StartWorker(t.Context(), startCmd(nil))
+
+			assert.Equal(t, tt.looks, looks)
+
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				assert.Equal(t, tt.worktree, errors.Is(err, core.ErrStartUnknown))
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, "aaaa0001", ref.ID)
+		})
+	}
+}
+
+// sessionRow is a session list with the session of findCmd, for the checkout dir.
+func sessionRow(dir string) string {
+	return `[{"id":"aaaa0001","name":"r-7","kind":"background","cwd":"` + dir + `","startedAt":` + strconv.Itoa(startedMilli) + `}]`
+}
+
+// The claude of a killed muster may still be starting the session, but not for longer than a launch may take.
+func TestRuntime_FindWorker_Waits(t *testing.T) {
 	t.Run("session shows up late", func(t *testing.T) {
-		r, runner, cmd := setup(t)
-		row := `[{"id":"aaaa0001","name":"r-7","kind":"background","cwd":"` + r.dir + `","startedAt":` + strconv.Itoa(startedMilli) + `}]`
-
+		r, runner := newTestRuntime(t)
 		runner.EXPECT().Run(mock.Anything, r.dir, listArgs).Return(Output{Stdout: []byte("[]")}, nil).Twice()
-		runner.EXPECT().Run(mock.Anything, r.dir, listArgs).Return(Output{Stdout: []byte(row)}, nil).Once()
+		runner.EXPECT().Run(mock.Anything, r.dir, listArgs).Return(Output{Stdout: []byte(sessionRow(r.dir))}, nil).Once()
 
-		r.worktreeWait = time.Minute
-
-		ref, err := r.StartWorker(t.Context(), cmd)
+		ref, ok, err := r.FindWorker(t.Context(), findCmd())
 
 		require.NoError(t, err)
+		assert.True(t, ok)
 		assert.Equal(t, "aaaa0001", ref.ID)
 	})
 
-	t.Run("no session", func(t *testing.T) {
-		r, runner, cmd := setup(t)
-		runner.EXPECT().Run(mock.Anything, r.dir, listArgs).Return(Output{Stdout: []byte("[]")}, nil)
+	t.Run("an old crash costs one look", func(t *testing.T) {
+		r, runner := newTestRuntime(t)
+		runner.EXPECT().Run(mock.Anything, r.dir, listArgs).Return(Output{Stdout: []byte("[]")}, nil).Once()
 
-		_, err := r.StartWorker(t.Context(), cmd)
+		cmd := findCmd()
+		cmd.RequestedAt = cmd.RequestedAt.Add(-startTimeout)
 
-		var exists *core.WorktreeExistsError
+		_, ok, err := r.FindWorker(t.Context(), cmd)
 
-		require.ErrorAs(t, err, &exists)
+		require.NoError(t, err)
+		assert.False(t, ok)
 	})
 
-	t.Run("sessions cannot be listed", func(t *testing.T) {
-		r, runner, cmd := setup(t)
-		runner.EXPECT().Run(mock.Anything, r.dir, listArgs).Return(Output{}, errors.New("no daemon")).Once()
+	t.Run("a time in the future does not prolong it", func(t *testing.T) {
+		r, runner := newTestRuntime(t)
+		runner.EXPECT().Run(mock.Anything, r.dir, listArgs).Return(Output{Stdout: []byte("[]")}, nil).Times(12)
 
-		_, err := r.StartWorker(t.Context(), cmd)
+		cmd := findCmd()
+		cmd.RequestedAt = cmd.RequestedAt.Add(24 * time.Hour)
 
-		require.ErrorIs(t, err, core.ErrStartUnknown)
-		assert.ErrorContains(t, err, "no daemon")
+		_, ok, err := r.FindWorker(t.Context(), cmd)
+
+		require.NoError(t, err)
+		assert.False(t, ok)
+	})
+
+	t.Run("canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		r, runner := newTestRuntime(t)
+		r.sessionPoll = time.Minute
+		runner.EXPECT().Run(mock.Anything, r.dir, listArgs).
+			RunAndReturn(func(context.Context, string, ...string) (Output, error) {
+				cancel()
+
+				return Output{Stdout: []byte("[]")}, nil
+			}).Once()
+
+		_, _, err := r.FindWorker(ctx, findCmd())
+
+		require.ErrorIs(t, err, context.Canceled)
 	})
 }
 
 func TestRuntime_FindWorker(t *testing.T) {
-	requested := time.UnixMilli(startedMilli)
-
 	tests := []struct {
 		name string
 		row  string // a row with %DIR% for the checkout
@@ -306,8 +392,7 @@ func TestRuntime_FindWorker(t *testing.T) {
 
 			runner.EXPECT().Run(mock.Anything, link, listArgs).Return(Output{Stdout: []byte("[" + row + "]")}, nil)
 
-			cmd := startCmd(nil)
-			cmd.RequestedAt = requested
+			cmd := findCmd()
 
 			ref, ok, err := r.FindWorker(t.Context(), cmd)
 
@@ -329,8 +414,7 @@ func TestRuntime_FindWorker(t *testing.T) {
 		runner.EXPECT().Run(mock.Anything, r.dir, listArgs).Return(Output{Stdout: []byte(
 			"[" + row("a", "1797428623563") + "," + row("b", "1797428623565") + "," + row("c", "1797428623564") + "]")}, nil)
 
-		cmd := startCmd(nil)
-		cmd.RequestedAt = requested
+		cmd := findCmd()
 
 		ref, ok, err := r.FindWorker(t.Context(), cmd)
 

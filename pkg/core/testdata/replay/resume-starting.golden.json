@@ -20,17 +20,13 @@
     {
       "commands": [
         {
-          "id": "start_worker/7",
-          "type": "start_worker",
+          "id": "find_worker/7",
+          "type": "find_worker",
           "payload": {
             "requested_at": "2026-12-17T10:05:00Z",
-            "rounds": 3,
-            "repo": "ksysoev/muster",
             "name": "muster-7",
             "worktree": "issue-7",
-            "permission_mode": "manual",
-            "issue": 7,
-            "recover": true
+            "issue": 7
           }
         }
       ],

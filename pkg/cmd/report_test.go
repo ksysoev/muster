@@ -104,7 +104,18 @@ func TestReporter(t *testing.T) {
 					7: {Issue: 7, ID: "a", Name: "r-7", Phase: core.PhaseIdle},
 				},
 			},
-			want: "Resuming the run started at 2026-12-17T10:00:00Z\n#7 already has session r-7 (a), look in with: claude attach a\n",
+			want: "Resuming the run started at 2026-12-17T10:00:00Z\n#7 already has session r-7 (a), look in with: claude attach a\n" +
+				"#7 idle with no result yet, it may wait for a background job: claude attach a\n",
+		},
+		{
+			name: "resumed with workers that wait", typ: core.EventRunResumed,
+			state: core.State{Workers: map[int]core.Worker{
+				7: {Issue: 7, ID: "a", Name: "r-7", Phase: core.PhaseBlocked, BlockedOn: core.BlockedOnPermission},
+				8: {Issue: 8, ID: "b", Name: "r-8", Phase: core.PhaseWorking},
+			}},
+			want: "Resuming the run started at 0001-01-01T00:00:00Z\n" +
+				"#7 already has session r-7 (a), look in with: claude attach a\n#7 needs a permission: claude attach a\n" +
+				"#8 already has session r-8 (b), look in with: claude attach b\n",
 		},
 		{
 			name: "run finished", typ: core.EventRunFinished, state: core.State{Run: core.Run{FinishReason: core.ReasonDone}},
@@ -126,4 +137,15 @@ func TestReporter(t *testing.T) {
 			assert.Equal(t, tt.want, out.String())
 		})
 	}
+}
+
+func TestReporter_NoSession(t *testing.T) {
+	var out bytes.Buffer
+
+	r := reporter{w: &out}
+	r.event(core.Event{
+		Type: core.EventWorkerStartFailed, Payload: json.RawMessage(`{"issue":7,"kind":"no_session","reason":"why"}`),
+	}, &core.State{})
+
+	assert.Equal(t, "#7 not started by the earlier run: why\n", out.String())
 }

@@ -24,7 +24,7 @@ func (_m *MockRuntime) EXPECT() *MockRuntime_Expecter {
 }
 
 // FindWorker provides a mock function with given fields: ctx, cmd
-func (_m *MockRuntime) FindWorker(ctx context.Context, cmd StartWorker) (WorkerRef, bool, error) {
+func (_m *MockRuntime) FindWorker(ctx context.Context, cmd FindWorker) (WorkerRef, bool, error) {
 	ret := _m.Called(ctx, cmd)
 
 	if len(ret) == 0 {
@@ -34,22 +34,22 @@ func (_m *MockRuntime) FindWorker(ctx context.Context, cmd StartWorker) (WorkerR
 	var r0 WorkerRef
 	var r1 bool
 	var r2 error
-	if rf, ok := ret.Get(0).(func(context.Context, StartWorker) (WorkerRef, bool, error)); ok {
+	if rf, ok := ret.Get(0).(func(context.Context, FindWorker) (WorkerRef, bool, error)); ok {
 		return rf(ctx, cmd)
 	}
-	if rf, ok := ret.Get(0).(func(context.Context, StartWorker) WorkerRef); ok {
+	if rf, ok := ret.Get(0).(func(context.Context, FindWorker) WorkerRef); ok {
 		r0 = rf(ctx, cmd)
 	} else {
 		r0 = ret.Get(0).(WorkerRef)
 	}
 
-	if rf, ok := ret.Get(1).(func(context.Context, StartWorker) bool); ok {
+	if rf, ok := ret.Get(1).(func(context.Context, FindWorker) bool); ok {
 		r1 = rf(ctx, cmd)
 	} else {
 		r1 = ret.Get(1).(bool)
 	}
 
-	if rf, ok := ret.Get(2).(func(context.Context, StartWorker) error); ok {
+	if rf, ok := ret.Get(2).(func(context.Context, FindWorker) error); ok {
 		r2 = rf(ctx, cmd)
 	} else {
 		r2 = ret.Error(2)
@@ -65,14 +65,14 @@ type MockRuntime_FindWorker_Call struct {
 
 // FindWorker is a helper method to define mock.On call
 //   - ctx context.Context
-//   - cmd StartWorker
+//   - cmd FindWorker
 func (_e *MockRuntime_Expecter) FindWorker(ctx interface{}, cmd interface{}) *MockRuntime_FindWorker_Call {
 	return &MockRuntime_FindWorker_Call{Call: _e.mock.On("FindWorker", ctx, cmd)}
 }
 
-func (_c *MockRuntime_FindWorker_Call) Run(run func(ctx context.Context, cmd StartWorker)) *MockRuntime_FindWorker_Call {
+func (_c *MockRuntime_FindWorker_Call) Run(run func(ctx context.Context, cmd FindWorker)) *MockRuntime_FindWorker_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run(args[0].(context.Context), args[1].(StartWorker))
+		run(args[0].(context.Context), args[1].(FindWorker))
 	})
 	return _c
 }
@@ -82,7 +82,7 @@ func (_c *MockRuntime_FindWorker_Call) Return(_a0 WorkerRef, _a1 bool, _a2 error
 	return _c
 }
 
-func (_c *MockRuntime_FindWorker_Call) RunAndReturn(run func(context.Context, StartWorker) (WorkerRef, bool, error)) *MockRuntime_FindWorker_Call {
+func (_c *MockRuntime_FindWorker_Call) RunAndReturn(run func(context.Context, FindWorker) (WorkerRef, bool, error)) *MockRuntime_FindWorker_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -113,6 +113,19 @@ func TestReduce_WorkerEvents(t *testing.T) {
 			},
 		},
 		{
+			name: "start left no session", in: workerState(PhaseStarting), typ: EventWorkerStartFailed,
+			payload: `{"issue":1,"kind":"no_session"}`,
+			check: func(t *testing.T, s State) {
+				t.Helper()
+				assert.Empty(t, s.Workers)
+				assert.False(t, s.Run.Settled)
+			},
+		},
+		{
+			name: "no session but not starting", in: workerState(PhaseWorking), typ: EventWorkerStartFailed,
+			payload: `{"issue":1,"kind":"no_session"}`, wantErr: "no worker is being started for issue #1",
+		},
+		{
 			name: "start failed with unknown kind", in: workerState(PhaseStarting), typ: EventWorkerStartFailed,
 			payload: `{"issue":1,"kind":"mood"}`, wantErr: `unknown kind "mood"`,
 		},

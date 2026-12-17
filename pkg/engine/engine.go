@@ -116,8 +116,8 @@ func (e *Engine) replay(ctx context.Context) error {
 
 // work executes commands and observes until the run is finished or ctx is canceled.
 func (e *Engine) work(ctx context.Context, cfg *core.RunConfig) error {
-	// A start that was cut short is settled first. It can already end the run.
-	if err := e.execute(ctx); err != nil || e.state.Run.Finished {
+	// A start that was cut short is settled first.
+	if err := e.execute(ctx); err != nil {
 		return err
 	}
 
@@ -210,6 +210,8 @@ func (e *Engine) execute(ctx context.Context) error {
 		switch cmd.Type {
 		case core.CommandStartWorker:
 			err = e.startWorker(ctx, &cmd)
+		case core.CommandFindWorker:
+			err = e.findWorker(ctx, &cmd)
 		case core.CommandFinishRun:
 			var p core.FinishRun
 			if err = decode(&cmd, &p); err == nil {
@@ -235,26 +237,13 @@ func (e *Engine) startWorker(ctx context.Context, cmd *core.Command) error {
 		return err
 	}
 
-	if p.Recover {
-		ref, ok, err := e.cfg.Runtime.FindWorker(ctx, p)
-		if err != nil {
-			return fmt.Errorf("failed to find out whether the worker for issue #%d was started: %w", p.Issue, err)
-		}
-
-		if ok {
-			return e.recordStarted(ctx, p.Issue, ref)
-		}
-	}
-
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 
-	if !p.Recover {
-		err := e.record(ctx, core.EventWorkerStarting, core.WorkerStarting{Issue: p.Issue, Name: p.Name, Worktree: p.Worktree})
-		if err != nil {
-			return err
-		}
+	err := e.record(ctx, core.EventWorkerStarting, core.WorkerStarting{Issue: p.Issue, Name: p.Name, Worktree: p.Worktree})
+	if err != nil {
+		return err
 	}
 
 	ref, err := e.cfg.Runtime.StartWorker(context.WithoutCancel(ctx), p)
@@ -275,6 +264,28 @@ func (e *Engine) startWorker(ctx context.Context, cmd *core.Command) error {
 	}
 
 	return e.record(ctx, core.EventWorkerStartFailed, failure)
+}
+
+// findWorker looks for the session of a worker whose start was cut short and records whether there is one. When that
+// is not known, or ctx is canceled, nothing is recorded: the worker stays starting and the next run looks again.
+func (e *Engine) findWorker(ctx context.Context, cmd *core.Command) error {
+	var p core.FindWorker
+	if err := decode(cmd, &p); err != nil {
+		return err
+	}
+
+	ref, ok, err := e.cfg.Runtime.FindWorker(ctx, p)
+	if err != nil {
+		return fmt.Errorf("failed to find out whether the worker for issue #%d was started: %w", p.Issue, err)
+	}
+
+	if ok {
+		return e.recordStarted(ctx, p.Issue, ref)
+	}
+
+	return e.record(ctx, core.EventWorkerStartFailed, core.WorkerStartFailed{
+		Issue: p.Issue, Kind: core.StartFailedNoSession, Reason: "the start was cut short and left no session",
+	})
 }
 
 // recordStarted records the session ref of the worker for issue.

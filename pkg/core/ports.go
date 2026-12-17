@@ -40,11 +40,12 @@ type Runtime interface {
 	// StartWorker starts a worker and returns its session. It returns a *WorktreeExistsError, possibly wrapped, when
 	// the worktree is there already; it never touches that worktree. It returns an error wrapping ErrStartUnknown when
 	// it cannot tell whether a session was started. The worker then stays in PhaseStarting in the log, and the next
-	// process recovers it: FindWorker, then StartWorker with Recover set. Any other error means no session exists.
+	// process looks for it with FindWorker. Any other error means no session exists.
 	StartWorker(ctx context.Context, cmd StartWorker) (WorkerRef, error)
 	// FindWorker looks for the session that a StartWorker which was cut short may have started, at or after
-	// cmd.RequestedAt. It returns false when there is none.
-	FindWorker(ctx context.Context, cmd StartWorker) (WorkerRef, bool, error)
+	// cmd.RequestedAt. While that start may still be going on it waits for the session. It returns false when there is
+	// none and none will come, and an error when that is not known. It never starts anything.
+	FindWorker(ctx context.Context, cmd FindWorker) (WorkerRef, bool, error)
 	// ObserveWorkers reports on each worker. Workers whose state cannot be read are left out, and then an error is
 	// returned next to the observations that could be made.
 	ObserveWorkers(ctx context.Context, workers []Worker) ([]Observation, error)

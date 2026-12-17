@@ -12,6 +12,8 @@ type CommandType string
 const (
 	// CommandStartWorker starts a worker on an issue. Its payload is StartWorker.
 	CommandStartWorker CommandType = "start_worker"
+	// CommandFindWorker looks for the session of a worker whose start was cut short. Its payload is FindWorker.
+	CommandFindWorker CommandType = "find_worker"
 	// CommandFinishRun ends the run. Its payload is FinishRun.
 	CommandFinishRun CommandType = "finish_run"
 )
@@ -29,8 +31,6 @@ type Command struct {
 
 // StartWorker is the payload of CommandStartWorker.
 type StartWorker struct {
-	// RequestedAt is when the start was first asked for. It is set only with Recover.
-	RequestedAt time.Time `json:"requested_at,omitzero"`
 	// Rounds is the number of review rounds, or nil when the worker chooses.
 	Rounds *int `json:"rounds,omitempty"`
 	// Repo is the repository as "owner/repo".
@@ -43,8 +43,18 @@ type StartWorker struct {
 	PermissionMode string `json:"permission_mode"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`
-	// Recover is true when an earlier start of this worker was cut short, so its session may exist already.
-	Recover bool `json:"recover,omitempty"`
+}
+
+// FindWorker is the payload of CommandFindWorker.
+type FindWorker struct {
+	// RequestedAt is when the start was asked for.
+	RequestedAt time.Time `json:"requested_at"`
+	// Name is the name of the worker's session.
+	Name string `json:"name"`
+	// Worktree is the name of the worker's git worktree, not its path.
+	Worktree string `json:"worktree"`
+	// Issue is the issue number.
+	Issue int `json:"issue"`
 }
 
 // FinishRun is the payload of CommandFinishRun.

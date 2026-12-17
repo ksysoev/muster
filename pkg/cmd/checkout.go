@@ -16,22 +16,9 @@ import (
 func findCheckout(ctx context.Context, repo string) (string, error) {
 	hint := "run muster from a local clone of " + repo
 
-	worktrees, err := gitOutput(ctx, "worktree", "list", "--porcelain")
+	dir, err := mainCheckout(ctx)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", hint, err)
-	}
-
-	// The first entry is the main checkout. Entries end with an empty line.
-	main, _, _ := strings.Cut(worktrees, "\n\n")
-	lines := strings.Split(strings.TrimSpace(main), "\n")
-
-	dir, ok := strings.CutPrefix(lines[0], "worktree ")
-	if !ok {
-		return "", fmt.Errorf("%s: unexpected output of git worktree list", hint)
-	}
-
-	if slices.Contains(lines, "bare") {
-		return "", fmt.Errorf("%s: %s is a bare repository", hint, dir)
 	}
 
 	remotes, err := gitOutput(ctx, "remote", "-v")
@@ -41,6 +28,52 @@ func findCheckout(ctx context.Context, repo string) (string, error) {
 
 	if !hasRemote(remotes, repo) {
 		return "", fmt.Errorf("%s: no remote of %s is that repository", hint, dir)
+	}
+
+	return dir, nil
+}
+
+// mainCheckout returns the main checkout of the current directory's repository, or an error when it has none.
+func mainCheckout(ctx context.Context) (string, error) {
+	out, err := gitOutput(ctx, "rev-parse", "--path-format=absolute", "--is-bare-repository", "--git-dir", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+
+	info := strings.Split(strings.TrimSpace(out), "\n")
+	if len(info) != 3 {
+		return "", errors.New("unexpected output of git rev-parse")
+	}
+
+	bare, gitDir, commonDir := info[0] == "true", info[1], info[2]
+	if bare {
+		return "", fmt.Errorf("%s is a bare repository", gitDir)
+	}
+
+	// Outside a linked worktree the list of worktrees is not used: for a submodule, or a git directory kept elsewhere,
+	// it names the git directory and not the checkout.
+	if gitDir == commonDir {
+		top, err := gitOutput(ctx, "rev-parse", "--show-toplevel")
+
+		return strings.TrimSuffix(top, "\n"), err
+	}
+
+	worktrees, err := gitOutput(ctx, "worktree", "list", "--porcelain")
+	if err != nil {
+		return "", err
+	}
+
+	// The first entry is the main checkout. Entries end with an empty line.
+	first, _, _ := strings.Cut(worktrees, "\n\n")
+	lines := strings.Split(strings.TrimSpace(first), "\n")
+
+	dir, ok := strings.CutPrefix(lines[0], "worktree ")
+	if !ok {
+		return "", errors.New("unexpected output of git worktree list")
+	}
+
+	if slices.Contains(lines, "bare") {
+		return "", fmt.Errorf("%s is a bare repository", dir)
 	}
 
 	return dir, nil
@@ -66,25 +99,36 @@ func hasRemote(remotes, repo string) bool {
 }
 
 // sshRemoteRepo returns the "owner/repo" of a remote reached over SSH: [user@]host:owner/repo(.git) or
-// ssh://[user@]host/owner/repo(.git). The host is not checked, as it may be an alias for GitHub from the user's SSH
-// configuration.
+// ssh://[user@]host/owner/repo(.git). The host must look like an alias for GitHub from the user's SSH configuration.
 func sshRemoteRepo(remote string) (string, bool) {
-	var path string
+	var host, path string
 
 	if u, err := url.Parse(remote); err == nil && u.Scheme == "ssh" {
-		path = u.Path
+		host, path = u.Hostname(), u.Path
 	} else {
-		host, rest, ok := strings.Cut(remote, ":")
-		if !ok || strings.Contains(host, "/") || strings.HasPrefix(rest, "//") {
+		var ok bool
+
+		host, path, ok = strings.Cut(remote, ":")
+		if !ok || strings.Contains(host, "/") || strings.HasPrefix(path, "//") {
 			return "", false
 		}
 
-		path = rest
+		host = host[strings.LastIndex(host, "@")+1:]
+	}
+
+	if !maybeGitHubAlias(host) {
+		return "", false
 	}
 
 	repo, err := parseRepo(strings.Trim(path, "/"))
 
 	return repo, err == nil
+}
+
+// maybeGitHubAlias reports whether an SSH host can be an alias for GitHub. A name with a dot is a real host, such as
+// gitlab.com, unless it says github, as in github.com-work.
+func maybeGitHubAlias(host string) bool {
+	return !strings.Contains(host, ".") || strings.Contains(strings.ToLower(host), "github")
 }
 
 // gitOutput runs git with args in the current directory and returns its output. The error holds git's message.

@@ -420,9 +420,7 @@ func crashed(t *testing.T) core.Store {
 }
 
 func TestEngine_Run_ResumeAfterCrashDuringStart(t *testing.T) {
-	want := core.StartWorker{
-		Issue: 7, Repo: "o/r", Name: "r-7", Worktree: "issue-7", PermissionMode: "auto", Recover: true, RequestedAt: startTime,
-	}
+	want := core.FindWorker{Issue: 7, Name: "r-7", Worktree: "issue-7", RequestedAt: startTime}
 	ref := core.WorkerRef{ID: testID, SessionID: "full"}
 
 	t.Run("session found", func(t *testing.T) {
@@ -437,24 +435,29 @@ func TestEngine_Run_ResumeAfterCrashDuringStart(t *testing.T) {
 		}, f.types())
 	})
 
-	t.Run("no session, so started again", func(t *testing.T) {
+	t.Run("no session, issue still ready", func(t *testing.T) {
 		f := newFixture(t, crashed(t))
 		f.backlog(7, 8)
 		f.runtime.EXPECT().FindWorker(mock.Anything, want).Return(core.WorkerRef{}, false, nil).Once()
-		f.runtime.EXPECT().StartWorker(mock.Anything, want).Return(ref, nil).Once()
+		f.starts(7, ref, nil)
 		f.observes(7, nil, finished(7, core.ResultPROpen))
 
 		require.NoError(t, f.run(t.Context()))
-		assert.Equal(t, core.PhaseFinished, f.replayed(t).Workers[7].Phase)
+		assert.Equal(t, []core.EventType{
+			core.EventRunResumed, core.EventWorkerStartFailed, core.EventWorkerStarting, core.EventWorkerStarted,
+			core.EventWorkerFinished, core.EventRunFinished,
+		}, f.types())
 	})
 
-	t.Run("refused ends the run before the backlog is read", func(t *testing.T) {
+	t.Run("no session, issue closed since", func(t *testing.T) {
 		f := newFixture(t, crashed(t))
+		f.backlog(8)
 		f.runtime.EXPECT().FindWorker(mock.Anything, want).Return(core.WorkerRef{}, false, nil).Once()
-		f.runtime.EXPECT().StartWorker(mock.Anything, want).Return(core.WorkerRef{}, errors.New("nope")).Once()
+		f.starts(8, ref, nil)
+		f.observes(8, nil, finished(8, core.ResultPROpen))
 
-		require.ErrorContains(t, f.run(t.Context()), "nope")
-		assert.Equal(t, core.ReasonNotStarted, f.state.Run.FinishReason)
+		require.NoError(t, f.run(t.Context()))
+		assert.NotContains(t, f.replayed(t).Workers, 7)
 	})
 
 	t.Run("not known, so nothing is started", func(t *testing.T) {
@@ -464,6 +467,23 @@ func TestEngine_Run_ResumeAfterCrashDuringStart(t *testing.T) {
 		require.ErrorContains(t, f.run(t.Context()), "whether the worker for issue #7 was started: no list")
 		assert.Equal(t, core.ReasonError, f.state.Run.FinishReason)
 		assert.Equal(t, core.PhaseStarting, f.replayed(t).Workers[7].Phase, "the next run looks again")
+	})
+
+	t.Run("interrupted while looking", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		f := newFixture(t, crashed(t))
+		f.runtime.EXPECT().FindWorker(mock.Anything, want).
+			RunAndReturn(func(ctx context.Context, _ core.FindWorker) (core.WorkerRef, bool, error) {
+				cancel()
+
+				return core.WorkerRef{}, false, ctx.Err()
+			}).Once()
+
+		require.NoError(t, f.run(ctx))
+		assert.Equal(t, core.ReasonInterrupted, f.state.Run.FinishReason)
+		assert.Equal(t, core.PhaseStarting, f.replayed(t).Workers[7].Phase)
 	})
 }
 
@@ -481,7 +501,8 @@ func TestEngine_Run_StartUnknown(t *testing.T) {
 
 	f = newFixture(t, s)
 	f.backlog(7, 8)
-	f.runtime.EXPECT().FindWorker(mock.Anything, forIssue(7)).Return(core.WorkerRef{ID: testID}, true, nil).Once()
+	f.runtime.EXPECT().FindWorker(mock.Anything, mock.MatchedBy(func(cmd core.FindWorker) bool { return cmd.Issue == 7 })).
+		Return(core.WorkerRef{ID: testID}, true, nil).Once()
 	f.observes(7, nil, finished(7, core.ResultPROpen))
 
 	require.NoError(t, f.run(t.Context()))

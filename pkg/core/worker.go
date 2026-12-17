@@ -88,6 +88,9 @@ const (
 	StartFailedWorktreeExists StartFailure = "worktree_exists"
 	// StartFailedRefused is any other failure. It would hit the next issue as well, so it ends the run.
 	StartFailedRefused StartFailure = "refused"
+	// StartFailedNoSession is a start that was cut short and left no session. The worker is forgotten, so that the
+	// issue is started again if it is still next once the backlog is read.
+	StartFailedNoSession StartFailure = "no_session"
 )
 
 // WorkerStarting is the payload of EventWorkerStarting.
@@ -292,6 +295,11 @@ func applyWorkerStartFailed(s *State, e *Event) error {
 	}
 
 	switch p.Kind {
+	case StartFailedNoSession:
+		s.Workers = maps.Clone(s.Workers)
+		delete(s.Workers, p.Issue)
+
+		return nil
 	case StartFailedWorktreeExists, StartFailedRefused:
 	default:
 		return invalidEvent(e, fmt.Sprintf("unknown kind %q", p.Kind))

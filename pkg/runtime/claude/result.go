@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -12,10 +13,12 @@ import (
 // maxQuotedLine is the most characters of an unreadable result that are quoted.
 const maxQuotedLine = 200
 
-// The first line of a result, as the implement-issue skill writes it.
+// The first line of a result, as the implement-issue skill describes it. A model writes it, so what is not needed to
+// understand it may differ.
 var (
-	prOpenPattern = regexp.MustCompile(`^status: pr-open (\S+)(?:\s+ci=(\S+))?$`)
-	endedPattern  = regexp.MustCompile(`^status: (stopped|failed) (\S.*)$`)
+	prOpenPattern = regexp.MustCompile(`^status: pr-open\s+(\S+)(.*)$`)
+	ciPattern     = regexp.MustCompile(`(?:^|\W)ci=(\w+)`)
+	endedPattern  = regexp.MustCompile(`^status: (stopped|failed)(?:\s+(.*))?$`)
 )
 
 // parseResult reads the result of a worker from the first line of data. It returns false when data is blank: the file
@@ -31,11 +34,16 @@ func parseResult(data string) (core.WorkerFinished, bool) {
 	line = strings.TrimSpace(line)
 
 	if m := prOpenPattern.FindStringSubmatch(line); len(m) > 0 && isWebURL(m[1]) {
-		return core.WorkerFinished{Status: core.ResultPROpen, PRURL: m[1], CI: m[2]}, true
+		ci := ""
+		if c := ciPattern.FindStringSubmatch(m[2]); c != nil {
+			ci = c[1]
+		}
+
+		return core.WorkerFinished{Status: core.ResultPROpen, PRURL: m[1], CI: ci}, true
 	}
 
 	if m := endedPattern.FindStringSubmatch(line); m != nil {
-		return core.WorkerFinished{Status: core.ResultStatus(m[1]), Reason: m[2]}, true
+		return core.WorkerFinished{Status: core.ResultStatus(m[1]), Reason: cmp.Or(m[2], "no reason given")}, true
 	}
 
 	if runes := []rune(line); len(runes) > maxQuotedLine {
