@@ -39,6 +39,12 @@ type world struct {
 	closing map[int]int
 	// started are the issues that got a worker, in order.
 	started []int
+	// find, when set, answers FindWorker.
+	find func(issue int) (bool, error)
+	// observedAt are the times of the looks at the workers.
+	observedAt []time.Time
+	// unknown is an issue of which nobody knows whether its worker was started.
+	unknown int
 	// refuse is an issue whose worker is refused.
 	refuse int
 	// mergeAfter is the number of looks at a pull request after which the user merges it.
@@ -46,6 +52,8 @@ type world struct {
 	// closeLate is how many reads after a merge still show its issue as open.
 	closeLate int
 	reads     int
+	// startTakes is how long a start takes.
+	startTakes time.Duration
 	// most is the highest number of workers that ran at once.
 	most int
 }
@@ -104,6 +112,14 @@ func (w *world) StartWorker( //nolint:gocritic // hugeParam: the signature is co
 		return core.WorkerRef{}, errors.New("not trusted")
 	}
 
+	if cmd.Issue == w.unknown {
+		w.unknown = 0
+
+		return core.WorkerRef{}, fmt.Errorf("%w: no list", core.ErrStartUnknown)
+	}
+
+	time.Sleep(w.startTakes)
+
 	w.started = append(w.started, cmd.Issue)
 	w.looks[cmd.Issue] = 0
 	w.most = max(w.most, len(w.looks))
@@ -111,11 +127,18 @@ func (w *world) StartWorker( //nolint:gocritic // hugeParam: the signature is co
 	return core.WorkerRef{ID: "id-" + strconv.Itoa(cmd.Issue)}, nil
 }
 
-func (*world) FindWorker(context.Context, core.FindWorker) (core.WorkerRef, bool, error) {
-	return core.WorkerRef{}, false, errors.New("not expected")
+func (w *world) FindWorker(_ context.Context, cmd core.FindWorker) (core.WorkerRef, bool, error) {
+	ok, err := w.find(cmd.Issue)
+	if ok {
+		w.looks[cmd.Issue] = 0
+	}
+
+	return core.WorkerRef{ID: "id-" + strconv.Itoa(cmd.Issue)}, ok, err
 }
 
 func (w *world) ObserveWorkers(_ context.Context, workers []core.Worker) ([]core.Observation, error) {
+	w.observedAt = append(w.observedAt, time.Now())
+
 	var obs []core.Observation
 
 	for i := range workers {
@@ -461,4 +484,108 @@ func TestEngine_Run_ResumeParallel(t *testing.T) {
 	assert.Equal(t, core.PullRequestMerged, state.Workers[4].PullRequest)
 	assert.Equal(t, core.ReasonDone, state.Run.FinishReason)
 	assert.GreaterOrEqual(t, w.reads, merge, "the run waited for the pull request of the worker that is gone")
+}
+
+// A start that nobody can tell the outcome of ends no run that has other workers: its session is looked for until it is
+// known whether there is one.
+func TestEngine_Run_StartUnknownWhileOthersRun(t *testing.T) {
+	for _, found := range []bool{true, false} {
+		t.Run(fmt.Sprintf("found %t", found), func(t *testing.T) {
+			w := newWorld(map[int][]int{1: nil, 2: nil, 3: nil})
+			w.works[1] = 10
+			w.unknown = 2
+
+			finds := 0
+			w.find = func(int) (bool, error) {
+				finds++
+
+				if finds < 3 {
+					return false, errors.New("no list")
+				}
+
+				return found, nil
+			}
+
+			s := store.NewMemory(fixedClock{})
+
+			require.NoError(t, w.run(t.Context(), s, 2))
+
+			_, _, state := replayStarts(t, s)
+			assert.Equal(t, core.ReasonDone, state.Run.FinishReason)
+			assert.Equal(t, 2, w.most, "the worker that may run takes up a slot")
+			assert.Equal(t, core.PullRequestMerged, state.Workers[2].PullRequest)
+
+			if found {
+				assert.Equal(t, []int{1, 3}, w.started, "issue 2 is not started again")
+			} else {
+				assert.Equal(t, []int{1, 2, 3}, w.started)
+			}
+		})
+	}
+}
+
+// A run that has nothing to watch does not wait for a backlog that stays unreadable.
+func TestEngine_Run_BacklogGone(t *testing.T) {
+	w := newWorld(map[int][]int{1: nil, 2: nil})
+	w.outcome[1] = core.ResultStopped
+	w.onBacklog = func(read int) error {
+		if read > 1 && len(w.looks) == 0 {
+			return errors.New("milestone not found")
+		}
+
+		return nil
+	}
+
+	s := store.NewMemory(fixedClock{})
+
+	require.ErrorContains(t, w.run(t.Context(), s, 1), "milestone not found")
+
+	_, _, state := replayStarts(t, s)
+	assert.Equal(t, core.ReasonError, state.Run.FinishReason)
+	assert.Equal(t, []int{1}, w.started)
+}
+
+// The URL a worker reports is written by a model. One that names no pull request is not waited for.
+func TestEngine_Run_NoSuchPullRequest(t *testing.T) {
+	w := newWorld(map[int][]int{1: nil})
+	s := store.NewMemory(fixedClock{})
+	engine := w.config(s)
+	engine.Forge = noPullRequest{}
+	w.onBacklog = func(int) error {
+		delete(w.prs, 1)
+
+		return nil
+	}
+
+	require.NoError(t, New(engine).Run(t.Context(), testConfig()))
+
+	_, _, state := replayStarts(t, s)
+	assert.Equal(t, core.PullRequestNone, state.Workers[1].PullRequest)
+	assert.Equal(t, core.CleanupSkipped, state.Workers[1].Cleanup)
+}
+
+// noPullRequest is a forge without pull requests.
+type noPullRequest struct{}
+
+func (noPullRequest) PullRequestState(context.Context, string, string) (core.PullRequestState, error) {
+	return "", core.ErrNoPullRequest
+}
+
+// Two looks at the workers are never closer than PollInterval, also after starts that took long: an end is only believed
+// when both see it.
+func TestEngine_Run_TimeBetweenLooks(t *testing.T) {
+	w := newWorld(map[int][]int{1: nil, 2: nil})
+	w.startTakes = 30 * time.Millisecond
+
+	engine := w.config(store.NewMemory(fixedClock{}))
+	engine.PollInterval = 20 * time.Millisecond
+	cfg := testConfig()
+	cfg.Parallel = 2
+
+	require.NoError(t, New(engine).Run(t.Context(), cfg))
+	require.Greater(t, len(w.observedAt), 2)
+
+	for i := 1; i < len(w.observedAt); i++ {
+		assert.GreaterOrEqual(t, w.observedAt[i].Sub(w.observedAt[i-1]), engine.PollInterval)
+	}
 }

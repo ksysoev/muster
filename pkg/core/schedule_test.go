@@ -86,6 +86,20 @@ func TestRemaining(t *testing.T) {
 		},
 		{name: "pull request not checked yet", workers: workers(withPR(1, "")), want: ActivityPullRequest},
 		{name: "pull request unreadable", workers: workers(withPR(1, PullRequestUnknown)), want: ActivityPullRequest},
+		{name: "no such pull request", tasks: []TaskObserved{one}, workers: workers(withPR(1, PullRequestNone))},
+		{
+			name: "no such pull request, but the issue has another", tasks: []TaskObserved{hasPR},
+			workers: workers(withPR(1, PullRequestNone)), want: ActivityPullRequest,
+		},
+		{
+			name: "failed, but the issue has a pull request", tasks: []TaskObserved{hasPR, two},
+			workers: workers(Worker{Issue: 1, Phase: PhaseFinished, Result: &WorkerFinished{Status: ResultFailed}}),
+			want:    ActivityPullRequest,
+		},
+		{
+			name: "not started, as the issue had a worktree and a pull request before", tasks: []TaskObserved{hasPR, two},
+			workers: workers(Worker{Issue: 1, Phase: PhaseStartFailed, StartFailure: StartFailedWorktreeExists}),
+		},
 		{name: "pull request merged", workers: workers(merged(1, 0))},
 		{name: "pull request closed", tasks: []TaskObserved{one}, workers: workers(withPR(1, PullRequestClosed))},
 		{
@@ -161,6 +175,37 @@ func TestRemaining(t *testing.T) {
 			assert.Equal(t, tt.want, Remaining(&s))
 		})
 	}
+}
+
+// The pull request of a worker that ended without reporting it is only seen in the backlog. When it is gone from there it
+// may have been merged, so the issue gets the same time to close.
+func TestReduce_PullRequestOfEndedWorkerGone(t *testing.T) {
+	s := queueState(TaskObserved{Number: 1, ClosingPRs: []PullRef{{Number: 40, Open: true}}}, blockedBy(2, 1))
+	s.Workers = map[int]Worker{1: {Issue: 1, Phase: PhaseEnded, EndState: EndGone}}
+	require.Equal(t, ActivityPullRequest, Remaining(&s))
+
+	read := func(at time.Time) []Command {
+		var (
+			cmds []Command
+			err  error
+		)
+
+		s, _, err = Reduce(s, event(9, EventTaskObserved, at, `{"number":1,"closing_prs":[{"number":40,"open":false}]}`))
+		require.NoError(t, err)
+
+		s, cmds, err = Reduce(s, event(10, EventBacklogObserved, at,
+			`{"repo":"o/r","viewer":"me","open_issues":[1,2],"tasks":[1,2],"unchanged":[2]}`))
+		require.NoError(t, err)
+
+		return cmds
+	}
+
+	assert.Empty(t, read(finishTime))
+	assert.Equal(t, ActivityBlocked, Remaining(&s))
+
+	cmds := read(finishTime.Add(closeGrace))
+	require.Len(t, cmds, 1)
+	assert.Equal(t, "finish_run", cmds[0].ID)
 }
 
 func TestWaitingPRs(t *testing.T) {

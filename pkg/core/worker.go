@@ -163,7 +163,8 @@ type Worker struct {
 	StartedAt time.Time `json:"started_at,omitzero"`
 	// AskedAt is when a blocked worker wrote its last message, zero when unknown or not blocked.
 	AskedAt time.Time `json:"asked_at,omitzero"`
-	// MergedAt is when the pull request was seen merged, zero before.
+	// MergedAt is when the pull request was seen merged, or when the open pull request of a worker that did not report
+	// one was seen gone, zero before.
 	MergedAt time.Time `json:"merged_at,omitzero"`
 	// Result is the reported result, or nil.
 	Result *WorkerFinished `json:"result,omitempty"`
@@ -204,8 +205,11 @@ func (w *Worker) Active() bool {
 // WaitsForMerge reports whether the worker reported a pull request that is neither merged nor closed. Such a worker
 // takes up no slot. A pull request that cannot be read counts as waiting.
 func (w *Worker) WaitsForMerge() bool {
-	return w.Phase == PhaseFinished && w.Result != nil && w.Result.Status == ResultPROpen &&
-		w.PullRequest != PullRequestMerged && w.PullRequest != PullRequestClosed
+	if w.Phase != PhaseFinished || w.Result == nil || w.Result.Status != ResultPROpen {
+		return false
+	}
+
+	return w.PullRequest == "" || w.PullRequest == PullRequestOpen || w.PullRequest == PullRequestUnknown
 }
 
 // Changed reports whether o tells something new about the worker, so that it is worth an event. Another question, or

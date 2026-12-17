@@ -10,9 +10,14 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/ksysoev/muster/pkg/core"
 )
+
+// readTimeout limits one read of the backlog, which may take many calls, so that a tracker that hangs does not stop the
+// run from watching its workers.
+const readTimeout = 2 * time.Minute
 
 // ErrUnreadable is wrapped by the error Backlog returns when the tracker fails. Nothing is recorded then.
 var ErrUnreadable = errors.New("failed to read the backlog")
@@ -25,7 +30,10 @@ var ErrUnreadable = errors.New("failed to read the backlog")
 // backlog_observed is appended last, so the read is never closed: reducing the events leaves the backlog's scope as it
 // was.
 func Backlog(ctx context.Context, t core.Tracker, s core.Store, last *core.Backlog, repo, milestone string) error {
-	read, err := t.ReadBacklog(ctx, repo, milestone)
+	readCtx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+
+	read, err := t.ReadBacklog(readCtx, repo, milestone)
 	if err != nil {
 		return fmt.Errorf("%w of %s: %w", ErrUnreadable, repo, err)
 	}

@@ -34,7 +34,7 @@ The run goes on while a worker is active, an issue is ready, or a pull request o
 
 When the pull request is open, muster cleans up: it copies the worker's notes (`brief.md`, `plan.md`, `log.md`, `result.md`) to `implement-issue/<n>` in the repository's git directory and then removes the worker, session and worktree, with `claude rm`. Notes of an earlier attempt that are there already are renamed to `<n>.prev-<timestamp>`, never deleted.
 
-- If the notes cannot be kept, muster says `#n: notes not kept (<reason>), worker <id> left in place` and goes on. The same happens when `claude` refuses to remove a worktree, for example because of unpushed commits. The next `muster run` tries again. When the pull request cannot be checked, the cleanup goes on as soon as it can.
+- If the notes cannot be kept, muster says `#n: notes not kept (<reason>), worker <id> left in place` and goes on. The same happens when `claude` refuses to remove a worktree, for example because of unpushed commits. muster tries again when the pull request is merged and at the next `muster run`. When the pull request cannot be checked, the cleanup goes on as soon as it can.
 - A worker whose pull request is closed or merged by then, and one that stopped, failed or ended without a pull request, stays in place. Remove it with `claude rm <id>` when you no longer need it.
 
 - Before anything starts, muster checks that `claude agents --json` works, `gh` is logged in and the `implement-issue` skill is installed. It warns when the Claude login expires within two days, and asks first when an API key is configured, which the workers would bill instead of your subscription (`--yes` skips the question).

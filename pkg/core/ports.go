@@ -60,13 +60,18 @@ type Runtime interface {
 
 // Forge reads pull requests. It reports facts; what follows from them is decided by Reduce.
 type Forge interface {
-	// PullRequestState returns the state of the pull request at url, which is never PullRequestUnknown. It returns an
-	// error when the state cannot be read, also because repo ("owner/repo") has no such pull request.
+	// PullRequestState returns the state of the pull request at url, which is open, closed or merged. It returns an
+	// error wrapping ErrNoPullRequest when repo ("owner/repo") surely has no such pull request, and another one when the
+	// state cannot be read.
 	PullRequestState(ctx context.Context, repo, url string) (PullRequestState, error)
 }
 
 // ErrStartUnknown is wrapped by the error of Runtime.StartWorker when a session may or may not have been started.
 var ErrStartUnknown = errors.New("cannot tell whether the worker was started")
+
+// ErrNoPullRequest is wrapped by the error of Forge.PullRequestState when there is no pull request to ask about. Trying
+// again does not help.
+var ErrNoPullRequest = errors.New("no such pull request")
 
 // WorkerRef names a worker's session.
 type WorkerRef struct {

@@ -91,7 +91,15 @@ func TestReduce_Cleanup(t *testing.T) {
 		},
 		{
 			name: "merged after the cleanup failed", in: cleaningState(CleanupFailed), typ: EventPullRequestObserved,
-			payload: `{"issue":1,"state":"merged"}`, want: CleanupSkipped,
+			payload: `{"issue":1,"state":"merged"}`, want: CleanupKeepNotes, wantCmd: keep,
+		},
+		{
+			name: "closed after the cleanup failed", in: cleaningState(CleanupFailed), typ: EventPullRequestObserved,
+			payload: `{"issue":1,"state":"closed"}`, want: CleanupSkipped,
+		},
+		{
+			name: "no such pull request", in: cleaningState(CleanupCheckPR), typ: EventPullRequestObserved,
+			payload: `{"issue":1,"state":"none"}`, want: CleanupSkipped,
 		},
 		{
 			name: "copied", in: cleaningState(CleanupKeepNotes), typ: EventNotesKept,
@@ -222,6 +230,21 @@ func TestReduce_CleanupResumed(t *testing.T) {
 			assert.Empty(t, got.Workers[1].Cleanup)
 		})
 	}
+}
+
+// A cleanup that failed again after the merge goes on from the notes, as the state of the pull request is final.
+func TestReduce_CleanupResumedAfterMerge(t *testing.T) {
+	in := cleaningState(CleanupFailed)
+	w := in.Workers[1]
+	w.PullRequest, w.MergedAt = PullRequestMerged, startTime
+	in.Workers[1] = w
+
+	got, cmds, err := Reduce(in, event(9, EventRunResumed, finishTime, `{"config":{"no_merge":true}}`))
+
+	require.NoError(t, err)
+	require.Len(t, cmds, 1)
+	assert.Equal(t, "keep_notes/1", cmds[0].ID)
+	assert.Equal(t, CleanupKeepNotes, got.Workers[1].Cleanup)
 }
 
 // Each step is asked for once: an event of one worker never repeats the step of another.

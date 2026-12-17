@@ -33,7 +33,7 @@ func Reduce(s State, e Event) (State, []Command, error) {
 	case EventRunFinished:
 		err = applyRunFinished(&next.Run, &e)
 	case EventTaskObserved:
-		err = applyTaskObserved(&next.Backlog, &e)
+		err = applyTaskObserved(&next, &e)
 	case EventBacklogObserved:
 		err = applyBacklogObserved(&next.Backlog, &e)
 	case EventWorkerStarting:
@@ -139,7 +139,10 @@ func applyRunFinished(run *Run, e *Event) error {
 
 // applyTaskObserved records the facts of one issue in backlog, replacing what an earlier read recorded for it.
 // It does not need a started run: "muster plan" observes a backlog without one.
-func applyTaskObserved(backlog *Backlog, e *Event) error {
+// An issue that had an open pull request and has none any more may have been merged a moment ago.
+func applyTaskObserved(s *State, e *Event) error {
+	backlog := &s.Backlog
+
 	var p TaskObserved
 	if err := decodePayload(e, &p); err != nil {
 		return err
@@ -147,6 +150,13 @@ func applyTaskObserved(backlog *Backlog, e *Event) error {
 
 	if p.Number <= 0 {
 		return invalidEvent(e, fmt.Sprintf("invalid issue number %d", p.Number))
+	}
+
+	before := backlog.Tasks[p.Number]
+	if w, ok := s.Workers[p.Number]; ok && !w.Active() && w.MergedAt.IsZero() &&
+		len(openPRs(before.ClosingPRs, backlog.Repo)) > 0 && len(openPRs(p.ClosingPRs, backlog.Repo)) == 0 {
+		w.MergedAt = e.Time
+		s.setWorker(&w)
 	}
 
 	tasks := maps.Clone(backlog.Tasks)

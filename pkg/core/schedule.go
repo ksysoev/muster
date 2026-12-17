@@ -39,7 +39,7 @@ func Remaining(s *State) Activity { return newSchedule(s).remaining() }
 
 // WaitingPR is a pull request of a run that waits to be merged.
 type WaitingPR struct {
-	// PullRequest is the URL the worker reported, or "#n" when the worker ended without reporting it.
+	// PullRequest is the URL the worker reported, or "#n" when it did not report the pull request.
 	PullRequest string
 	// Issue is the issue number.
 	Issue int
@@ -59,7 +59,7 @@ func WaitingPRs(s *State) []WaitingPR {
 
 		pr := WaitingPR{Issue: issue}
 
-		if w.Result != nil {
+		if w.WaitsForMerge() {
 			pr.PullRequest = w.Result.PRURL
 		} else if item, ok := sc.items[issue]; ok {
 			pr.PullRequest = item.Detail
@@ -146,8 +146,8 @@ func (sc *schedule) remaining() Activity {
 	return ActivityNone
 }
 
-// waits reports whether a pull request for the issue of w waits to be merged: the one w reported or, when w ended
-// without a result, one that closes the issue.
+// waits reports whether a pull request for the issue of w waits to be merged: the one w reported or, when w reached its
+// end another way, one that closes the issue.
 func (sc *schedule) waits(w *Worker) bool {
 	if w.WaitsForMerge() {
 		return true
@@ -155,7 +155,7 @@ func (sc *schedule) waits(w *Worker) bool {
 
 	item, ok := sc.items[w.Issue]
 
-	return ok && w.Phase == PhaseEnded && item.Status == StatusHasPR
+	return ok && (w.Phase == PhaseEnded || w.Phase == PhaseFinished) && item.Status == StatusHasPR
 }
 
 // moving reports whether issue can still close through this run.

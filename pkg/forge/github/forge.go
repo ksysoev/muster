@@ -17,14 +17,17 @@ import (
 // Errors wrapped by the errors Forge returns.
 var (
 	// ErrNotPullRequest means a URL does not name a pull request on GitHub.
-	ErrNotPullRequest = errors.New("not the URL of a GitHub pull request")
+	ErrNotPullRequest = fmt.Errorf("%w: not the URL of a GitHub pull request", core.ErrNoPullRequest)
 	// ErrOtherRepository means a URL names a pull request of another repository.
-	ErrOtherRepository = errors.New("pull request of another repository")
+	ErrOtherRepository = fmt.Errorf("%w: pull request of another repository", core.ErrNoPullRequest)
 	// ErrBadResponse means gh answered with something muster cannot read.
 	ErrBadResponse = errors.New("unexpected output of gh pr view")
 	// ErrUnexpectedState means gh reported a state muster does not know.
 	ErrUnexpectedState = errors.New("unexpected pull request state")
 )
+
+// notFoundText is what gh says about a number that is no pull request of the repository.
+const notFoundText = "Could not resolve to a PullRequest"
 
 // viewTimeout limits a read of one pull request.
 const viewTimeout = 30 * time.Second
@@ -56,8 +59,8 @@ func New(gh Runner) *Forge {
 // may also use the name GitHub gives a repository that was renamed.
 //
 // It returns an error wrapping ErrNotPullRequest when url names no pull request, ErrOtherRepository when it names one
-// outside repo, ErrBadResponse or ErrUnexpectedState when gh's answer makes no sense, and gh's error when the pull
-// request does not exist or cannot be read.
+// outside repo, core.ErrNoPullRequest, like these two, when gh finds no such pull request, ErrBadResponse or ErrUnexpectedState when gh's answer makes no sense, and gh's error when the pull
+// request cannot be read.
 func (f *Forge) PullRequestState(ctx context.Context, repo, url string) (core.PullRequestState, error) {
 	m := pullRequestPattern.FindStringSubmatch(url)
 	if m == nil {
@@ -69,6 +72,10 @@ func (f *Forge) PullRequestState(ctx context.Context, repo, url string) (core.Pu
 
 	out, err := f.gh.Run(ctx, "pr", "view", m[2], "--repo", repo, "--json", "state,url")
 	if err != nil {
+		if strings.Contains(err.Error(), notFoundText) {
+			return "", fmt.Errorf("%w: %w", core.ErrNoPullRequest, err)
+		}
+
 		return "", fmt.Errorf("failed to read the pull request: %w", err)
 	}
 

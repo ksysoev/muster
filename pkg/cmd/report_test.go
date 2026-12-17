@@ -160,15 +160,25 @@ func TestReporter_Cleanup(t *testing.T) {
 		typ     core.EventType
 		payload string
 		want    string
+		cleanup core.CleanupPhase
 	}{
 		{name: "pull request open", typ: core.EventPullRequestObserved, payload: `{"issue":7,"state":"open"}`},
 		{
 			name: "pull request merged", typ: core.EventPullRequestObserved, payload: `{"issue":7,"state":"merged"}`,
-			want: "#7: pull request is merged, worker aaaa0007 left in place\n",
+			want: "#7: pull request is merged, worker aaaa0007 left in place\n", cleanup: core.CleanupSkipped,
+		},
+		{
+			name: "pull request merged, so the cleanup is tried again", typ: core.EventPullRequestObserved,
+			payload: `{"issue":7,"state":"merged"}`, want: "#7: pull request is merged\n", cleanup: core.CleanupKeepNotes,
+		},
+		{
+			name: "no pull request", typ: core.EventPullRequestObserved,
+			payload: `{"issue":7,"state":"none","reason":"no such pull request: \"https://x\""}`,
+			want:    "#7: no such pull request: \"https://x\", worker aaaa0007 left in place\n",
 		},
 		{
 			name: "pull request closed after the cleanup", typ: core.EventPullRequestObserved,
-			payload: `{"issue":8,"state":"closed"}`, want: "#8: pull request is closed\n",
+			payload: `{"issue":7,"state":"closed"}`, want: "#7: pull request is closed\n", cleanup: core.CleanupDone,
 		},
 		{
 			name: "pull request unknown", typ: core.EventPullRequestObserved,
@@ -209,7 +219,7 @@ func TestReporter_Cleanup(t *testing.T) {
 			r := reporter{w: &out}
 			r.event(core.Event{Type: tt.typ, Payload: json.RawMessage(tt.payload)},
 				&core.State{Workers: map[int]core.Worker{
-					7: {Issue: 7, ID: "aaaa0007"}, 8: {Issue: 8, ID: "aaaa0008", Cleanup: core.CleanupDone},
+					7: {Issue: 7, ID: "aaaa0007", Cleanup: tt.cleanup},
 				}})
 
 			assert.Equal(t, tt.want, out.String())

@@ -22,7 +22,8 @@ const (
 	CleanupRemove CleanupPhase = "remove"
 	// CleanupDone is a worker that was removed.
 	CleanupDone CleanupPhase = "done"
-	// CleanupFailed is a worker left in place because a step failed. The cleanup starts again when the run is resumed.
+	// CleanupFailed is a worker left in place because a step failed. The cleanup starts again when the run is resumed and
+	// when the pull request is merged.
 	CleanupFailed CleanupPhase = "failed"
 	// CleanupSkipped is a worker left in place for good because its pull request is not open any more.
 	CleanupSkipped CleanupPhase = "skipped"
@@ -33,6 +34,9 @@ func (p CleanupPhase) pending() bool {
 	return p == CleanupCheckPR || p == CleanupKeepNotes || p == CleanupRemove
 }
 
+// unfinished reports whether the cleanup was begun and neither came to its end nor was given up.
+func (p CleanupPhase) unfinished() bool { return p.pending() || p == CleanupFailed }
+
 // PullRequestState is the state of a pull request.
 type PullRequestState string
 
@@ -41,8 +45,10 @@ const (
 	PullRequestOpen   PullRequestState = "open"
 	PullRequestClosed PullRequestState = "closed"
 	PullRequestMerged PullRequestState = "merged"
-	// PullRequestUnknown is a pull request that cannot be read, also because there is none.
+	// PullRequestUnknown is a pull request that cannot be read.
 	PullRequestUnknown PullRequestState = "unknown"
+	// PullRequestNone is a pull request that the run's repository does not have, so what the worker reported is wrong.
+	PullRequestNone PullRequestState = "none"
 )
 
 // PullRequestObserved is the payload of EventPullRequestObserved.
@@ -51,7 +57,7 @@ type PullRequestObserved struct {
 	URL string `json:"url"`
 	// State is the state of the pull request.
 	State PullRequestState `json:"state"`
-	// Reason says why State is PullRequestUnknown.
+	// Reason says why State is PullRequestUnknown or PullRequestNone.
 	Reason string `json:"reason,omitempty"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`
@@ -114,6 +120,8 @@ func (w *Worker) startCleanup(cfg *RunConfig) {
 	case w.Cleanup == CleanupDone || w.Cleanup == CleanupSkipped:
 	case cfg.NoMerge && w.WaitsForMerge():
 		w.Cleanup = CleanupCheckPR
+	case cfg.NoMerge && w.Cleanup.unfinished() && w.PullRequest == PullRequestMerged:
+		w.Cleanup = CleanupKeepNotes
 	default:
 		w.Cleanup = ""
 	}
@@ -137,13 +145,21 @@ func applyPullRequestObserved(s *State, e *Event) error {
 		if w.Cleanup == CleanupCheckPR || (w.Cleanup == CleanupFailed && w.PullRequest == PullRequestUnknown) {
 			w.Cleanup = CleanupKeepNotes
 		}
-	case PullRequestClosed, PullRequestMerged:
-		if w.Cleanup != "" && w.Cleanup != CleanupDone {
+	case PullRequestMerged:
+		switch w.Cleanup {
+		case CleanupCheckPR:
 			w.Cleanup = CleanupSkipped
+		case CleanupFailed:
+			// The last event of this pull request, and so the last chance in this run.
+			w.Cleanup = CleanupKeepNotes
+		default:
 		}
 
-		if p.State == PullRequestMerged {
-			w.MergedAt = e.Time
+		w.MergedAt = e.Time
+		s.Backlog.Stale = true
+	case PullRequestClosed, PullRequestNone:
+		if w.Cleanup.unfinished() {
+			w.Cleanup = CleanupSkipped
 		}
 
 		s.Backlog.Stale = true

@@ -214,8 +214,10 @@ func (r *reporter) cleanup(e *core.Event, s *core.State) error {
 
 		switch p.State {
 		case core.PullRequestOpen:
+		case core.PullRequestNone:
+			r.line("#%d: %s, worker %s left in place", p.Issue, p.Reason, id)
 		case core.PullRequestMerged, core.PullRequestClosed:
-			if w.Cleanup == core.CleanupDone {
+			if w.Cleanup != core.CleanupSkipped {
 				r.line("#%d: pull request is %s", p.Issue, p.State)
 
 				return nil
