@@ -5,6 +5,8 @@ import "time"
 // State is everything muster knows about a run, built by reducing its events in order.
 // The zero State is a run that has not started yet.
 type State struct {
+	// Workers holds the workers of the run by issue number. An issue with a worker here is never started again.
+	Workers map[int]Worker `json:"workers,omitempty"`
 	// Backlog is the backlog as last observed.
 	Backlog Backlog `json:"backlog"`
 	// Run is the lifecycle of the run.
@@ -37,16 +39,21 @@ type Backlog struct {
 
 // Run is the lifecycle of a run.
 type Run struct {
-	// StartedAt is the time of the run_started event, zero until the run starts.
+	// StartedAt is the time of the run_started event, zero until the run starts. Resuming does not change it.
 	StartedAt time.Time `json:"started_at,omitzero"`
 	// FinishedAt is the time of the run_finished event, zero while the run is not finished.
 	FinishedAt time.Time `json:"finished_at,omitzero"`
 	// FinishReason is the reason given by the run_finished event.
 	FinishReason string `json:"finish_reason,omitempty"`
-	// Config is the configuration the run was started with.
+	// Config is the configuration the run was started, or last resumed, with.
 	Config RunConfig `json:"config"`
 	// Started is true once a run_started event has been reduced.
 	Started bool `json:"started"`
-	// Finished is true once a run_finished event has been reduced.
+	// Finished is true once a run_finished event has been reduced, until the run is resumed.
 	Finished bool `json:"finished"`
+	// Settled is true once a worker reached its end since the run was last started or resumed.
+	Settled bool `json:"settled,omitempty"`
 }
+
+// active reports whether the run is started and not finished.
+func (r *Run) active() bool { return r.Started && !r.Finished }

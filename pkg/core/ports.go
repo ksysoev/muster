@@ -33,3 +33,48 @@ type Tracker interface {
 	// number, or every open issue when milestone is empty. The read is complete or it fails.
 	ReadBacklog(ctx context.Context, repo, milestone string) (BacklogRead, error)
 }
+
+// Runtime starts and observes workers. It reports facts; what follows from them is decided by Reduce.
+type Runtime interface {
+	// StartWorker starts a worker and returns its session. It returns a *WorktreeExistsError, possibly wrapped, when
+	// the worktree is there already; it never touches that worktree.
+	StartWorker(ctx context.Context, cmd StartWorker) (WorkerRef, error)
+	// FindWorker looks for the session that a StartWorker which was cut short may have started, at or after
+	// cmd.RequestedAt. It returns false when there is none.
+	FindWorker(ctx context.Context, cmd StartWorker) (WorkerRef, bool, error)
+	// ObserveWorkers reports on each worker. Workers whose state cannot be read are left out, and then an error is
+	// returned next to the observations that could be made.
+	ObserveWorkers(ctx context.Context, workers []Worker) ([]Observation, error)
+}
+
+// WorkerRef names a worker's session.
+type WorkerRef struct {
+	// ID is the short id, the one the runtime's commands take.
+	ID string
+	// SessionID is the full session id, or empty when it is not known.
+	SessionID string
+}
+
+// Observation is what a Runtime sees of one worker: its result, or its state while there is none.
+type Observation struct {
+	// Finished is the worker's result, or nil. When it is set, Observed is not used.
+	Finished *WorkerFinished
+	// Observed is the worker's state.
+	Observed WorkerObserved
+}
+
+// WorktreeExistsError is returned by Runtime.StartWorker when the worker's worktree is left from an earlier run.
+type WorktreeExistsError struct {
+	// Path is the worktree's directory.
+	Path string
+}
+
+// NewWorktreeExistsError returns a *WorktreeExistsError for the worktree at path.
+func NewWorktreeExistsError(path string) *WorktreeExistsError {
+	return &WorktreeExistsError{Path: path}
+}
+
+// Error returns the message, naming the worktree.
+func (e *WorktreeExistsError) Error() string {
+	return "worktree " + e.Path + " already exists"
+}

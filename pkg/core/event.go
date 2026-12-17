@@ -15,6 +15,8 @@ type EventType string
 const (
 	// EventRunStarted starts a run. Its payload is RunStarted.
 	EventRunStarted EventType = "run_started"
+	// EventRunResumed continues a run in a new muster process. Its payload is RunResumed.
+	EventRunResumed EventType = "run_resumed"
 	// EventRunFinished ends a run. Its payload is RunFinished.
 	EventRunFinished EventType = "run_finished"
 	// EventTaskObserved records the facts of one open issue as read from the tracker. Its payload is TaskObserved.
@@ -22,6 +24,17 @@ const (
 	// EventBacklogObserved closes one read of the backlog, after the task_observed events of that read.
 	// Its payload is BacklogObserved.
 	EventBacklogObserved EventType = "backlog_observed"
+	// EventWorkerStarting records that a worker is about to be started, before the runtime is asked to.
+	// Its payload is WorkerStarting.
+	EventWorkerStarting EventType = "worker_starting"
+	// EventWorkerStarted records that the worker's session exists. Its payload is WorkerStarted.
+	EventWorkerStarted EventType = "worker_started"
+	// EventWorkerStartFailed records that no session was started. Its payload is WorkerStartFailed.
+	EventWorkerStartFailed EventType = "worker_start_failed"
+	// EventWorkerObserved records a change of a worker's state. Its payload is WorkerObserved.
+	EventWorkerObserved EventType = "worker_observed"
+	// EventWorkerFinished records the result a worker reported. Its payload is WorkerFinished.
+	EventWorkerFinished EventType = "worker_finished"
 )
 
 // Event is one entry of a run's event log.
@@ -62,6 +75,12 @@ type RunConfig struct {
 // RunStarted is the payload of EventRunStarted.
 type RunStarted struct {
 	// Config is the configuration of the run.
+	Config RunConfig `json:"config"`
+}
+
+// RunResumed is the payload of EventRunResumed.
+type RunResumed struct {
+	// Config is the configuration the run goes on with. It replaces the earlier one.
 	Config RunConfig `json:"config"`
 }
 
