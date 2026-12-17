@@ -85,7 +85,7 @@ func story(t *testing.T, s core.Store) []string {
 	events, err := s.ReadFrom(t.Context(), 0)
 	require.NoError(t, err)
 
-	var out []string
+	out := make([]string, 0, len(events))
 
 	for _, e := range events {
 		var p struct {
