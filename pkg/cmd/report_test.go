@@ -366,6 +366,7 @@ func TestReporter_Fix(t *testing.T) {
 	notPrepared := core.Worker{Phase: core.PhaseFinished, Fix: core.Fix{Failure: "no job directory"}}
 	gaveUp := core.Worker{Phase: core.PhaseFinished, Fix: core.Fix{GaveUp: core.VerdictRed, GaveUpDetail: "a,b"}}
 	closed := core.Worker{Phase: core.PhaseFinished, Fix: core.Fix{GaveUp: core.VerdictClosed}}
+	ended := core.Worker{Phase: core.PhaseEnded, Worktree: "/w/7", Fix: core.Fix{GaveUp: core.GaveUpEnded, URL: "https://x/1"}}
 
 	tests := []struct {
 		name    string
@@ -399,6 +400,10 @@ func TestReporter_Fix(t *testing.T) {
 		{
 			name: "closed", typ: core.EventGaveUp, worker: closed, payload: `{"issue":7,"kind":"closed","url":"https://x/1"}`,
 			want: "#7: gave up on https://x/1 (closed without merging), worker aaaa0007 kept: claude attach aaaa0007\n",
+		},
+		{
+			name: "ended", typ: core.EventGaveUp, worker: ended, payload: `{"issue":7,"kind":"ended","url":"https://x/1"}`,
+			want: "#7: gave up on https://x/1 (its worker ended before it fixed it), worktree kept: /w/7\n",
 		},
 	}
 

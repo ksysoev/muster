@@ -15,9 +15,16 @@ import (
 // PrepareFix writes the details of a fix to the notes of a finished worker and sets its result.md aside, so that the
 // worker counts as working again until it writes a new one. The notes are those that the result is read from; a worker
 // without notes gets the directory of the implement-issue skill in its job directory. It returns the absolute path of
-// the details. A worker whose job directory is gone gets nothing. It is safe to repeat: a result that is not there any
-// more was set aside before. Its errors wrap core.ErrNotSent.
-func (r *Runtime) PrepareFix(_ context.Context, cmd core.PrepareFix) (string, error) {
+// the details. A worker whose job directory is gone gets nothing. It first waits, for up to 2 minutes, until the session
+// has ended its turn, as one that still works may not get the message; nothing is written before. It is safe to
+// repeat: a result that is not there any more was set aside before. Its errors wrap core.ErrNotSent, and ErrBusy when
+// the turn did not end in time.
+func (r *Runtime) PrepareFix(ctx context.Context, cmd core.PrepareFix) (string, error) {
+	over, err := r.awaitRow(ctx, cmd.ID, turnTimeout, func(a *agent) bool { return a != nil && a.turnEnded() })
+	if !over {
+		return "", fmt.Errorf("%w: %w", core.ErrNotSent, errors.Join(fmt.Errorf("%w: session %s", ErrBusy, cmd.ID), err))
+	}
+
 	path, err := r.prepareFix(&cmd)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", core.ErrNotSent, err)

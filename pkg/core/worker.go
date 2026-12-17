@@ -397,8 +397,9 @@ func applyWorkerObserved(s *State, e *Event) error {
 		w.NotSent = ""
 	}
 
-	// A worker that does something got the fix that did not reach it, as the user pasted it.
-	if p.State == WorkerWorking || p.State == WorkerBlocked {
+	// A worker that does something got the fix that may not have reached it, or the user pasted it. One that surely
+	// did not reach it may be what the worker still did before.
+	if (p.State == WorkerWorking || p.State == WorkerBlocked) && !w.Fix.NotSent {
 		w.Fix.Failure = ""
 	}
 
@@ -408,6 +409,7 @@ func applyWorkerObserved(s *State, e *Event) error {
 	w.Ask, w.Why = p.Ask, p.Why
 	w.EndState = p.EndState
 	w.Since = e.Time
+	w.endFix(&s.Run.Config)
 
 	// The answer is kept while the worker goes on, so that the same question cannot be answered again if it comes back.
 	if p.State == WorkerBlocked && !w.answered() {
@@ -479,7 +481,7 @@ func applyWorkerFinished(s *State, e *Event) error {
 	w.BlockedOn = ""
 	w.AskedAt = time.Time{}
 	w.Ask, w.Why, w.Answer, w.NotSent = "", "", nil, ""
-	w.Fix.Failure = ""
+	w.Fix.Failure, w.Fix.NotSent = "", false
 	w.Result = &p
 	w.startCleanup(&s.Run.Config)
 	s.setWorker(&w)

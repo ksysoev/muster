@@ -145,6 +145,11 @@ func applyRunResumed(s *State, e *Event) error {
 		w.startCleanup(&s.Run.Config)
 		w.Merge.Wanted, w.Fix.Wanted = false, false
 
+		// Without merging there is no fix loop, and a pull request that waits is checked instead.
+		if s.Run.Config.NoMerge {
+			w.Fix.GiveUp = false
+		}
+
 		// A pull request to give up on is not looked at again: it may be closed.
 		if !w.Fix.GiveUp {
 			w.Gate = Verdict{}

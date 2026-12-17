@@ -215,6 +215,11 @@ func TestMerge_FixNotPrepared(t *testing.T) {
 	assert.Equal(t, []AttentionOpened{{Kind: AttentionFixUndelivered, Issue: 1, Worker: "aaaa", Text: "no job directory"}}, opened)
 
 	assert.Empty(t, s.sees(time.Minute, red), "not tried again for the same verdict")
+	assert.Empty(t, s.sees(mergeRetry-time.Second, red), "not tried again for the same verdict")
+	assert.Equal(t, []string{"send_fix/1/1"}, s.sees(mergeRetry, red), "tried again after a while")
+	s.do(mergeRetry, EventFixFailed, fixFailedNotSent)
+	assert.Equal(t, startTime.Add(mergeRetry), s.state.Workers[1].Fix.FailedAt)
+
 	assert.Empty(t, s.sees(2*time.Minute, pending))
 	assert.Equal(t, []string{"send_fix/1/1"}, s.sees(3*time.Minute, red), "tried again once the verdict changed")
 
@@ -256,6 +261,79 @@ func TestMerge_FixUndelivered(t *testing.T) {
 
 	s.do(4*time.Minute, EventWorkerFinished, WorkerFinished{Issue: 1, ID: "aaaa", Status: ResultPROpen, PRURL: "https://x/1"})
 	assert.Equal(t, []string{"send_fix/1/2"}, s.sees(5*time.Minute, red))
+}
+
+// A fix that surely did not reach the worker after it was started stays for the user until the worker reports a new
+// result: what the worker does may be what it did before.
+func TestMerge_FixNotSent(t *testing.T) {
+	s := merging(t)
+
+	s.sees(0, red)
+	s.do(0, EventFixStarted, fixStarted)
+	s.do(time.Minute, EventFixFailed, fixFailedNotSent)
+
+	w := s.state.Workers[1]
+	assert.True(t, w.Fix.NotSent)
+	assert.Equal(t, fixFailedNotSent.Reason, w.Fix.Failure)
+
+	for _, o := range []WorkerObserved{
+		{Issue: 1, ID: "aaaa", State: WorkerWorking},
+		{Issue: 1, ID: "aaaa", State: WorkerBlocked, BlockedOn: BlockedOnPermission},
+		{Issue: 1, ID: "aaaa", State: WorkerIdle},
+	} {
+		s.do(2*time.Minute, EventWorkerObserved, o)
+		assert.Equal(t, fixFailedNotSent.Reason, s.state.Workers[1].Fix.Failure, o.State)
+	}
+
+	s.do(3*time.Minute, EventWorkerFinished, WorkerFinished{Issue: 1, ID: "aaaa", Status: ResultPROpen, PRURL: "https://x/1"})
+	w = s.state.Workers[1]
+	assert.Empty(t, w.Fix.Failure, "the user pasted it")
+	assert.False(t, w.Fix.NotSent)
+}
+
+// A worker that ends while it is to fix its pull request is given up on, and the run does not wait for it.
+func TestMerge_FixEnded(t *testing.T) {
+	ended := WorkerObserved{Issue: 1, ID: "aaaa", State: WorkerEnded, EndState: EndStopped}
+
+	t.Run("given up", func(t *testing.T) {
+		s := merging(t)
+		s.sees(0, red)
+		s.do(0, EventFixStarted, fixStarted)
+		s.do(0, EventFixDelivered, FixDelivered{Issue: 1, ID: "aaaa"})
+
+		require.Equal(t, []string{"give_up/1"}, s.do(time.Minute, EventWorkerObserved, ended))
+		assert.True(t, s.state.Workers[1].Fix.GiveUp)
+
+		cmds, err := fixCommands(&s.state, new(s.state.Workers[1]))
+		require.NoError(t, err)
+		require.Len(t, cmds, 1)
+		assert.JSONEq(t, `{"issue":1,"kind":"ended","url":"https://x/1"}`, string(cmds[0].Payload))
+
+		s.do(time.Minute, EventGaveUp, GaveUp{Issue: 1, Kind: GaveUpEnded, URL: "https://x/1"})
+		w := s.state.Workers[1]
+		assert.Equal(t, GaveUpEnded, w.Fix.GaveUp)
+		assert.False(t, w.WaitsForMerge())
+		assert.Equal(t, ActivityNone, Remaining(&s.state))
+
+		opened, _ := AttentionChanges(&s.state, startTime.Add(time.Hour))
+		assert.Contains(t, opened, AttentionOpened{
+			Kind: AttentionGaveUp, Issue: 1, Worker: "aaaa", Since: startTime.Add(time.Minute), Text: "https://x/1",
+		})
+	})
+
+	t.Run("not merging", func(t *testing.T) {
+		s := merging(t)
+		s.sees(0, red)
+		s.do(0, EventFixStarted, fixStarted)
+		s.do(0, EventFixDelivered, FixDelivered{Issue: 1, ID: "aaaa"})
+
+		config := s.state.Run.Config
+		config.NoMerge = true
+		s.do(time.Hour, EventRunResumed, RunResumed{Config: config})
+
+		assert.NotContains(t, s.do(time.Hour, EventWorkerObserved, ended), "give_up/1")
+		assert.False(t, s.state.Workers[1].Fix.GiveUp)
+	})
 }
 
 func TestReduce_FixInvalid(t *testing.T) {
@@ -351,6 +429,20 @@ func TestReduce_FixResumed(t *testing.T) {
 			"a closed pull request is not looked at again")
 		s.do(time.Hour, EventGaveUp, GaveUp{Issue: 1, Kind: VerdictClosed, URL: "https://x/1"})
 		assert.Equal(t, VerdictClosed, s.state.Workers[1].Fix.GaveUp)
+	})
+
+	t.Run("without merging before it was given up", func(t *testing.T) {
+		s := merging(t).withFix(func(f *Fix) { f.Attempts = MaxFixes })
+		require.Equal(t, []string{"give_up/1"}, s.sees(0, red))
+
+		config := s.state.Run.Config
+		config.NoMerge = true
+		assert.Equal(t, []string{"check_pull_request/1"}, s.do(time.Hour, EventRunResumed, RunResumed{Config: config}),
+			"no fix loop")
+		assert.False(t, s.state.Workers[1].Fix.GiveUp)
+
+		s.do(time.Hour, EventPullRequestObserved, PullRequestObserved{Issue: 1, URL: "https://x/1", State: PullRequestOpen})
+		assert.Equal(t, PullRequestOpen, s.state.Workers[1].PullRequest, "its pull request is checked instead")
 	})
 }
 

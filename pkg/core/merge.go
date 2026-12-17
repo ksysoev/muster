@@ -141,7 +141,7 @@ func (w *Worker) gated(o *GateObserved, noMerge bool, now time.Time) Worker {
 	}
 
 	if !noMerge {
-		next.wantFix(&w.Gate, o.Queued)
+		next.wantFix(&w.Gate, o.Queued, now)
 	}
 
 	return next

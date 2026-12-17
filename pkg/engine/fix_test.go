@@ -19,17 +19,22 @@ import (
 // sending failed, as if the user pasted the message, and reports its pull request again.
 type fixer struct {
 	*merger
-	prepareErr error
-	sendErr    error
-	prepared   []core.PrepareFix
-	sent       []core.DeliverFix
+	sendErr     error
+	onPrepare   func()  // called by PrepareFix, if set
+	prepareErrs []error // what the calls of PrepareFix return, one each; nil past the end
+	prepared    []core.PrepareFix
+	sent        []core.DeliverFix
 }
 
 func (f *fixer) PrepareFix(_ context.Context, cmd core.PrepareFix) (string, error) {
 	f.prepared = append(f.prepared, cmd)
 
-	if f.prepareErr != nil {
-		return "", f.prepareErr
+	if f.onPrepare != nil {
+		f.onPrepare()
+	}
+
+	if n := len(f.prepared); n <= len(f.prepareErrs) && f.prepareErrs[n-1] != nil {
+		return "", f.prepareErrs[n-1]
 	}
 
 	return "/notes/" + cmd.File, nil
@@ -70,14 +75,16 @@ func redUntil(last int) func(look int, o *core.GateObserved) error {
 func TestEngine_Run_Fixes(t *testing.T) {
 	merged := []string{"#1 merging", "#1 merge merged", "#1 branch_deleted", "#1 worker_removed"}
 
+	busy := fmt.Errorf("%w: the worker is busy", core.ErrNotSent)
+
 	tests := []struct {
-		prepareErr error
-		sendErr    error
-		gate       func(look int, o *core.GateObserved) error
-		name       string
-		want       []string
-		files      []string
-		sent       int
+		sendErr     error
+		gate        func(look int, o *core.GateObserved) error
+		name        string
+		want        []string
+		files       []string
+		prepareErrs []error
+		sent        int
 	}{
 		{
 			name: "fixed at the first attempt", gate: redUntil(2), sent: 1, files: []string{"merge-fix-1.md result.1.md"},
@@ -110,18 +117,27 @@ func TestEngine_Run_Fixes(t *testing.T) {
 			}, merged...),
 		},
 		{
-			name: "not prepared", gate: redUntil(2), prepareErr: fmt.Errorf("%w: no job directory", core.ErrNotSent),
+			name: "not prepared", gate: redUntil(2), prepareErrs: []error{fmt.Errorf("%w: no job directory", core.ErrNotSent)},
 			files: []string{"merge-fix-1.md result.1.md"},
 			want: append([]string{
 				"#1 started", "#1 red a", "#1 fix failed: nothing was sent to the worker: no job directory", "#1 fix_undelivered",
 				"#1 pass head-1",
 			}, merged...),
 		},
+		{
+			name: "busy: prepared again after a while", gate: redUntil(1000), prepareErrs: []error{busy}, sent: 2,
+			files: []string{"merge-fix-1.md result.1.md", "merge-fix-1.md result.1.md", "merge-fix-2.md result.2.md"},
+			want: []string{
+				"#1 started", "#1 red a", "#1 fix failed: nothing was sent to the worker: the worker is busy", "#1 fix_undelivered",
+				"#1 red a", "#1 fix red 1/2", "#1 fix_delivered", "#1 red a", "#1 fix red 2/2", "#1 fix_delivered", "#1 red a",
+				"#1 gave up red", "#1 gave_up",
+			},
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := &fixer{merger: newMerger(map[int][]int{1: nil}), prepareErr: tt.prepareErr, sendErr: tt.sendErr}
+			f := &fixer{merger: newMerger(map[int][]int{1: nil}), prepareErrs: tt.prepareErrs, sendErr: tt.sendErr}
 			f.gate[1] = tt.gate
 
 			s := store.NewMemory(f)
@@ -151,6 +167,26 @@ func TestEngine_Run_Fixes(t *testing.T) {
 
 			assert.Equal(t, tt.files, files)
 		})
+	}
+}
+
+// A run that ends while it waits for the worker's turn to end records nothing about the fix: the next run asks again.
+func TestEngine_Run_FixCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	f := &fixer{merger: newMerger(map[int][]int{1: nil}), prepareErrs: []error{context.Canceled}, onPrepare: cancel}
+	f.gate[1] = redUntil(1000)
+
+	s := store.NewMemory(f)
+
+	_ = f.work(ctx, s)
+
+	require.Len(t, f.prepared, 1)
+	assert.Empty(t, f.sent)
+
+	for _, line := range withoutTimes(mergeStory(t, s)) {
+		assert.NotContains(t, line, "fix")
 	}
 }
 

@@ -50,8 +50,8 @@ const (
 	// AttentionFixUndelivered is a pull request that muster sent back to its worker without being sure that the message
 	// arrived, or whose fix could not be prepared, so that nothing was sent.
 	AttentionFixUndelivered AttentionKind = "fix_undelivered"
-	// AttentionGaveUp is a pull request that muster gave up on after MaxFixes fixes, or that was closed without being
-	// merged. It stays open for the rest of the run.
+	// AttentionGaveUp is a pull request that muster gave up on after MaxFixes fixes, that was closed without being merged
+	// or whose worker ended while it was to fix it. It stays open for the rest of the run.
 	AttentionGaveUp AttentionKind = "gave_up"
 )
 
@@ -283,8 +283,8 @@ func fixAttention(w *Worker) (AttentionOpened, bool) {
 	item := AttentionOpened{Issue: w.Issue, Worker: w.ID}
 
 	switch {
-	case w.Fix.GaveUp != "" && w.Result != nil:
-		item.Kind, item.Since, item.Text = AttentionGaveUp, w.Fix.GaveUpAt, w.Result.PRURL
+	case w.Fix.GaveUp != "":
+		item.Kind, item.Since, item.Text = AttentionGaveUp, w.Fix.GaveUpAt, w.prURL()
 	case w.WaitsForMerge() && w.Fix.Failure != "":
 		item.Kind, item.Since, item.Text = AttentionFixUndelivered, w.Fix.StartedAt, w.Fix.Failure
 	default:

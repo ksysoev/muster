@@ -190,6 +190,12 @@ func (r *reporter) fix(e *core.Event, s *core.State) error {
 			return err
 		}
 
+		if g.Kind == core.GaveUpEnded {
+			r.line("#%d: gave up on %s (%s), worktree kept: %s", g.Issue, g.URL, gaveUpText(&w), w.Worktree)
+
+			return nil
+		}
+
 		r.line("#%d: gave up on %s (%s), worker %s kept: claude attach %s", g.Issue, g.URL, gaveUpText(&w), w.ID, w.ID)
 	}
 
@@ -198,8 +204,12 @@ func (r *reporter) fix(e *core.Event, s *core.State) error {
 
 // gaveUpText says why muster gave up on the pull request of w.
 func gaveUpText(w *core.Worker) string {
-	if w.Fix.GaveUp == core.VerdictClosed {
+	switch w.Fix.GaveUp {
+	case core.VerdictClosed:
 		return "closed without merging"
+	case core.GaveUpEnded:
+		return "its worker ended before it fixed it"
+	default:
 	}
 
 	verdict := core.Verdict{Kind: w.Fix.GaveUp, Detail: strings.ReplaceAll(w.Fix.GaveUpDetail, ",", ", ")}

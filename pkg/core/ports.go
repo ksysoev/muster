@@ -67,8 +67,9 @@ type Runtime interface {
 	// sent nothing and is left as it is.
 	SendMessage(ctx context.Context, cmd SendMessage) error
 	// PrepareFix writes cmd.Details to the file cmd.File in the notes of a finished worker and renames its result to
-	// cmd.Aside, so that the worker counts as working again, and returns the absolute path of the file. It is safe to
-	// repeat: a result that was set aside already is fine. Its errors wrap ErrNotSent.
+	// cmd.Aside, so that the worker counts as working again, and returns the absolute path of the file. It waits until
+	// the worker's turn has ended first, and does nothing when it does not end; canceling ctx ends the wait. It is safe
+	// to repeat: a result that was set aside already is fine. Its errors wrap ErrNotSent.
 	PrepareFix(ctx context.Context, cmd PrepareFix) (string, error)
 	// SendFix sends the message of a fix to a worker whose turn ended, in the way SendMessage does. It returns nil only
 	// when the worker surely got it. Otherwise it returns an error, and the message may or may not have arrived, unless

@@ -17,7 +17,7 @@ import (
 )
 
 func TestRuntime_PrepareFix(t *testing.T) {
-	const prev = "result.1.md.prev-20261216T134343Z"
+	const prev = "result.1.md.prev-20261216T134353Z"
 
 	tests := []struct {
 		job     map[string]string // files in the job's tmp directory; nil for no job directory
@@ -58,7 +58,8 @@ func TestRuntime_PrepareFix(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r, _ := newTestRuntime(t)
+			r, runner := newTestRuntime(t)
+			listRow(runner, r, `"state":"done","pid":1`)
 			tmp := filepath.Join(r.jobDir("aaaa0007"), "tmp")
 
 			if tt.job != nil {
@@ -90,13 +91,44 @@ func TestRuntime_PrepareFix(t *testing.T) {
 func TestRuntime_PrepareFix_BadName(t *testing.T) {
 	for _, name := range []string{"", "result.md", "../x.md", "a/b.md"} {
 		t.Run(name, func(t *testing.T) {
-			r, _ := newTestRuntime(t)
+			r, runner := newTestRuntime(t)
+			listRow(runner, r, `"state":"done","pid":1`)
 			writeFile(t, "r", r.jobDir("aaaa0007"), "tmp", "implement-issue", "7", "result.md")
 
 			_, err := r.PrepareFix(t.Context(), core.PrepareFix{Issue: 7, ID: "aaaa0007", File: name, Aside: "result.1.md"})
 			require.ErrorIs(t, err, core.ErrNotSent)
 		})
 	}
+}
+
+// A worker whose turn does not end is not sent its pull request back: nothing in its notes is touched.
+func TestRuntime_PrepareFix_Busy(t *testing.T) {
+	for _, row := range []string{`"state":"working","pid":1`, `"state":"blocked","waitingFor":"permission prompt","pid":1`, ""} {
+		t.Run(row, func(t *testing.T) {
+			r, runner := newTestRuntime(t)
+			listRow(runner, r, row)
+
+			tmp := filepath.Join(r.jobDir("aaaa0007"), "tmp")
+			writeFile(t, "r", tmp, "implement-issue", "7", "result.md")
+
+			_, err := r.PrepareFix(t.Context(), core.PrepareFix{
+				Issue: 7, ID: "aaaa0007", File: "merge-fix-1.md", Aside: "result.1.md", Details: "details",
+			})
+			require.ErrorIs(t, err, core.ErrNotSent)
+			require.ErrorIs(t, err, ErrBusy)
+			assert.Equal(t, map[string]string{"implement-issue/7/result.md": "r"}, readTree(t, tmp))
+		})
+	}
+}
+
+// listRow makes every list of the sessions show session aaaa0007 with fields, or no session when fields is empty.
+func listRow(runner *MockRunner, r *Runtime, fields string) {
+	list := "[]"
+	if fields != "" {
+		list = fmt.Sprintf(`[{"id":"aaaa0007","sessionId":"sid-7","kind":"background","cwd":%q,%s}]`, r.dir, fields)
+	}
+
+	runner.EXPECT().Run(mock.Anything, r.dir, listArgs).Return(Output{Stdout: []byte(list)}, nil).Maybe()
 }
 
 // readTree returns the regular files below dir, by their path relative to dir with forward slashes, with their content.

@@ -11,6 +11,10 @@ import (
 // it. A pull request that is only behind its base branch uses no attempt.
 const MaxFixes = 2
 
+// GaveUpEnded is the kind of a give-up of a pull request whose worker ended while it was to fix it. It is no verdict of
+// the merge gate.
+const GaveUpEnded VerdictKind = "ended"
+
 // Fix is how far muster is with sending the pull request of a worker back to it, as the merge gate asks. The counts
 // outlive each fix, so that a pull request is never sent back more than MaxFixes times.
 type Fix struct {
@@ -20,6 +24,8 @@ type Fix struct {
 	DeliveredAt time.Time `json:"delivered_at,omitzero"`
 	// GaveUpAt is when muster gave up on the pull request, zero before.
 	GaveUpAt time.Time `json:"gave_up_at,omitzero"`
+	// FailedAt is when the last fix could not be prepared, zero when it could.
+	FailedAt time.Time `json:"failed_at,omitzero"`
 	// Kind is the verdict that the last fix was for.
 	Kind VerdictKind `json:"kind,omitempty"`
 	// Detail is the detail of that verdict: the checks that failed or the base branch.
@@ -31,7 +37,8 @@ type Fix struct {
 	// Text is the message of the last fix, which the user pastes when it did not reach the worker.
 	Text string `json:"text,omitempty"`
 	// Failure says why the last fix did not reach the worker, or, while the worker is finished, why it could not be
-	// prepared. It is empty when it did, when that is not known yet and once the worker goes on.
+	// prepared. It is empty when it did, when that is not known yet and once the worker goes on, or, when NotSent,
+	// reports a new result.
 	Failure string `json:"failure,omitempty"`
 	// GaveUp is the verdict that muster gave up on the pull request for, empty while it did not.
 	GaveUp VerdictKind `json:"gave_up,omitempty"`
@@ -50,6 +57,9 @@ type Fix struct {
 	GiveUp bool `json:"give_up,omitempty"`
 	// Sending is true while the message of the last fix is on its way, from fix_started until its outcome.
 	Sending bool `json:"sending,omitempty"`
+	// NotSent is true when the message of the last fix surely did not reach the worker. Its Failure stays then until the
+	// worker reports a new result: that the worker does something does not say that the user pasted it.
+	NotSent bool `json:"not_sent,omitempty"`
 }
 
 // FixStarted is the payload of EventFixStarted.
@@ -92,7 +102,8 @@ type FixFailed struct {
 
 // GaveUp is the payload of EventGaveUp and of CommandGiveUp.
 type GaveUp struct {
-	// Kind is the verdict muster gives up for: red, conflict or changes-requested after MaxFixes fixes, or closed.
+	// Kind is the verdict muster gives up for: red, conflict or changes-requested after MaxFixes fixes, or closed, or
+	// GaveUpEnded.
 	Kind VerdictKind `json:"kind"`
 	// Detail is the detail of that verdict.
 	Detail string `json:"detail,omitempty"`
@@ -234,13 +245,13 @@ func fixes(kind VerdictKind) bool {
 	}
 }
 
-// wantFix sets Fix.Wanted or Fix.GiveUp of w, whose pull request was just judged, unless before, the verdict before,
-// says that the fix could not be prepared for the same verdict: that one waits for another verdict or a resumed run. A
-// pull request in GitHub's merge queue, or one that left it, is not muster's to fix.
-func (w *Worker) wantFix(before *Verdict, queued bool) {
+// wantFix sets Fix.Wanted or Fix.GiveUp of w, whose pull request was just judged at the time now, unless the fix
+// could not be prepared for the same verdict as before, the verdict before: that one waits for another verdict, a
+// resumed run or mergeRetry. A pull request in GitHub's merge queue, or one that left it, is not muster's to fix.
+func (w *Worker) wantFix(before *Verdict, queued bool, now time.Time) {
 	switch {
 	case queued || w.Merge.State == MergeQueued || w.Merge.State == MergeDropped || !fixes(w.Gate.Kind):
-	case w.Fix.Failure != "" && w.Gate.same(before):
+	case w.Fix.Failure != "" && w.Gate.same(before) && now.Sub(w.Fix.FailedAt) < mergeRetry:
 	case w.Gate.Kind != VerdictBehind && w.Fix.Attempts >= MaxFixes:
 		w.Fix.GiveUp = true
 	default:
@@ -251,6 +262,59 @@ func (w *Worker) wantFix(before *Verdict, queued bool) {
 // FixNotStarted reports whether the last fix of w could not be prepared, so that nothing was sent.
 func (w *Worker) FixNotStarted() bool { return w.Fix.Failure != "" && w.Phase == PhaseFinished }
 
+// giveUpVerdict returns what muster gives up on the pull request of w for: the last verdict of the gate, or GaveUpEnded
+// for a worker that ended while it was to fix it.
+func (w *Worker) giveUpVerdict() Verdict {
+	if w.Phase == PhaseEnded {
+		return Verdict{Kind: GaveUpEnded}
+	}
+
+	return w.Gate
+}
+
+// prURL returns the pull request that w reported, or the one it was sent back to fix while it has no new result.
+func (w *Worker) prURL() string {
+	if w.Result != nil {
+		return w.Result.PRURL
+	}
+
+	return w.Fix.URL
+}
+
+// fixEnded returns what follows from event e, an observation of a worker: the command that gives up on its pull
+// request when the worker ended while it was to fix it, and what the run does next.
+func fixEnded(s *State, e *Event) ([]Command, error) {
+	issue, err := issueOf(e)
+	if err != nil {
+		return nil, err
+	}
+
+	cmds, err := decide(s)
+	if err != nil {
+		return nil, err
+	}
+
+	w := s.Workers[issue]
+	if !s.Run.active() || !w.Fix.GiveUp {
+		return cmds, nil
+	}
+
+	giveUp, err := fixCommands(s, &w)
+	if err != nil {
+		return nil, err
+	}
+
+	return append(giveUp, cmds...), nil
+}
+
+// endFix records in w, a worker whose session was seen to end, that muster gives up on the pull request it was sent
+// back to fix, if any: nobody fixes it now. Without merging there is no fix loop.
+func (w *Worker) endFix(cfg *RunConfig) {
+	if w.Phase == PhaseEnded && !w.Fix.StartedAt.IsZero() && w.Fix.GaveUp == "" && !cfg.NoMerge {
+		w.Fix.GiveUp, w.Fix.Wanted = true, false
+	}
+}
+
 // fixCommands returns the command that sends the pull request of w back to it, or that gives up on it.
 func fixCommands(s *State, w *Worker) ([]Command, error) {
 	var (
@@ -260,8 +324,9 @@ func fixCommands(s *State, w *Worker) ([]Command, error) {
 
 	switch {
 	case w.Fix.GiveUp && w.Fix.GaveUp == "":
+		verdict := w.giveUpVerdict()
 		cmd, err = newCommand("give_up/"+strconv.Itoa(w.Issue), CommandGiveUp, GaveUp{
-			Issue: w.Issue, Kind: w.Gate.Kind, Detail: w.Gate.Detail, URL: w.Result.PRURL,
+			Issue: w.Issue, Kind: verdict.Kind, Detail: verdict.Detail, URL: w.prURL(),
 		})
 	case w.Fix.Wanted && w.WaitsForMerge():
 		attempt, file, aside := w.Fix.fixNames(w.Gate.Kind)
@@ -325,8 +390,8 @@ func applyFixStarted(s *State, e *Event) error {
 
 	f.Kind, f.Detail, f.Attempt, f.URL, f.File = p.Kind, p.Detail, p.Attempt, p.URL, p.File
 	f.Text = FixMessage(p.URL, p.Kind, p.Attempt, p.File)
-	f.StartedAt, f.DeliveredAt, f.Failure = e.Time, time.Time{}, ""
-	f.Wanted, f.Sending = false, true
+	f.StartedAt, f.DeliveredAt, f.FailedAt, f.Failure = e.Time, time.Time{}, time.Time{}, ""
+	f.Wanted, f.Sending, f.NotSent = false, true, false
 
 	w.Phase, w.Since = PhaseStarted, e.Time
 	w.Result, w.Gate, w.Merge, w.PullRequest, w.Cleanup = nil, Verdict{}, Merge{}, "", ""
@@ -359,9 +424,9 @@ func applyFixSettled(s *State, e *Event) error {
 	case f.Sending && e.Type == EventFixDelivered:
 		f.DeliveredAt = e.Time
 	case f.Sending:
-		f.Failure = p.Reason
+		f.Failure, f.NotSent = p.Reason, p.NotSent
 	case e.Type == EventFixFailed && w.WaitsForMerge() && f.Wanted:
-		f.Wanted, f.Failure = false, p.Reason
+		f.Wanted, f.Failure, f.FailedAt = false, p.Reason, e.Time
 	default:
 		return invalidEvent(e, fmt.Sprintf("no fix is on its way to the worker of issue #%d", p.Issue))
 	}
@@ -382,7 +447,7 @@ func applyGaveUp(s *State, e *Event) error {
 	}
 
 	w, ok := s.Workers[p.Issue]
-	if !ok || !w.Fix.GiveUp || w.Fix.GaveUp != "" || w.Gate.Kind != p.Kind || p.Kind == "" {
+	if !ok || !w.Fix.GiveUp || w.Fix.GaveUp != "" || w.giveUpVerdict().Kind != p.Kind || p.Kind == "" {
 		return invalidEvent(e, fmt.Sprintf("the pull request of issue #%d is not to be given up for %q", p.Issue, p.Kind))
 	}
 

@@ -23,6 +23,7 @@ func TestAttentionText(t *testing.T) {
 	notPrepared := core.State{Workers: map[int]core.Worker{7: {Phase: core.PhaseFinished, Fix: core.Fix{Failure: "no job directory"}}}}
 	gaveUp := core.State{Workers: map[int]core.Worker{7: {Fix: core.Fix{GaveUp: core.VerdictConflict, GaveUpDetail: "main"}}}}
 	closed := core.State{Workers: map[int]core.Worker{7: {Fix: core.Fix{GaveUp: core.VerdictClosed}}}}
+	ended := core.State{Workers: map[int]core.Worker{7: {Worktree: "/w/7", Fix: core.Fix{GaveUp: core.GaveUpEnded, URL: "https://x/1"}}}}
 	milestone := core.State{Run: core.Run{Config: core.RunConfig{Milestone: "It's 1"}}}
 
 	tests := []struct {
@@ -103,7 +104,7 @@ func TestAttentionText(t *testing.T) {
 		{
 			name: "fix not prepared", item: itemOf(core.AttentionFixUndelivered, "no job directory", ""), state: notPrepared,
 			want: "#7: the fix of its pull request could not be prepared (no job directory) — " +
-				"fix that, and muster tries again when the merge gate says something else or the run is resumed",
+				"fix that, and muster tries again in 10 minutes, when the merge gate says something else or when the run is resumed",
 		},
 		{
 			name: "gave up", item: itemOf(core.AttentionGaveUp, "https://x/1", ""), state: gaveUp,
@@ -114,6 +115,11 @@ func TestAttentionText(t *testing.T) {
 			name: "closed", item: itemOf(core.AttentionGaveUp, "https://x/1", ""), state: closed,
 			want: "#7: muster gave up on its pull request https://x/1 (closed without merging) — " +
 				"it is yours now, the worker is kept: claude attach aaaa0007",
+		},
+		{
+			name: "worker ended", item: itemOf(core.AttentionGaveUp, "https://x/1", ""), state: ended,
+			want: "#7: muster gave up on its pull request https://x/1 (its worker ended before it fixed it) — " +
+				"it is yours now, its worktree is kept: /w/7",
 		},
 		{
 			name: "workers unreadable", item: itemOf(core.AttentionUnreadable, "no login", ""),

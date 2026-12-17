@@ -28,8 +28,10 @@ func commands(s *State, e *Event) ([]Command, error) {
 	switch e.Type {
 	case EventRunResumed:
 		return resume(s)
-	case EventBacklogObserved, EventWorkerStarted, EventWorkerStartFailed, EventWorkerObserved:
+	case EventBacklogObserved, EventWorkerStarted, EventWorkerStartFailed:
 		return decide(s)
+	case EventWorkerObserved:
+		return fixEnded(s, e)
 	case EventPullRequestObserved, EventGateObserved, EventMergeFinished:
 		return mergeNext(s, e)
 	case EventWorkerFinished, EventNotesKept, EventWorkerRemoved, EventWorkerRemoveFailed, EventGaveUp:

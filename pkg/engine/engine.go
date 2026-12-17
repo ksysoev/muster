@@ -586,8 +586,9 @@ func (e *Engine) removeWorker(ctx context.Context, cmd *core.Command) error {
 
 // sendFix sends a pull request that failed the merge gate back to its worker and records how that went: the details
 // are written to the worker's notes and its result is set aside, which is recorded as fix_started, and then the message
-// is sent. A fix that could not be prepared is recorded as failed, with nothing sent. Canceling ctx stops none of it,
-// so that no worker is left stopped halfway.
+// is sent. A fix that could not be prepared is recorded as failed, with nothing sent. Canceling ctx ends the wait for
+// the worker's turn to end, and records nothing; once the fix is prepared it stops nothing, so that no worker is left
+// stopped halfway.
 func (e *Engine) sendFix(ctx context.Context, cmd *core.Command) error {
 	var p core.SendFix
 	if err := decode(cmd, &p); err != nil {
@@ -598,10 +599,15 @@ func (e *Engine) sendFix(ctx context.Context, cmd *core.Command) error {
 		return err
 	}
 
-	path, err := e.cfg.Runtime.PrepareFix(context.WithoutCancel(ctx), core.PrepareFix{
+	path, err := e.cfg.Runtime.PrepareFix(ctx, core.PrepareFix{
 		Issue: p.Issue, ID: p.ID, File: p.File, Aside: p.Aside, Details: core.FixDetails(&p),
 	})
-	if err != nil {
+
+	switch {
+	case err != nil && ctx.Err() != nil:
+		// Nothing is recorded: the next run asks for the fix again.
+		return ctx.Err()
+	case err != nil:
 		return e.record(ctx, core.EventFixFailed, core.FixFailed{Issue: p.Issue, ID: p.ID, Reason: err.Error(), NotSent: true})
 	}
 
