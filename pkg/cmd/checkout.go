@@ -85,6 +85,16 @@ func mainCheckout(ctx context.Context) (string, error) {
 	return strings.TrimSuffix(top, "\n"), nil
 }
 
+// gitCommonDir returns the git directory that the checkout dir shares with its linked worktrees.
+func gitCommonDir(ctx context.Context, dir string) (string, error) {
+	out, err := gitOutput(ctx, "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", fmt.Errorf("failed to find the git directory of %s: %w", dir, err)
+	}
+
+	return strings.TrimSuffix(out, "\n"), nil
+}
+
 // hasRemote reports whether remotes, the output of git remote -v, has a URL of repo on GitHub.
 func hasRemote(remotes, repo string) bool {
 	for line := range strings.Lines(remotes) {

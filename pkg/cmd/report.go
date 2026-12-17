@@ -51,6 +51,10 @@ func (r *reporter) event(e core.Event, s *core.State) { //nolint:gocritic // hug
 
 		w := s.Workers[p.Issue]
 		r.worker(&w)
+	case core.EventPullRequestObserved, core.EventNotesKept, core.EventWorkerRemoved, core.EventWorkerRemoveFailed:
+		if err := r.cleanup(&e, s); err != nil {
+			slog.Warn("Event not shown", slog.String("type", string(e.Type)), slog.Any("error", err))
+		}
 	default:
 	}
 }
@@ -126,6 +130,57 @@ func (r *reporter) result(w *core.Worker) {
 	}
 
 	r.line("#%d → %s%s", w.Issue, w.Result.PRURL, ci)
+}
+
+// cleanup prints how e, a step of the cleanup of a finished worker, went. An open pull request is not mentioned again.
+func (r *reporter) cleanup(e *core.Event, s *core.State) error {
+	switch e.Type {
+	case core.EventPullRequestObserved:
+		var p core.PullRequestObserved
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return err
+		}
+
+		id := s.Workers[p.Issue].ID
+
+		switch p.State {
+		case core.PullRequestOpen:
+		case core.PullRequestUnknown:
+			r.line("#%d: pull request not checked (%s), worker %s left in place", p.Issue, p.Reason, id)
+		default:
+			r.line("#%d: pull request is %s, worker %s left in place", p.Issue, p.State, id)
+		}
+	case core.EventNotesKept:
+		var p core.NotesKept
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return err
+		}
+
+		switch p.Outcome {
+		case core.NotesFailed:
+			r.line("#%d: notes not kept (%s), worker %s left in place", p.Issue, p.Reason, p.ID)
+		case core.NotesNone:
+			r.line("#%d: the worker left no notes", p.Issue)
+		default:
+			r.line("#%d: notes kept in %s", p.Issue, p.Dir)
+		}
+	case core.EventWorkerRemoved:
+		var p core.WorkerRemoved
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return err
+		}
+
+		r.line("#%d: worker %s removed", p.Issue, p.ID)
+	default:
+		var p core.WorkerRemoveFailed
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return err
+		}
+
+		r.line("#%d: worker %s not removed (%s)", p.Issue, p.ID, p.Reason)
+	}
+
+	return nil
 }
 
 // blockedText says what a blocked worker needs.

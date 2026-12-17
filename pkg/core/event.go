@@ -35,6 +35,16 @@ const (
 	EventWorkerObserved EventType = "worker_observed"
 	// EventWorkerFinished records the result a worker reported. Its payload is WorkerFinished.
 	EventWorkerFinished EventType = "worker_finished"
+	// EventPullRequestObserved records the state of a finished worker's pull request. Its payload is
+	// PullRequestObserved.
+	EventPullRequestObserved EventType = "pull_request_observed"
+	// EventNotesKept records what became of a finished worker's notes, also when they could not be kept. Its payload
+	// is NotesKept.
+	EventNotesKept EventType = "notes_kept"
+	// EventWorkerRemoved records that a worker's session and worktree are gone. Its payload is WorkerRemoved.
+	EventWorkerRemoved EventType = "worker_removed"
+	// EventWorkerRemoveFailed records that a worker could not be removed. Its payload is WorkerRemoveFailed.
+	EventWorkerRemoveFailed EventType = "worker_remove_failed"
 )
 
 // Event is one entry of a run's event log.

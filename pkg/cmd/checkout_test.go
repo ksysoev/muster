@@ -36,6 +36,11 @@ func TestFindCheckout(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, main, got)
+
+			gitDir, err := gitCommonDir(t.Context(), got)
+
+			require.NoError(t, err)
+			assert.Equal(t, filepath.Join(main, ".git"), gitDir)
 		})
 	}
 

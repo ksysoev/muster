@@ -35,8 +35,8 @@ Everything that touches the world sits behind a port, an interface the core defi
 | Port | Responsibility |
 |---|---|
 | `Tracker` | Lists and reads tasks, comments on them, moves them between states. GitHub issues first. |
-| `Forge` | Reads pull requests and their checks, and merges them. GitHub first. |
-| `Runtime` | Starts, observes and messages workers. Claude Code background sessions first. |
+| `Forge` | Reads pull requests and their checks, and merges them. GitHub first. So far it only reads a pull request's state. |
+| `Runtime` | Starts, observes, messages and removes workers, and keeps their notes. Claude Code background sessions first. |
 | `Advisor` | Optional LLM help for triage and for answering worker questions. Absent in phase 1. |
 | `Store` | Appends events and replays them. A JSONL file first. |
 | `Clock` | Time, so that timeouts and stall detection can be tested and replayed. |
@@ -62,6 +62,8 @@ Starting a worker works like this: `worker_starting` is recorded before `claude`
 
 A launch that fails, times out or prints no session id is followed by the same search, for up to 30 seconds unless `claude` refused clearly. If `claude` made the worktree but no session is found, or the sessions cannot be listed, no failure is recorded: the run ends with an error, and the next one looks for the session again.
 
+Cleaning up a finished worker is a chain of commands that are safe to repeat: check the pull request, keep the notes, remove the worker. Each result is an event and leads to the next command. A resumed run starts an unfinished chain again from the first step: notes that are already copied are recognized by comparing them, and a session that `claude` no longer lists counts as removed.
+
 The engine tries each event of its own on the state before it appends it, because an event the reducer rejects would make the log impossible to load.
 
 ## Storage
@@ -79,11 +81,14 @@ The engine tries each event of its own on the state before it appends it, becaus
 - **The lock** is a `flock` on the file `lock` in the run directory, taken without waiting. The holder writes its PID into the file, so a second writer fails at once with a message naming that process. The kernel releases the lock when the process exits, so a crash leaves no stale lock. Readers such as `muster status` never take it, not even for a moment, because a starting `muster run` would fail on it. They can ask the kernel whether somebody holds it (`store.InUse`, `fcntl` with `F_GETLK`), which takes no lock; Linux hides a `flock` from that question, so there the writer takes an open file description lock on the same file as well. Locking needs a Unix system; on other systems opening a log for writing fails.
 - `muster status [owner/repo] [--milestone]` replays the log and prints the run's repository, scope, start time and whether it is running or finished. A log without a closing `run_finished` does not say whether the process is still there, so for such a run, and only for that line, status also asks whether the lock is held. If it is not, and the log did not grow meanwhile, the process died (killed, out of memory, power loss): the run is shown as stopped without finishing, with the time of its last event. If the lock cannot be checked, the line says `unknown`.
 - `muster plan [owner/repo] [--milestone] [--parallel]` reads the backlog through `gh` and records each read as events: one `task_observed` per open issue in scope (its raw facts, body included: labels, assignees, milestone, open sub-issues, native blockers, closing PRs) and a closing `backlog_observed` (repository, resolved milestone title, current user, every open issue number, the issues in scope). It replays them and derives each issue's status with the pure `core.BuildQueue` (rules in `core.DefaultRules`, ported from the `work-backlog` skill), then prints the queue. Plan keeps these events in an in-memory store (`store.Memory`) and writes nothing to disk; `muster run` appends the same events to its log.
-- `muster run --no-merge [owner/repo]` adds these events. The reducer answers them with the commands `start_worker`, `find_worker` and `finish_run`.
+- `muster run --no-merge [owner/repo]` adds these events. The reducer answers them with the commands `start_worker`, `find_worker`, `check_pull_request`, `keep_notes`, `remove_worker` and `finish_run`.
   - `run_resumed` (configuration): the run goes on in a new process. It replaces the configuration, forgets the backlog, which is read afresh before an issue is chosen (not while a worker from before is still watched), and forgets workers that never got a session, so their issues may be tried again. It is valid on a run that is not finished too, after a crash.
   - `worker_starting`, `worker_started`, `worker_start_failed`: the start of a worker. A start fails with the kind `worktree_exists`, which makes the run take the next ready issue, `refused`, which would hit the next issue as well and so ends the run, or `no_session`, a start of an earlier process that came to nothing.
   - `worker_observed`: the worker is `working`, `idle` (its turn ended with no question and no result), `blocked` on a permission, a question or a dialog, or `ended` without a result (stopped, failed or gone). Only changes are recorded; another question is a change. An end is recorded once two looks in a row find it, because a session can be missing from the list for a moment and an ended worker is final.
   - `worker_finished`: the result the worker wrote, `pr_open`, `stopped` or `failed`.
+  - `pull_request_observed`: the pull request of a worker that reported `pr_open` is `open`, `closed`, `merged` or `unknown` (it cannot be read, or the run's repository has none with that URL). Only an open one is followed by the next step.
+  - `notes_kept`: what became of the worker's notes: `kept` (already in the git directory), `copied`, `none` or `failed`. After `failed` the worker is not removed.
+  - `worker_removed`, `worker_remove_failed`: the end of the cleanup. A step that failed leaves the worker in place and is tried again when the run is resumed; a closed or merged pull request leaves it there for good. Only workers of a run with `--no-merge` are cleaned up this way; with merging, a worker is needed until its pull request is merged.
   - `run_finished` has the reason `done`, `nothing ready`, `worker not started`, `interrupted` (Ctrl-C, SIGTERM or a closed terminal; workers keep going) or `error`.
 - An issue with a worker in the log is never started again in that run, whatever became of the worker. Until parallel workers exist, one invocation brings one worker to its end, and the next one resumes the run with the next ready issue.
 - Snapshots (to avoid replaying a long log) and other stores can be added later behind the `Store` port, without changing the core.
@@ -148,7 +153,7 @@ pkg/store/          JSONL event log and file lock, and an in-memory event log
 pkg/engine/         the loop of a run: records events, lets core decide, executes commands
 pkg/observe/        reads through the ports and records what it reads as events
 pkg/tracker/github/ Tracker on top of gh
-pkg/forge/github/   (planned) Forge on top of gh
+pkg/forge/github/   Forge on top of gh
 pkg/runtime/claude/ Runtime for Claude Code background sessions
 pkg/api/            (planned, phase 2) HTTP handlers, OpenAPI spec and client
 pkg/plugin/         (planned, phase 3) plugin host and Go SDK

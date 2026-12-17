@@ -87,6 +87,63 @@ func (_c *MockRuntime_FindWorker_Call) RunAndReturn(run func(context.Context, Fi
 	return _c
 }
 
+// KeepNotes provides a mock function with given fields: ctx, cmd
+func (_m *MockRuntime) KeepNotes(ctx context.Context, cmd KeepNotes) (NotesKept, error) {
+	ret := _m.Called(ctx, cmd)
+
+	if len(ret) == 0 {
+		panic("no return value specified for KeepNotes")
+	}
+
+	var r0 NotesKept
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, KeepNotes) (NotesKept, error)); ok {
+		return rf(ctx, cmd)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, KeepNotes) NotesKept); ok {
+		r0 = rf(ctx, cmd)
+	} else {
+		r0 = ret.Get(0).(NotesKept)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, KeepNotes) error); ok {
+		r1 = rf(ctx, cmd)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MockRuntime_KeepNotes_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'KeepNotes'
+type MockRuntime_KeepNotes_Call struct {
+	*mock.Call
+}
+
+// KeepNotes is a helper method to define mock.On call
+//   - ctx context.Context
+//   - cmd KeepNotes
+func (_e *MockRuntime_Expecter) KeepNotes(ctx interface{}, cmd interface{}) *MockRuntime_KeepNotes_Call {
+	return &MockRuntime_KeepNotes_Call{Call: _e.mock.On("KeepNotes", ctx, cmd)}
+}
+
+func (_c *MockRuntime_KeepNotes_Call) Run(run func(ctx context.Context, cmd KeepNotes)) *MockRuntime_KeepNotes_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(KeepNotes))
+	})
+	return _c
+}
+
+func (_c *MockRuntime_KeepNotes_Call) Return(_a0 NotesKept, _a1 error) *MockRuntime_KeepNotes_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MockRuntime_KeepNotes_Call) RunAndReturn(run func(context.Context, KeepNotes) (NotesKept, error)) *MockRuntime_KeepNotes_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ObserveWorkers provides a mock function with given fields: ctx, workers
 func (_m *MockRuntime) ObserveWorkers(ctx context.Context, workers []Worker) ([]Observation, error) {
 	ret := _m.Called(ctx, workers)
@@ -142,6 +199,53 @@ func (_c *MockRuntime_ObserveWorkers_Call) Return(_a0 []Observation, _a1 error) 
 }
 
 func (_c *MockRuntime_ObserveWorkers_Call) RunAndReturn(run func(context.Context, []Worker) ([]Observation, error)) *MockRuntime_ObserveWorkers_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// RemoveWorker provides a mock function with given fields: ctx, cmd
+func (_m *MockRuntime) RemoveWorker(ctx context.Context, cmd RemoveWorker) error {
+	ret := _m.Called(ctx, cmd)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RemoveWorker")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, RemoveWorker) error); ok {
+		r0 = rf(ctx, cmd)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// MockRuntime_RemoveWorker_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RemoveWorker'
+type MockRuntime_RemoveWorker_Call struct {
+	*mock.Call
+}
+
+// RemoveWorker is a helper method to define mock.On call
+//   - ctx context.Context
+//   - cmd RemoveWorker
+func (_e *MockRuntime_Expecter) RemoveWorker(ctx interface{}, cmd interface{}) *MockRuntime_RemoveWorker_Call {
+	return &MockRuntime_RemoveWorker_Call{Call: _e.mock.On("RemoveWorker", ctx, cmd)}
+}
+
+func (_c *MockRuntime_RemoveWorker_Call) Run(run func(ctx context.Context, cmd RemoveWorker)) *MockRuntime_RemoveWorker_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(RemoveWorker))
+	})
+	return _c
+}
+
+func (_c *MockRuntime_RemoveWorker_Call) Return(_a0 error) *MockRuntime_RemoveWorker_Call {
+	_c.Call.Return(_a0)
+	return _c
+}
+
+func (_c *MockRuntime_RemoveWorker_Call) RunAndReturn(run func(context.Context, RemoveWorker) error) *MockRuntime_RemoveWorker_Call {
 	_c.Call.Return(run)
 	return _c
 }

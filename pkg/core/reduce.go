@@ -46,6 +46,14 @@ func Reduce(s State, e Event) (State, []Command, error) {
 		err = applyWorkerObserved(&next, &e)
 	case EventWorkerFinished:
 		err = applyWorkerFinished(&next, &e)
+	case EventPullRequestObserved:
+		err = applyPullRequestObserved(&next, &e)
+	case EventNotesKept:
+		err = applyNotesKept(&next, &e)
+	case EventWorkerRemoved:
+		err = applyWorkerRemoval(&next, &e, CleanupDone)
+	case EventWorkerRemoveFailed:
+		err = applyWorkerRemoval(&next, &e, CleanupFailed)
 	default:
 		err = invalidEvent(&e, fmt.Sprintf("unknown event type %q", e.Type))
 	}
@@ -54,7 +62,7 @@ func Reduce(s State, e Event) (State, []Command, error) {
 		return s, nil, err
 	}
 
-	cmds, err := commands(&next, e.Type)
+	cmds, err := commands(&next, &e)
 	if err != nil {
 		return s, nil, err
 	}
@@ -81,7 +89,8 @@ func applyRunStarted(run *Run, e *Event) error {
 }
 
 // applyRunResumed continues the run with a new configuration. The backlog is forgotten, so that nothing is decided on
-// facts from before the pause, and so are workers that never got a session: their issues may be tried again.
+// facts from before the pause, and so are workers that never got a session: their issues may be tried again. A cleanup
+// that did not come to its end starts again.
 func applyRunResumed(s *State, e *Event) error {
 	if !s.Run.Started {
 		return invalidEvent(e, "run not started")
@@ -96,6 +105,12 @@ func applyRunResumed(s *State, e *Event) error {
 	s.Backlog = Backlog{}
 	s.Workers = maps.Clone(s.Workers)
 	maps.DeleteFunc(s.Workers, func(_ int, w Worker) bool { return w.Phase == PhaseStartFailed })
+
+	for issue := range s.Workers {
+		w := s.Workers[issue]
+		w.startCleanup(&s.Run.Config)
+		s.Workers[issue] = w
+	}
 
 	return nil
 }

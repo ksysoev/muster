@@ -130,7 +130,7 @@ func workerNote(issue int) string {
 		"starting with the line QUESTION: (then what you need decided, the options, your recommendation first), " +
 		"and end your turn. The answer arrives as a new message; take it as the user's answer and continue. " +
 		"Permission prompts are handled by the user as usual. " +
-		"Keep your /implement-issue notes (NOTES) in $CLAUDE_JOB_DIR/tmp/implement-issue/" + strconv.Itoa(issue) +
+		"Keep your /implement-issue notes (NOTES) in $CLAUDE_JOB_DIR/tmp/" + skillNotes + "/" + strconv.Itoa(issue) +
 		", written as its absolute path: muster reads brief.md, plan.md, log.md and result.md there."
 }
 

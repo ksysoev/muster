@@ -18,6 +18,8 @@ type Runtime struct {
 	now    func() time.Time
 	// dir is the main checkout of the repository the workers work on.
 	dir string
+	// gitDir is the git directory the checkout shares with the worktrees. Notes are kept in it.
+	gitDir string
 	// configDir is Claude Code's configuration directory.
 	configDir string
 	// managedSettings is the settings file of the machine's administrator.
@@ -26,12 +28,12 @@ type Runtime struct {
 	sessionPoll time.Duration
 }
 
-// New returns a Runtime that runs claude through runner for the main checkout dir. configDir is Claude Code's
-// configuration directory, see ConfigDir.
-func New(runner Runner, dir, configDir string) *Runtime {
+// New returns a Runtime that runs claude through runner for the main checkout dir, whose git common directory is
+// gitDir. configDir is Claude Code's configuration directory, see ConfigDir.
+func New(runner Runner, dir, gitDir, configDir string) *Runtime {
 	return &Runtime{
-		runner: runner, now: time.Now, dir: dir, configDir: configDir, managedSettings: managedSettingsFile(),
-		sessionPoll: 2 * time.Second,
+		runner: runner, now: time.Now, dir: dir, gitDir: gitDir, configDir: configDir,
+		managedSettings: managedSettingsFile(), sessionPoll: 2 * time.Second,
 	}
 }
 

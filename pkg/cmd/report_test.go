@@ -153,3 +153,60 @@ func TestReporter_NoSession(t *testing.T) {
 
 	assert.Equal(t, "#7 not started by the earlier run: why\n", out.String())
 }
+
+func TestReporter_Cleanup(t *testing.T) {
+	tests := []struct {
+		name    string
+		typ     core.EventType
+		payload string
+		want    string
+	}{
+		{name: "pull request open", typ: core.EventPullRequestObserved, payload: `{"issue":7,"state":"open"}`},
+		{
+			name: "pull request merged", typ: core.EventPullRequestObserved, payload: `{"issue":7,"state":"merged"}`,
+			want: "#7: pull request is merged, worker aaaa0007 left in place\n",
+		},
+		{
+			name: "pull request unknown", typ: core.EventPullRequestObserved,
+			payload: `{"issue":7,"state":"unknown","reason":"no network"}`,
+			want:    "#7: pull request not checked (no network), worker aaaa0007 left in place\n",
+		},
+		{
+			name: "notes copied", typ: core.EventNotesKept,
+			payload: `{"issue":7,"id":"aaaa0007","outcome":"copied","dir":"/git/7","from":"/job"}`, want: "#7: notes kept in /git/7\n",
+		},
+		{
+			name: "notes there already", typ: core.EventNotesKept,
+			payload: `{"issue":7,"id":"aaaa0007","outcome":"kept","dir":"/git/7"}`, want: "#7: notes kept in /git/7\n",
+		},
+		{
+			name: "no notes", typ: core.EventNotesKept, payload: `{"issue":7,"id":"aaaa0007","outcome":"none"}`,
+			want: "#7: the worker left no notes\n",
+		},
+		{
+			name: "notes not kept", typ: core.EventNotesKept,
+			payload: `{"issue":7,"id":"aaaa0007","outcome":"failed","reason":"disk full"}`,
+			want:    "#7: notes not kept (disk full), worker aaaa0007 left in place\n",
+		},
+		{
+			name: "removed", typ: core.EventWorkerRemoved, payload: `{"issue":7,"id":"aaaa0007"}`,
+			want: "#7: worker aaaa0007 removed\n",
+		},
+		{
+			name: "not removed", typ: core.EventWorkerRemoveFailed, payload: `{"issue":7,"id":"aaaa0007","reason":"unpushed"}`,
+			want: "#7: worker aaaa0007 not removed (unpushed)\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+
+			r := reporter{w: &out}
+			r.event(core.Event{Type: tt.typ, Payload: json.RawMessage(tt.payload)},
+				&core.State{Workers: map[int]core.Worker{7: {Issue: 7, ID: "aaaa0007"}}})
+
+			assert.Equal(t, tt.want, out.String())
+		})
+	}
+}

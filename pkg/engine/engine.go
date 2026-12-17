@@ -27,6 +27,8 @@ type Config struct {
 	Tracker core.Tracker
 	// Runtime starts and observes the workers.
 	Runtime core.Runtime
+	// Forge reads the workers' pull requests.
+	Forge core.Forge
 	// OnEvent, when set, is called for every event the engine records, with the state after it. It is not called for
 	// the events of earlier processes.
 	OnEvent func(core.Event, *core.State)
@@ -49,7 +51,7 @@ type Engine struct {
 }
 
 // New returns an Engine for cfg.
-func New(cfg Config) *Engine {
+func New(cfg Config) *Engine { //nolint:gocritic // hugeParam: called once per run
 	if cfg.PollInterval <= 0 {
 		cfg.PollInterval = DefaultPollInterval
 	}
@@ -215,6 +217,12 @@ func (e *Engine) execute(ctx context.Context) error {
 			err = e.startWorker(ctx, &cmd)
 		case core.CommandFindWorker:
 			err = e.findWorker(ctx, &cmd)
+		case core.CommandCheckPullRequest:
+			err = e.checkPullRequest(ctx, &cmd)
+		case core.CommandKeepNotes:
+			err = e.keepNotes(ctx, &cmd)
+		case core.CommandRemoveWorker:
+			err = e.removeWorker(ctx, &cmd)
 		case core.CommandFinishRun:
 			var p core.FinishRun
 			if err = decode(&cmd, &p); err == nil {
@@ -294,6 +302,70 @@ func (e *Engine) findWorker(ctx context.Context, cmd *core.Command) error {
 // recordStarted records the session ref of the worker for issue.
 func (e *Engine) recordStarted(ctx context.Context, issue int, ref core.WorkerRef) error {
 	return e.record(ctx, core.EventWorkerStarted, core.WorkerStarted{Issue: issue, ID: ref.ID, SessionID: ref.SessionID})
+}
+
+// checkPullRequest reads a pull request and records its state. One that cannot be read is recorded as unknown, so that
+// the run goes on; when ctx is canceled nothing is recorded and the next run checks again.
+func (e *Engine) checkPullRequest(ctx context.Context, cmd *core.Command) error {
+	var p core.CheckPullRequest
+	if err := decode(cmd, &p); err != nil {
+		return err
+	}
+
+	observed := core.PullRequestObserved{Issue: p.Issue, URL: p.URL}
+
+	state, err := e.cfg.Forge.PullRequestState(ctx, p.Repo, p.URL)
+
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case err != nil:
+		observed.State, observed.Reason = core.PullRequestUnknown, err.Error()
+	default:
+		observed.State = state
+	}
+
+	return e.record(ctx, core.EventPullRequestObserved, observed)
+}
+
+// keepNotes keeps the notes of a worker and records what became of them. When ctx is canceled before they are
+// kept nothing is recorded, and the next run starts the cleanup again.
+func (e *Engine) keepNotes(ctx context.Context, cmd *core.Command) error {
+	var p core.KeepNotes
+	if err := decode(cmd, &p); err != nil {
+		return err
+	}
+
+	kept, err := e.cfg.Runtime.KeepNotes(ctx, p)
+
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return ctx.Err()
+	case err != nil:
+		kept = core.NotesKept{Outcome: core.NotesFailed, Reason: err.Error()}
+	}
+
+	kept.Issue, kept.ID = p.Issue, p.ID
+
+	return e.record(ctx, core.EventNotesKept, kept)
+}
+
+// removeWorker removes a worker and records how that went. Once begun, canceling ctx does not stop it.
+func (e *Engine) removeWorker(ctx context.Context, cmd *core.Command) error {
+	var p core.RemoveWorker
+	if err := decode(cmd, &p); err != nil {
+		return err
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if err := e.cfg.Runtime.RemoveWorker(context.WithoutCancel(ctx), p); err != nil {
+		return e.record(ctx, core.EventWorkerRemoveFailed, core.WorkerRemoveFailed{Issue: p.Issue, ID: p.ID, Reason: err.Error()})
+	}
+
+	return e.record(ctx, core.EventWorkerRemoved, core.WorkerRemoved{Issue: p.Issue, ID: p.ID})
 }
 
 // finish records the end of the run.
