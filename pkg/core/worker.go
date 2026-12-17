@@ -173,6 +173,8 @@ type Worker struct {
 	MergedAt time.Time `json:"merged_at,omitzero"`
 	// Since is when the worker was seen to be as it is now, zero until it was observed.
 	Since time.Time `json:"since,omitzero"`
+	// Gate is what the merge gate said about the reported pull request last. It is forgotten when the run is resumed.
+	Gate Verdict `json:"gate,omitzero"`
 	// Result is the reported result, or nil.
 	Result *WorkerFinished `json:"result,omitempty"`
 	// Answer is the user's answer to the last question the worker asked, or nil.
@@ -204,6 +206,8 @@ type Worker struct {
 	StartFailure StartFailure `json:"start_failure,omitempty"`
 	// Reason says why the worker did not start.
 	Reason string `json:"reason,omitempty"`
+	// Merge is how far muster is with merging the pull request.
+	Merge Merge `json:"merge,omitzero"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`
 }

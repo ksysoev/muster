@@ -44,7 +44,7 @@ type Config struct {
 	Tracker core.Tracker
 	// Runtime starts and observes the workers.
 	Runtime core.Runtime
-	// Forge reads the workers' pull requests.
+	// Forge reads the workers' pull requests and merges them.
 	Forge core.Forge
 	// Clock tells how long something has needed the user, the system's time when nil. It must agree with the clock of
 	// Store.
@@ -296,6 +296,10 @@ func (e *Engine) execute(ctx context.Context) error {
 			err = e.findWorker(ctx, &cmd)
 		case core.CommandCheckPullRequest:
 			err = e.checkPullRequest(ctx, &cmd)
+		case core.CommandMergePullRequest:
+			err = e.mergePullRequest(ctx, &cmd)
+		case core.CommandDeleteBranch:
+			err = e.deleteBranch(ctx, &cmd)
 		case core.CommandKeepNotes:
 			err = e.keepNotes(ctx, &cmd)
 		case core.CommandRemoveWorker:
@@ -445,6 +449,52 @@ func (e *Engine) checkPullRequest(ctx context.Context, cmd *core.Command) error 
 	return e.record(ctx, core.EventPullRequestObserved, observed)
 }
 
+// mergePullRequest asks GitHub to merge a pull request and records how that went. Commands are executed one by one, so
+// only one merge runs at a time. Once the request is recorded, canceling ctx does not stop it, so that its outcome is in
+// the log.
+func (e *Engine) mergePullRequest(ctx context.Context, cmd *core.Command) error {
+	var p core.MergePullRequest
+	if err := decode(cmd, &p); err != nil {
+		return err
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if err := e.record(ctx, core.EventMergeStarted, core.MergeStarted{Issue: p.Issue, Head: p.Head}); err != nil {
+		return err
+	}
+
+	finished, err := e.cfg.Forge.MergePullRequest(context.WithoutCancel(ctx), p)
+	if err != nil {
+		finished = core.MergeFinished{State: core.MergeFailed, Reason: err.Error()}
+	}
+
+	finished.Issue = p.Issue
+
+	return e.record(ctx, core.EventMergeFinished, finished)
+}
+
+// deleteBranch deletes the branch of a merged pull request and records how that went. It is not tried again, unless ctx
+// was canceled before it began.
+func (e *Engine) deleteBranch(ctx context.Context, cmd *core.Command) error {
+	var p core.DeleteBranch
+	if err := decode(cmd, &p); err != nil {
+		return err
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if err := e.cfg.Forge.DeleteBranch(context.WithoutCancel(ctx), p); err != nil {
+		return e.record(ctx, core.EventBranchDeleteFailed, core.BranchDeleteFailed{Issue: p.Issue, Reason: err.Error()})
+	}
+
+	return e.record(ctx, core.EventBranchDeleted, core.BranchDeleted{Issue: p.Issue})
+}
+
 // keepNotes keeps the notes of a worker and records what became of them. When ctx is canceled before they are
 // kept nothing is recorded, and the next run starts the cleanup again.
 func (e *Engine) keepNotes(ctx context.Context, cmd *core.Command) error {
@@ -576,8 +626,14 @@ func (e *Engine) observeBacklog(ctx context.Context) error {
 
 // observePullRequests looks at the pull requests that wait to be merged, when it is time to, and records what changed.
 // One that cannot be read is left as it is; the next look may work.
+//
+// A run that merges reads what the merge gate needs to know. It does so once it knows the backlog, as it tells what a
+// merge unblocks. A pull request that is to be merged ends the look, and the next one begins after it: what was seen
+// of the others may not be true any more once it is merged.
 func (e *Engine) observePullRequests(ctx context.Context) error {
-	if time.Now().Before(e.nextPullRequests) {
+	merges := !e.state.Run.Config.NoMerge
+
+	if time.Now().Before(e.nextPullRequests) || (merges && !e.state.Backlog.Observed) {
 		return nil
 	}
 
@@ -590,39 +646,41 @@ func (e *Engine) observePullRequests(ctx context.Context) error {
 	first, _ := slices.BinarySearch(issues, e.firstPullRequest)
 	e.firstPullRequest = 0
 
+	look := e.lookAtPullRequest
+	if merges {
+		look = e.lookAtGate
+	}
+
 	for _, issue := range slices.Concat(issues[first:], issues[:first]) {
 		w := e.state.Workers[issue]
 		if !w.WaitsForMerge() {
 			continue
 		}
 
-		p := core.PullRequestObserved{Issue: issue, URL: w.Result.PRURL}
-		state, err := e.cfg.Forge.PullRequestState(lookCtx, e.state.Run.Config.Repo, p.URL)
+		err := look(lookCtx, &w)
+
+		var unread *unreadError
 
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
-		case err != nil && lookCtx.Err() != nil:
-			if e.firstPullRequest == 0 {
+		case errors.As(err, &unread):
+			if lookCtx.Err() != nil && e.firstPullRequest == 0 {
 				e.firstPullRequest = issue
 			}
 
 			unreadable = errors.Join(unreadable, err)
 
 			continue
-		case errors.Is(err, core.ErrNoPullRequest):
-			state, p.Reason = core.PullRequestNone, err.Error()
 		case err != nil:
-			unreadable = errors.Join(unreadable, err)
-
-			continue
-		case state == w.PullRequest:
-			continue
+			return err
 		}
 
-		p.State = state
-		if err := e.record(ctx, core.EventPullRequestObserved, p); err != nil {
-			return err
+		if w = e.state.Workers[issue]; w.Merge.Wanted {
+			e.firstPullRequest = issue + 1
+			e.nextPullRequests = time.Time{}
+
+			return nil
 		}
 	}
 
@@ -634,6 +692,64 @@ func (e *Engine) observePullRequests(ctx context.Context) error {
 	e.nextPullRequests = time.Now().Add(e.cfg.PullRequestInterval)
 
 	return nil
+}
+
+// unreadError is a pull request that could not be read, as opposed to one whose state could not be recorded.
+type unreadError struct {
+	err error
+}
+
+// Error returns the message of the port.
+func (e *unreadError) Error() string { return e.err.Error() }
+
+// Unwrap returns the error of the port.
+func (e *unreadError) Unwrap() error { return e.err }
+
+// lookAtPullRequest reads the state of the pull request of w and records it when it changed. It returns an *unreadError
+// when the state cannot be read.
+func (e *Engine) lookAtPullRequest(ctx context.Context, w *core.Worker) error {
+	state, err := e.cfg.Forge.PullRequestState(ctx, e.state.Run.Config.Repo, w.Result.PRURL)
+
+	switch {
+	case ctx.Err() == nil && errors.Is(err, core.ErrNoPullRequest):
+		return e.recordNoPullRequest(ctx, w, err)
+	case err != nil:
+		return &unreadError{err: err}
+	case state == w.PullRequest:
+		return nil
+	}
+
+	return e.record(ctx, core.EventPullRequestObserved, core.PullRequestObserved{Issue: w.Issue, URL: w.Result.PRURL, State: state})
+}
+
+// lookAtGate reads what the merge gate needs to know about the pull request of w and records it when core finds that it
+// is news, also that it cannot be read. It returns an *unreadError when the time for the look is over.
+func (e *Engine) lookAtGate(ctx context.Context, w *core.Worker) error {
+	facts, err := e.cfg.Forge.ReadGate(ctx, e.state.Run.Config.Repo, w.Result.PRURL)
+
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return &unreadError{err: err}
+	case errors.Is(err, core.ErrNoPullRequest):
+		return e.recordNoPullRequest(ctx, w, err)
+	case err != nil:
+		facts = core.GateObserved{Reason: err.Error()}
+	}
+
+	facts.Issue, facts.URL = w.Issue, w.Result.PRURL
+
+	if !core.GateNews(&e.state, &facts, e.cfg.Clock.Now()) {
+		return nil
+	}
+
+	return e.record(ctx, core.EventGateObserved, facts)
+}
+
+// recordNoPullRequest records that the pull request that w reported does not exist, as err says.
+func (e *Engine) recordNoPullRequest(ctx context.Context, w *core.Worker, err error) error {
+	return e.record(ctx, core.EventPullRequestObserved, core.PullRequestObserved{
+		Issue: w.Issue, URL: w.Result.PRURL, State: core.PullRequestNone, Reason: err.Error(),
+	})
 }
 
 // observeStarts looks for the sessions of workers whose start is not settled.

@@ -117,7 +117,7 @@ func TestRemaining(t *testing.T) {
 		},
 		{
 			name: "blocked by issues of this run only, one after the other", tasks: []TaskObserved{one, two, blockedBy(3, 1, 2)},
-			workers: workers(merged(1, 0), Worker{Issue: 2, Phase: PhaseStartFailed}),
+			workers: workers(merged(1, 0), Worker{Issue: 2, Phase: PhaseStartFailed}), want: ActivityClosing,
 		},
 		{
 			name: "blocked by a chain that moves", tasks: []TaskObserved{one, two, blockedBy(3, 2)},
@@ -161,7 +161,7 @@ func TestRemaining(t *testing.T) {
 		},
 		{
 			name:  "blocked by one issue that moves and one that does not",
-			tasks: []TaskObserved{one, blockedBy(2, 1, 9)}, workers: workers(merged(1, 0)),
+			tasks: []TaskObserved{one, blockedBy(2, 1, 9)}, workers: workers(merged(1, 0)), want: ActivityClosing,
 		},
 		{name: "blocked by each other", tasks: []TaskObserved{blockedBy(1, 3), two, blockedBy(3, 2)}},
 		{name: "needs triage", tasks: []TaskObserved{{Number: 1, Labels: []string{"needs-triage"}}}},
@@ -247,7 +247,7 @@ func TestWaitingPRs(t *testing.T) {
 	}
 
 	assert.Equal(t, []WaitingPR{
-		{Issue: 1, PullRequest: "https://x/1"}, {Issue: 3, PullRequest: "#41"}, {Issue: 4, PullRequest: "https://x/1"},
+		{Issue: 1, PullRequest: "https://x/1"}, {Issue: 3, PullRequest: "#41", ByUser: true}, {Issue: 4, PullRequest: "https://x/1"},
 	}, WaitingPRs(&s))
 }
 

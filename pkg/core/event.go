@@ -45,6 +45,18 @@ const (
 	// EventPullRequestObserved records a change of the state of a finished worker's pull request. Its payload is
 	// PullRequestObserved.
 	EventPullRequestObserved EventType = "pull_request_observed"
+	// EventGateObserved records the facts about a pull request that muster may merge, when they lead to another verdict of
+	// the merge gate or to a request to merge it. Its payload is GateObserved.
+	EventGateObserved EventType = "gate_observed"
+	// EventMergeStarted records that GitHub is about to be asked to merge a pull request. Its payload is MergeStarted.
+	EventMergeStarted EventType = "merge_started"
+	// EventMergeFinished records how that went, also when it failed. Its payload is MergeFinished.
+	EventMergeFinished EventType = "merge_finished"
+	// EventBranchDeleted records that the branch of a pull request that muster merged is gone. Its payload is
+	// BranchDeleted.
+	EventBranchDeleted EventType = "branch_deleted"
+	// EventBranchDeleteFailed records that it could not be deleted. Its payload is BranchDeleteFailed.
+	EventBranchDeleteFailed EventType = "branch_delete_failed"
 	// EventNotesKept records what became of a finished worker's notes, also when they could not be kept. Its payload
 	// is NotesKept.
 	EventNotesKept EventType = "notes_kept"

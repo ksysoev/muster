@@ -23,6 +23,110 @@ func (_m *MockForge) EXPECT() *MockForge_Expecter {
 	return &MockForge_Expecter{mock: &_m.Mock}
 }
 
+// DeleteBranch provides a mock function with given fields: ctx, cmd
+func (_m *MockForge) DeleteBranch(ctx context.Context, cmd DeleteBranch) error {
+	ret := _m.Called(ctx, cmd)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DeleteBranch")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, DeleteBranch) error); ok {
+		r0 = rf(ctx, cmd)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// MockForge_DeleteBranch_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DeleteBranch'
+type MockForge_DeleteBranch_Call struct {
+	*mock.Call
+}
+
+// DeleteBranch is a helper method to define mock.On call
+//   - ctx context.Context
+//   - cmd DeleteBranch
+func (_e *MockForge_Expecter) DeleteBranch(ctx interface{}, cmd interface{}) *MockForge_DeleteBranch_Call {
+	return &MockForge_DeleteBranch_Call{Call: _e.mock.On("DeleteBranch", ctx, cmd)}
+}
+
+func (_c *MockForge_DeleteBranch_Call) Run(run func(ctx context.Context, cmd DeleteBranch)) *MockForge_DeleteBranch_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(DeleteBranch))
+	})
+	return _c
+}
+
+func (_c *MockForge_DeleteBranch_Call) Return(_a0 error) *MockForge_DeleteBranch_Call {
+	_c.Call.Return(_a0)
+	return _c
+}
+
+func (_c *MockForge_DeleteBranch_Call) RunAndReturn(run func(context.Context, DeleteBranch) error) *MockForge_DeleteBranch_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// MergePullRequest provides a mock function with given fields: ctx, cmd
+func (_m *MockForge) MergePullRequest(ctx context.Context, cmd MergePullRequest) (MergeFinished, error) {
+	ret := _m.Called(ctx, cmd)
+
+	if len(ret) == 0 {
+		panic("no return value specified for MergePullRequest")
+	}
+
+	var r0 MergeFinished
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, MergePullRequest) (MergeFinished, error)); ok {
+		return rf(ctx, cmd)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, MergePullRequest) MergeFinished); ok {
+		r0 = rf(ctx, cmd)
+	} else {
+		r0 = ret.Get(0).(MergeFinished)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, MergePullRequest) error); ok {
+		r1 = rf(ctx, cmd)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MockForge_MergePullRequest_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'MergePullRequest'
+type MockForge_MergePullRequest_Call struct {
+	*mock.Call
+}
+
+// MergePullRequest is a helper method to define mock.On call
+//   - ctx context.Context
+//   - cmd MergePullRequest
+func (_e *MockForge_Expecter) MergePullRequest(ctx interface{}, cmd interface{}) *MockForge_MergePullRequest_Call {
+	return &MockForge_MergePullRequest_Call{Call: _e.mock.On("MergePullRequest", ctx, cmd)}
+}
+
+func (_c *MockForge_MergePullRequest_Call) Run(run func(ctx context.Context, cmd MergePullRequest)) *MockForge_MergePullRequest_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(MergePullRequest))
+	})
+	return _c
+}
+
+func (_c *MockForge_MergePullRequest_Call) Return(_a0 MergeFinished, _a1 error) *MockForge_MergePullRequest_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MockForge_MergePullRequest_Call) RunAndReturn(run func(context.Context, MergePullRequest) (MergeFinished, error)) *MockForge_MergePullRequest_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // PullRequestState provides a mock function with given fields: ctx, repo, url
 func (_m *MockForge) PullRequestState(ctx context.Context, repo string, url string) (PullRequestState, error) {
 	ret := _m.Called(ctx, repo, url)
@@ -77,6 +181,64 @@ func (_c *MockForge_PullRequestState_Call) Return(_a0 PullRequestState, _a1 erro
 }
 
 func (_c *MockForge_PullRequestState_Call) RunAndReturn(run func(context.Context, string, string) (PullRequestState, error)) *MockForge_PullRequestState_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ReadGate provides a mock function with given fields: ctx, repo, url
+func (_m *MockForge) ReadGate(ctx context.Context, repo string, url string) (GateObserved, error) {
+	ret := _m.Called(ctx, repo, url)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ReadGate")
+	}
+
+	var r0 GateObserved
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, string, string) (GateObserved, error)); ok {
+		return rf(ctx, repo, url)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, string, string) GateObserved); ok {
+		r0 = rf(ctx, repo, url)
+	} else {
+		r0 = ret.Get(0).(GateObserved)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, string, string) error); ok {
+		r1 = rf(ctx, repo, url)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MockForge_ReadGate_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ReadGate'
+type MockForge_ReadGate_Call struct {
+	*mock.Call
+}
+
+// ReadGate is a helper method to define mock.On call
+//   - ctx context.Context
+//   - repo string
+//   - url string
+func (_e *MockForge_Expecter) ReadGate(ctx interface{}, repo interface{}, url interface{}) *MockForge_ReadGate_Call {
+	return &MockForge_ReadGate_Call{Call: _e.mock.On("ReadGate", ctx, repo, url)}
+}
+
+func (_c *MockForge_ReadGate_Call) Run(run func(ctx context.Context, repo string, url string)) *MockForge_ReadGate_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(string), args[2].(string))
+	})
+	return _c
+}
+
+func (_c *MockForge_ReadGate_Call) Return(_a0 GateObserved, _a1 error) *MockForge_ReadGate_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MockForge_ReadGate_Call) RunAndReturn(run func(context.Context, string, string) (GateObserved, error)) *MockForge_ReadGate_Call {
 	_c.Call.Return(run)
 	return _c
 }

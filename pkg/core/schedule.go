@@ -29,6 +29,8 @@ const (
 	ActivityPullRequest Activity = "pull_request"
 	// ActivityBlocked is a blocked issue whose blockers are all still moving in this run.
 	ActivityBlocked Activity = "blocked"
+	// ActivityClosing is a merged pull request whose issue is still open, while GitHub may yet close it.
+	ActivityClosing Activity = "closing"
 )
 
 // Remaining is the stop rule: it returns what keeps the run going, or ActivityNone when the run is over. A blocked
@@ -61,6 +63,9 @@ type WaitingPR struct {
 	PullRequest string
 	// Issue is the issue number.
 	Issue int
+	// ByUser is true when only the user merges it: muster does not merge, did not get the pull request from a worker or
+	// saw GitHub drop it from its merge queue.
+	ByUser bool
 }
 
 // WaitingPRs returns the pull requests of the run that are neither merged nor closed, by issue number.
@@ -75,10 +80,11 @@ func WaitingPRs(s *State) []WaitingPR {
 			continue
 		}
 
-		pr := WaitingPR{Issue: issue}
+		pr := WaitingPR{Issue: issue, ByUser: true}
 
 		if w.WaitsForMerge() {
 			pr.PullRequest = w.Result.PRURL
+			pr.ByUser = s.Run.Config.NoMerge || w.Merge.State == MergeDropped
 		} else if item, ok := sc.items[issue]; ok {
 			pr.PullRequest = item.Detail
 		}
@@ -130,7 +136,7 @@ func (sc *schedule) next() (int, bool) {
 
 // remaining implements Remaining.
 func (sc *schedule) remaining() Activity {
-	var cleaning, waiting bool
+	var cleaning, waiting, open bool
 
 	for issue := range sc.state.Workers {
 		w := sc.state.Workers[issue]
@@ -140,6 +146,8 @@ func (sc *schedule) remaining() Activity {
 
 		cleaning = cleaning || w.Cleanup.pending()
 		waiting = waiting || sc.waits(&w)
+		open = open || (w.PullRequest == PullRequestMerged && closing(&sc.state.Backlog, &w) &&
+			slices.Contains(sc.state.Backlog.OpenIssues, issue))
 	}
 
 	if cleaning {
@@ -159,6 +167,10 @@ func (sc *schedule) remaining() Activity {
 		if _, ok := sc.state.Workers[item.Number]; !ok && item.Status == StatusBlocked && sc.moving(item.Number) {
 			return ActivityBlocked
 		}
+	}
+
+	if open {
+		return ActivityClosing
 	}
 
 	return ActivityNone

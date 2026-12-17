@@ -54,6 +54,8 @@ func Reduce(s State, e Event) (State, []Command, error) {
 		err = applyWorkerFinished(&next, &e)
 	case EventPullRequestObserved:
 		err = applyPullRequestObserved(&next, &e)
+	case EventGateObserved, EventMergeStarted, EventMergeFinished, EventBranchDeleted, EventBranchDeleteFailed:
+		err = applyMergeEvent(&next, &e)
 	case EventNotesKept:
 		err = applyNotesKept(&next, &e)
 	case EventWorkerRemoved:
@@ -111,7 +113,7 @@ func applyRunStarted(run *Run, e *Event) error {
 
 // applyRunResumed continues the run with a new configuration. The backlog is forgotten, so that nothing is decided on
 // facts from before the pause, and so are workers that never got a session: their issues may be tried again. A cleanup
-// that did not come to its end starts again. What the user knows of the backlog is kept, and so is a wait for new work,
+// that did not come to its end starts again, and the merge gate looks at every pull request anew. What the user knows of the backlog is kept, and so is a wait for new work,
 // see keepsWait.
 func applyRunResumed(s *State, e *Event) error {
 	if !s.Run.Started {
@@ -135,6 +137,7 @@ func applyRunResumed(s *State, e *Event) error {
 	for issue := range s.Workers {
 		w := s.Workers[issue]
 		w.startCleanup(&s.Run.Config)
+		w.Gate, w.Merge.Wanted = Verdict{}, false
 
 		// Nobody knows how the worker was in between, so the time without muster does not count.
 		if w.Phase == PhaseIdle && !s.hasItem(w.ID, AttentionStalled, AttentionNoResult) {

@@ -1,0 +1,112 @@
+{
+  "steps": [
+    {
+      "commands": [
+        {
+          "id": "start_worker/7",
+          "type": "start_worker",
+          "payload": {
+            "repo": "ksysoev/muster",
+            "name": "muster-7",
+            "worktree": "issue-7",
+            "permission_mode": "auto",
+            "issue": 7
+          }
+        }
+      ],
+      "seq": 4
+    },
+    {
+      "commands": [
+        {
+          "id": "merge_pull_request/7",
+          "type": "merge_pull_request",
+          "payload": {
+            "repo": "ksysoev/muster",
+            "url": "https://github.com/ksysoev/muster/pull/40",
+            "head": "c0ffee",
+            "issue": 7
+          }
+        }
+      ],
+      "seq": 10
+    }
+  ],
+  "state": {
+    "workers": {
+      "7": {
+        "requested_at": "2026-12-17T10:02:00Z",
+        "started_at": "2026-12-17T10:03:00Z",
+        "gate": {
+          "kind": "pass",
+          "detail": "c0ffee"
+        },
+        "result": {
+          "id": "aaaa0007",
+          "status": "pr_open",
+          "pr_url": "https://github.com/ksysoev/muster/pull/40",
+          "ci": "green",
+          "issue": 7
+        },
+        "id": "aaaa0007",
+        "name": "muster-7",
+        "worktree": "issue-7",
+        "phase": "finished",
+        "pull_request": "open",
+        "merge": {
+          "wanted": true
+        },
+        "issue": 7
+      }
+    },
+    "seen": {
+      "7": "ready",
+      "8": "blocked"
+    },
+    "backlog": {
+      "observed_at": "2026-12-17T10:01:00Z",
+      "tasks": {
+        "7": {
+          "title": "Issue 7",
+          "number": 7
+        },
+        "8": {
+          "title": "Issue 8",
+          "blocked_by": [
+            {
+              "repo": "ksysoev/muster",
+              "number": 7,
+              "open": true
+            }
+          ],
+          "number": 8
+        }
+      },
+      "repo": "ksysoev/muster",
+      "viewer": "ksysoev",
+      "open_issues": [
+        7,
+        8
+      ],
+      "scope": [
+        7,
+        8
+      ],
+      "observed": true,
+      "stale": true
+    },
+    "run": {
+      "started_at": "2026-12-17T10:00:00Z",
+      "config": {
+        "repo": "ksysoev/muster",
+        "permission_mode": "auto",
+        "parallel": 1,
+        "update_every": 10,
+        "idle_exit": 0,
+        "no_merge": false
+      },
+      "started": true,
+      "finished": false
+    }
+  }
+}

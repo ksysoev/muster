@@ -1,0 +1,156 @@
+package github
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+
+	"github.com/ksysoev/muster/pkg/core"
+)
+
+// call is a call of gh that a test expects, and the answer.
+type call struct {
+	err  error
+	args string
+	out  string
+}
+
+// calls makes gh expect exactly these calls, in this order.
+func calls(t *testing.T, expected []call) *MockRunner {
+	t.Helper()
+
+	gh := NewMockRunner(t)
+
+	var before *mock.Call
+
+	for _, c := range expected {
+		next := gh.EXPECT().Run(mock.Anything, strings.Fields(c.args)).Return([]byte(c.out), c.err).Once()
+		if before != nil {
+			next.NotBefore(before)
+		}
+
+		before = next
+	}
+
+	return gh
+}
+
+func TestForge_MergePullRequest(t *testing.T) {
+	const (
+		methods = "repo view o/r --json squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"
+		all     = `{"squashMergeAllowed":true,"mergeCommitAllowed":true,"rebaseMergeAllowed":true}`
+	)
+
+	refused := errors.New("gh pr merge failed (exit 1): not mergeable")
+
+	state := func(s string) call {
+		return call{args: "pr view 40 --repo o/r --json state,url", out: `{"state":"` + s + `","url":"` + testPR + `"}`}
+	}
+	merge := func(method string, err error) call {
+		return call{args: "pr merge 40 --repo o/r --" + method + " --match-head-commit abc", err: err}
+	}
+
+	tests := []struct {
+		wantErr error
+		name    string
+		want    core.MergeFinished
+		calls   []call
+	}{
+		{
+			name: "squash", want: core.MergeFinished{State: core.MergeDone, Method: "squash"},
+			calls: []call{state("OPEN"), {args: methods, out: all}, merge("squash", nil), state("MERGED")},
+		},
+		{
+			name: "merge commit", want: core.MergeFinished{State: core.MergeDone, Method: "merge"},
+			calls: []call{
+				state("OPEN"), {args: methods, out: `{"mergeCommitAllowed":true,"rebaseMergeAllowed":true}`}, merge("merge", nil), state("MERGED"),
+			},
+		},
+		{
+			name: "rebase", want: core.MergeFinished{State: core.MergeDone, Method: "rebase"},
+			calls: []call{state("OPEN"), {args: methods, out: `{"rebaseMergeAllowed":true}`}, merge("rebase", nil), state("MERGED")},
+		},
+		{
+			name: "queued", want: core.MergeFinished{State: core.MergeQueued, Method: "squash"},
+			calls: []call{state("OPEN"), {args: methods, out: all}, merge("squash", nil), state("OPEN")},
+		},
+		{
+			name: "taken, but the outcome cannot be read", want: core.MergeFinished{State: core.MergeQueued, Method: "squash"},
+			calls: []call{state("OPEN"), {args: methods, out: all}, merge("squash", nil), {args: state("").args, err: refused}},
+		},
+		{name: "merged already", want: core.MergeFinished{State: core.MergeDone}, calls: []call{state("MERGED")}},
+		{name: "closed", wantErr: ErrNotMergeable, calls: []call{state("CLOSED")}},
+		{
+			name: "refused", wantErr: refused,
+			calls: []call{state("OPEN"), {args: methods, out: all}, merge("squash", refused), state("OPEN")},
+		},
+		{
+			name: "merged although gh failed", want: core.MergeFinished{State: core.MergeDone, Method: "squash"},
+			calls: []call{state("OPEN"), {args: methods, out: all}, merge("squash", refused), state("MERGED")},
+		},
+		{name: "no method", wantErr: ErrNoMethod, calls: []call{state("OPEN"), {args: methods, out: `{}`}}},
+		{name: "methods not read", wantErr: refused, calls: []call{state("OPEN"), {args: methods, err: refused}}},
+		{name: "methods not JSON", wantErr: ErrBadResponse, calls: []call{state("OPEN"), {args: methods}}},
+		{name: "pull request not read", wantErr: refused, calls: []call{{args: state("").args, err: refused}}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := New(calls(t, tt.calls)).MergePullRequest(t.Context(), core.MergePullRequest{Issue: 7, Repo: "o/r", URL: testPR, Head: testHead})
+
+			require.ErrorIs(t, err, tt.wantErr)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestForge_DeleteBranch(t *testing.T) {
+	const (
+		view   = "pr view 40 --repo o/r --json state,headRefName,headRefOid,isCrossRepository"
+		read   = "api repos/o/r/git/ref/heads/feat/1%23a --jq .object.sha"
+		remove = "api --method DELETE repos/o/r/git/refs/heads/feat/1%23a"
+		merged = `{"state":"MERGED","headRefName":"feat/1#a","headRefOid":"abc"}`
+	)
+
+	broken := errors.New("gh broke")
+	notFound := errors.New("gh api failed (exit 1): gh: Not Found (HTTP 404)")
+
+	tests := []struct {
+		wantErr error
+		name    string
+		calls   []call
+	}{
+		{name: "deleted", calls: []call{{args: view, out: merged}, {args: read, out: "abc\n"}, {args: remove}}},
+		{name: "gone already", calls: []call{{args: view, out: merged}, {args: read, err: notFound}}},
+		{
+			name: "gone in the meantime",
+			calls: []call{
+				{args: view, out: merged}, {args: read, out: "abc\n"},
+				{args: remove, err: errors.New("gh: Reference does not exist (HTTP 422)")},
+			},
+		},
+		{name: "not merged", wantErr: ErrNotMerged, calls: []call{{args: view, out: `{"state":"OPEN","headRefName":"a","headRefOid":"abc"}`}}},
+		{
+			name: "a fork", wantErr: ErrFork,
+			calls: []call{{args: view, out: `{"state":"MERGED","headRefName":"main","headRefOid":"abc","isCrossRepository":true}`}},
+		},
+		{name: "new commits", wantErr: ErrBranchMoved, calls: []call{{args: view, out: merged}, {args: read, out: "def\n"}}},
+		{name: "no branch", wantErr: ErrBadResponse, calls: []call{{args: view, out: `{}`}}},
+		{name: "not JSON", wantErr: ErrBadResponse, calls: []call{{args: view}}},
+		{name: "not read", wantErr: broken, calls: []call{{args: view, err: broken}}},
+		{name: "branch not read", wantErr: broken, calls: []call{{args: view, out: merged}, {args: read, err: broken}}},
+		{name: "refused", wantErr: broken, calls: []call{{args: view, out: merged}, {args: read, out: "abc"}, {args: remove, err: broken}}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := New(calls(t, tt.calls)).DeleteBranch(t.Context(), core.DeleteBranch{Issue: 7, Repo: "o/r", URL: testPR})
+
+			require.ErrorIs(t, err, tt.wantErr)
+		})
+	}
+}
