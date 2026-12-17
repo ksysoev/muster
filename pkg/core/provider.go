@@ -111,7 +111,7 @@ func (e *RateLimitError) Error() string {
 func (e *RateLimitError) Unwrap() error { return e.Err }
 
 // LastLine returns the last line of err's message that is not blank, without surrounding white space and at most 200
-// runes long: what a provider said last is what tells why it failed. It returns "unknown error" when there is no such
+// runes long, cut at the front: what a provider said last is what tells why it failed. It returns "unknown error" when there is no such
 // line.
 func LastLine(err error) string {
 	if err == nil {
@@ -125,8 +125,9 @@ func LastLine(err error) string {
 			continue
 		}
 
+		// The provider's own words come last, after what muster put in front of them.
 		if runes := []rune(line); len(runes) > maxErrorLength {
-			line = string(runes[:maxErrorLength])
+			line = "…" + string(runes[len(runes)-maxErrorLength+1:])
 		}
 
 		return line

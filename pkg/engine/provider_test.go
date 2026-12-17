@@ -587,6 +587,16 @@ func TestListFailure(t *testing.T) {
 		{name: "single worker", err: single, want: nil},
 		{name: "list", err: list, want: list},
 		{name: "list and single worker", err: errors.Join(list, single), want: list},
+		{
+			name: "list with its cause",
+			err:  fmt.Errorf("%w: %w", core.ErrWorkersUnreadable, errors.New("claude: daemon not running")),
+			want: fmt.Errorf("%w: %w", core.ErrWorkersUnreadable, errors.New("claude: daemon not running")),
+		},
+		{
+			name: "list with its cause and single worker",
+			err:  errors.Join(fmt.Errorf("%w: %w", core.ErrWorkersUnreadable, errors.New("no daemon")), single),
+			want: fmt.Errorf("%w: %w", core.ErrWorkersUnreadable, errors.New("no daemon")),
+		},
 		{name: "single workers", err: errors.Join(single, single), want: nil},
 	}
 

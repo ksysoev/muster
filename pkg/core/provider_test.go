@@ -280,7 +280,12 @@ func TestLastLine(t *testing.T) {
 		{name: "wrapped", err: fmt.Errorf("read: %w", errors.New("x")), want: "read: x"},
 		{name: "blank", err: errors.New(" \n "), want: "unknown error"},
 		{name: "nil", want: "unknown error"},
-		{name: "long", err: errors.New(long), want: long[:400]},
+		{name: "long", err: errors.New(long), want: "…" + long[:398]},
+		{
+			name: "long keeps the end",
+			err:  errors.New(strings.Repeat("wrap: ", 40) + "gh: API rate limit exceeded"),
+			want: "…" + (strings.Repeat("wrap: ", 40) + "gh: API rate limit exceeded")[240+27-199:],
+		},
 	}
 
 	for _, tt := range tests {

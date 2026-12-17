@@ -98,19 +98,26 @@ func errorLine(err error, prefixes ...string) string {
 // listFailure returns the error in err that says that the runtime could not list the sessions, nil when there is none:
 // the other errors of a look at the workers are about single workers.
 func listFailure(err error) error {
-	if joined, ok := err.(interface{ Unwrap() []error }); ok {
-		for _, e := range joined.Unwrap() {
-			if found := listFailure(e); found != nil {
-				return found
-			}
-		}
-
+	if !errors.Is(err, core.ErrWorkersUnreadable) {
 		return nil
 	}
 
-	if errors.Is(err, core.ErrWorkersUnreadable) {
+	// errors.Join and fmt.Errorf with two %w both wrap a list. The error that wraps the sentinel itself is the one that
+	// says why the list failed.
+	joined, ok := err.(interface{ Unwrap() []error })
+	if !ok {
 		return err
 	}
 
-	return nil
+	for _, e := range joined.Unwrap() {
+		if e == core.ErrWorkersUnreadable { //nolint:errorlint,err113 // the sentinel itself, not an error that wraps it
+			return err
+		}
+
+		if found := listFailure(e); found != nil {
+			return found
+		}
+	}
+
+	return err
 }
