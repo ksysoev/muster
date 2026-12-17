@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,12 +23,18 @@ import (
 // ErrClosed is returned by a Log that has been closed.
 var ErrClosed = errors.New("event log is closed")
 
+// ErrBroken is wrapped by the error every Append returns once a failed write could not be undone. The file may end
+// in a partial line then, so writing more would make the log unloadable; reopening the log repairs it.
+var ErrBroken = errors.New("event log is broken")
+
 var _ core.Store = (*Log)(nil)
 
 // Log is the event log of one run, open for writing. It holds the run's lock until Close.
 // It implements core.Store and is safe for use by several goroutines.
 type Log struct {
-	clock  core.Clock
+	clock core.Clock
+	// broken is set when a failed write could not be undone; Append returns it from then on.
+	broken error
 	file   *os.File
 	lock   *os.File
 	path   string
@@ -43,8 +50,8 @@ type Log struct {
 // does; a truncated last line is cut off the file, and a last line that lacks only its newline gets one, so the
 // next event starts on a line of its own and continues the sequence.
 func Open(dir string, clock core.Clock) (*Log, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil { //nolint:gosec // G703: dir is the run directory muster chose (RunDir), not untrusted input
-		return nil, fmt.Errorf("failed to create run directory: %w", err)
+	if err := createDir(dir); err != nil {
+		return nil, err
 	}
 
 	lock, err := acquireLock(filepath.Join(dir, LockFile))
@@ -60,6 +67,41 @@ func Open(dir string, clock core.Clock) (*Log, error) {
 	}
 
 	return l, nil
+}
+
+// createDir creates dir and any missing parents, then syncs the parent of every directory it created, so that the
+// new entries survive a crash.
+func createDir(dir string) error {
+	missing := missingDirs(dir)
+
+	if err := os.MkdirAll(dir, 0o700); err != nil { //nolint:gosec // G703: dir is the run directory muster chose (RunDir), not untrusted input
+		return fmt.Errorf("failed to create run directory: %w", err)
+	}
+
+	for _, d := range missing {
+		if err := syncDir(filepath.Dir(d)); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// missingDirs returns dir and those of its parents that do not exist, from dir upwards.
+func missingDirs(dir string) []string {
+	var missing []string
+
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+		if _, err := os.Lstat(d); !errors.Is(err, fs.ErrNotExist) { //nolint:gosec // G703: d is the run directory muster chose (RunDir) or a parent of it
+			return missing
+		}
+
+		missing = append(missing, d)
+
+		if filepath.Dir(d) == d {
+			return missing
+		}
+	}
 }
 
 // openLog opens and repairs the log in dir once the lock is held.
@@ -125,7 +167,8 @@ func (l *Log) load(dir string) error {
 // Append records an event of type typ with payload, stamped with the next sequence number, SchemaVersion and the
 // clock's time in UTC. An empty payload is stored as {}; any other payload must be valid JSON and is stored
 // compacted. It writes the event as one line and syncs the file to disk before returning.
-// On error the file is cut back to its previous length and the sequence number is not used.
+// On error the file is cut back to its previous length and the sequence number is not used. If that cut fails too,
+// the Log is broken: this and every later Append return an error wrapping ErrBroken.
 func (l *Log) Append(ctx context.Context, typ core.EventType, payload json.RawMessage) (core.Event, error) {
 	if err := ctx.Err(); err != nil {
 		return core.Event{}, fmt.Errorf("failed to append event: %w", err)
@@ -140,6 +183,10 @@ func (l *Log) Append(ctx context.Context, typ core.EventType, payload json.RawMe
 
 	if l.file == nil {
 		return core.Event{}, ErrClosed
+	}
+
+	if l.broken != nil {
+		return core.Event{}, fmt.Errorf("failed to append event: %w", l.broken)
 	}
 
 	if len(payload) == 0 {
@@ -181,7 +228,8 @@ func (l *Log) Append(ctx context.Context, typ core.EventType, payload json.RawMe
 	return e, nil
 }
 
-// write appends line to the file and syncs it. On error it cuts the file back to its previous size.
+// write appends line to the file and syncs it. On error it cuts the file back to its previous size; if that fails
+// too, it marks the Log broken.
 func (l *Log) write(line []byte) error {
 	_, err := l.file.Write(line)
 	if err == nil {
@@ -190,7 +238,9 @@ func (l *Log) write(line []byte) error {
 
 	if err != nil {
 		if terr := l.file.Truncate(l.size); terr != nil {
-			return fmt.Errorf("failed to write event: %w (and failed to undo the partial write: %w)", err, terr)
+			l.broken = fmt.Errorf("%w: failed to undo a failed write: %w", ErrBroken, terr)
+
+			return fmt.Errorf("failed to write event: %w (%w)", err, l.broken)
 		}
 
 		return fmt.Errorf("failed to write event: %w", err)
@@ -246,16 +296,16 @@ func (l *Log) Close() error {
 
 // syncDir syncs the directory dir, making a newly created entry in it durable.
 func syncDir(dir string) error {
-	d, err := os.Open(dir) //nolint:gosec // dir is the run directory
+	d, err := os.Open(dir) //nolint:gosec // dir is the run directory or one of its parents
 	if err != nil {
-		return fmt.Errorf("failed to open run directory: %w", err)
+		return fmt.Errorf("failed to open directory %s: %w", dir, err)
 	}
 
 	err = d.Sync()
 	cerr := d.Close()
 
 	if err = errors.Join(err, cerr); err != nil {
-		return fmt.Errorf("failed to sync run directory: %w", err)
+		return fmt.Errorf("failed to sync directory %s: %w", dir, err)
 	}
 
 	return nil

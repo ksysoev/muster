@@ -226,6 +226,58 @@ func TestLog_Closed(t *testing.T) {
 	require.ErrorIs(t, err, ErrClosed)
 }
 
+// TestLog_BrokenAfterFailedUndo makes a write and the undo of it fail, by swapping in a closed file, and checks that
+// the Log refuses every later Append instead of reusing the sequence number, and that reopening repairs it.
+func TestLog_BrokenAfterFailedUndo(t *testing.T) {
+	dir := t.TempDir()
+	l := mustOpen(t, dir)
+	first := appendEvent(t, l, core.EventRunStarted, `{}`)
+
+	closed, err := os.Create(filepath.Join(t.TempDir(), "closed"))
+	require.NoError(t, err)
+	require.NoError(t, closed.Close())
+
+	good := l.file
+	l.file = closed
+
+	_, err = l.Append(context.Background(), "x", nil)
+	require.ErrorIs(t, err, ErrBroken)
+
+	// The file works again, but the Log does not know what the failed write left behind.
+	l.file = good
+
+	_, err = l.Append(context.Background(), "x", nil)
+	require.ErrorIs(t, err, ErrBroken)
+
+	events, err := l.ReadFrom(context.Background(), 0)
+	require.NoError(t, err)
+	assert.Equal(t, []core.Event{first}, events)
+
+	loaded, err := Load(filepath.Join(dir, LogFile))
+	require.NoError(t, err)
+	assert.Equal(t, []core.Event{first}, loaded)
+
+	require.NoError(t, l.Close())
+
+	l = mustOpen(t, dir)
+	e := appendEvent(t, l, core.EventRunFinished, `{}`)
+	assert.Equal(t, uint64(2), e.Seq)
+}
+
+func TestOpen_CreatesMissingParents(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "muster", "run")
+
+	assert.Equal(t, []string{dir, filepath.Join(base, "muster")}, missingDirs(dir))
+	assert.Empty(t, missingDirs(base))
+
+	l := mustOpen(t, dir)
+	appendEvent(t, l, core.EventRunStarted, `{}`)
+
+	assert.Empty(t, missingDirs(dir))
+	assert.FileExists(t, filepath.Join(dir, LogFile))
+}
+
 func TestLog_ConcurrentAppends(t *testing.T) {
 	dir := t.TempDir()
 	l := mustOpen(t, dir)
@@ -444,10 +496,28 @@ func TestOpen_SecondWriterFails(t *testing.T) {
 	assert.Equal(t, uint64(2), e.Seq)
 }
 
-func TestLockedError_UnknownPID(t *testing.T) {
-	err := &LockedError{Path: "/x/lock"}
+func TestLockedError(t *testing.T) {
+	tests := []struct {
+		name string
+		want string
+		pid  int
+	}{
+		{name: "known pid", pid: 42, want: "run is in use by another muster process (pid 42, lock /x/lock)"},
+		{name: "unknown pid", pid: 0, want: "run is in use by another muster process (pid unknown, lock /x/lock)"},
+	}
 
-	assert.EqualError(t, err, "run is in use by another muster process (pid unknown, lock /x/lock)")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.EqualError(t, newLockedError("/x/lock", tt.pid), tt.want)
+		})
+	}
+}
+
+func TestLineError(t *testing.T) {
+	err := newLineError("/x/events.jsonl", 3, ErrSequence)
+
+	assert.EqualError(t, err, "/x/events.jsonl line 3: sequence gap")
+	assert.ErrorIs(t, err, ErrSequence)
 }
 
 // TestOpen_LockedByOtherProcess starts a copy of the test binary that holds the lock and checks that Open names

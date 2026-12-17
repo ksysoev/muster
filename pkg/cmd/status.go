@@ -95,8 +95,12 @@ func statusRepo(ctx context.Context, args []string) (string, error) {
 }
 
 // parseRemoteURL returns "owner/repo" for a GitHub remote URL: https://github.com/owner/repo(.git),
-// git@github.com:owner/repo(.git) or ssh://git@github.com/owner/repo(.git). It returns an error for anything else.
+// git@github.com:owner/repo(.git) or ssh://git@github.com/owner/repo(.git). It returns an error for anything else,
+// such as an SSH host alias, telling the user to name the repository instead. Credentials in the URL never appear
+// in an error.
 func parseRemoteURL(s string) (string, error) {
+	s = stripUserinfo(s)
+
 	var (
 		repo string
 		err  error
@@ -108,21 +112,57 @@ func parseRemoteURL(s string) (string, error) {
 	case strings.HasPrefix(s, "ssh://"):
 		u, perr := url.Parse(s)
 		if perr != nil || !strings.EqualFold(u.Hostname(), "github.com") {
-			return "", fmt.Errorf("origin remote %q is not a GitHub repository", s)
+			return "", notGitHubRemoteError(s, nil)
 		}
 
 		repo, err = parseRepo(strings.Trim(u.Path, "/"))
 	case strings.Contains(s, "://"):
 		repo, err = parseRepo(s)
 	default:
-		return "", fmt.Errorf("origin remote %q is not a GitHub repository", s)
+		return "", notGitHubRemoteError(s, nil)
 	}
 
 	if err != nil {
-		return "", fmt.Errorf("origin remote %q is not a GitHub repository: %w", s, err)
+		return "", notGitHubRemoteError(s, err)
 	}
 
 	return repo, nil
+}
+
+// notGitHubRemoteError returns the error for an origin remote s that is not a GitHub repository URL muster
+// understands, wrapping err when there is one.
+func notGitHubRemoteError(s string, err error) error {
+	const hint = "pass the repository as owner/repo"
+
+	if err != nil {
+		return fmt.Errorf("origin remote %q is not a GitHub repository URL (%s): %w", s, hint, err)
+	}
+
+	return fmt.Errorf("origin remote %q is not a GitHub repository URL (%s)", s, hint)
+}
+
+// stripUserinfo removes the user name and password, which may hold an access token, from a URL of the form
+// scheme://user:password@host/path. Other strings, scp-like "git@host:path" included, are returned unchanged.
+func stripUserinfo(s string) string {
+	i := strings.Index(s, "://")
+	if i < 0 {
+		return s
+	}
+
+	start := i + len("://")
+	rest := s[start:]
+
+	authority := rest
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		authority = rest[:end]
+	}
+
+	at := strings.LastIndex(authority, "@")
+	if at < 0 {
+		return s
+	}
+
+	return s[:start] + rest[at+1:]
 }
 
 // replay reduces events in order from the zero state and returns the final state. Commands are ignored: status

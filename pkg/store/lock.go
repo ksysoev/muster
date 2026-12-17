@@ -15,6 +15,11 @@ type LockedError struct {
 	PID int
 }
 
+// newLockedError returns a *LockedError for the lock file at path held by the process pid (0 if unknown).
+func newLockedError(path string, pid int) *LockedError {
+	return &LockedError{Path: path, PID: pid}
+}
+
 // Error returns the message, naming the owner process and the lock file.
 func (e *LockedError) Error() string {
 	owner := "unknown"

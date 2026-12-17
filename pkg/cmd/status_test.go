@@ -315,6 +315,54 @@ func TestParseRemoteURL(t *testing.T) {
 	}
 }
 
+func TestParseRemoteURL_Errors(t *testing.T) {
+	tests := []struct {
+		name    string
+		in      string
+		secrets []string
+	}{
+		{name: "ssh host alias", in: "gh-work:ksysoev/muster.git"},
+		{name: "token in https URL", in: "https://ghp_secret123@gitlab.com/ksysoev/muster.git", secrets: []string{"ghp_secret123"}},
+		{name: "user and password", in: "https://user:hunter2@github.com/ksysoev", secrets: []string{"user", "hunter2"}}, //nolint:gosec // G101: fake credentials, the test checks they are removed
+		{name: "ssh with password", in: "ssh://git:hunter2@gitlab.com/ksysoev/muster.git", secrets: []string{"hunter2"}}, //nolint:gosec // G101: fake credentials, the test checks they are removed
+		{name: "bad URL with token", in: "https://tok%zz@github.com/x", secrets: []string{"tok%zz"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := parseRemoteURL(tt.in)
+			require.Error(t, err)
+
+			assert.Contains(t, err.Error(), "pass the repository as owner/repo")
+
+			for _, secret := range tt.secrets {
+				assert.NotContains(t, err.Error(), secret)
+			}
+		})
+	}
+}
+
+func TestStripUserinfo(t *testing.T) {
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{in: "https://github.com/o/r.git", want: "https://github.com/o/r.git"},
+		{in: "https://tok@github.com/o/r.git", want: "https://github.com/o/r.git"},
+		{in: "https://u:p@ss@github.com/o/r", want: "https://github.com/o/r"},
+		{in: "ssh://git@github.com:22/o/r.git", want: "ssh://github.com:22/o/r.git"},
+		{in: "https://github.com/o/r@v1", want: "https://github.com/o/r@v1"},
+		{in: "https://u:p@github.com", want: "https://github.com"}, //nolint:gosec // G101: fake credentials, the test checks they are removed
+		{in: "git@github.com:o/r.git", want: "git@github.com:o/r.git"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			assert.Equal(t, tt.want, stripUserinfo(tt.in))
+		})
+	}
+}
+
 func TestStatus_HelpDocumentsOptions(t *testing.T) {
 	out, err := statusCmd(t, "--help")
 

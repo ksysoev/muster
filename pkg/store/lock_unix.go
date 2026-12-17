@@ -26,7 +26,7 @@ func acquireLock(path string) (*os.File, error) {
 		_ = f.Close()
 
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, &LockedError{Path: path, PID: pid}
+			return nil, newLockedError(path, pid)
 		}
 
 		return nil, fmt.Errorf("failed to lock %s: %w", path, err)

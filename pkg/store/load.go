@@ -34,6 +34,11 @@ type LineError struct {
 	Line int
 }
 
+// newLineError returns a *LineError for line (1-based) of the log file at path, with err saying what is wrong.
+func newLineError(path string, line int, err error) *LineError {
+	return &LineError{Err: err, Path: path, Line: line}
+}
+
 // Error returns the message, naming the file and the line.
 func (e *LineError) Error() string {
 	return fmt.Sprintf("%s line %d: %v", e.Path, e.Line, e.Err)
@@ -109,7 +114,7 @@ func parse(r io.Reader, path string) (parsed, error) {
 
 		e, err := decodeLine(bytes.TrimSuffix(b, []byte("\n")), uint64(len(p.events))+1)
 		if err != nil {
-			return parsed{}, &LineError{Path: path, Line: line, Err: err}
+			return parsed{}, newLineError(path, line, err)
 		}
 
 		p.events = append(p.events, e)
