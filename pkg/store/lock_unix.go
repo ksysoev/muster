@@ -5,15 +5,17 @@ package store
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"syscall"
 )
 
-// acquireLock opens the lock file at path, creating it if needed, and takes an exclusive flock on it without
+// acquireLock opens the lock file at path, creating it if needed, and takes an exclusive lock on it without
 // waiting. On success it writes this process's ID into the file and returns it open; closing it releases the lock.
 // If another open file holds the lock it returns a *LockedError naming the owner's PID.
 //
-// flock locks belong to the open file, so a second Open in the same process conflicts too, and the kernel releases
+// The lock belongs to the open file, so a second Open in the same process conflicts too, and the kernel releases
 // the lock when the process dies.
 func acquireLock(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // path is inside the run directory
@@ -21,7 +23,7 @@ func acquireLock(path string) (*os.File, error) {
 		return nil, fmt.Errorf("failed to open lock file: %w", err)
 	}
 
-	if err := flock(f); err != nil {
+	if err := withFD(f, tryLock); err != nil {
 		pid := readPID(f)
 		_ = f.Close()
 
@@ -41,21 +43,48 @@ func acquireLock(path string) (*os.File, error) {
 	return f, nil
 }
 
-// flock takes an exclusive, non-blocking flock on f.
-func flock(f *os.File) error {
+// InUse reports whether a writer, in this or another process, holds the lock of the run directory dir. A directory
+// without a lock file is not in use.
+//
+// It asks the kernel who holds the lock and never takes the lock itself, so it cannot make an Open fail. The answer
+// may be out of date by the time InUse returns.
+func InUse(dir string) (bool, error) {
+	path := filepath.Join(dir, LockFile)
+
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, fmt.Errorf("failed to open lock file: %w", err)
+	}
+
+	defer func() { _ = f.Close() }()
+
+	// The query names the lock a writer would want; the kernel answers with a lock in its way, or with F_UNLCK.
+	query := syscall.Flock_t{Type: syscall.F_WRLCK}
+
+	err = withFD(f, func(fd uintptr) error { return syscall.FcntlFlock(fd, getLockCmd, &query) })
+	if err != nil {
+		return false, fmt.Errorf("failed to check the lock %s: %w", path, err)
+	}
+
+	return query.Type != syscall.F_UNLCK, nil
+}
+
+// withFD calls fn with the file descriptor of f and returns its error.
+func withFD(f *os.File, fn func(fd uintptr) error) error {
 	conn, err := f.SyscallConn()
 	if err != nil {
 		return fmt.Errorf("failed to access lock file: %w", err)
 	}
 
-	var lockErr error
+	var fnErr error
 
-	err = conn.Control(func(fd uintptr) {
-		lockErr = syscall.Flock(int(fd), syscall.LOCK_EX|syscall.LOCK_NB)
-	})
-	if err != nil {
+	if err := conn.Control(func(fd uintptr) { fnErr = fn(fd) }); err != nil {
 		return fmt.Errorf("failed to access lock file: %w", err)
 	}
 
-	return lockErr
+	return fnErr
 }

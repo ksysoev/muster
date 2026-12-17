@@ -100,7 +100,7 @@ func TestRunAndStatus_SameRun(t *testing.T) {
 			out, err := statusCmd(t, args...)
 			require.NoError(t, err)
 			assert.Contains(t, out, "repo: o/r\n")
-			assert.Contains(t, out, "status: running\n")
+			assert.Contains(t, out, "status: stopped without finishing")
 
 			if tt.wantGH {
 				assert.FileExists(t, calls)
@@ -162,7 +162,7 @@ func TestStatus_NumericTitleWithoutGitHub(t *testing.T) {
 	out, err := statusCmd(t, "o/r", "--milestone", "2026")
 	require.NoError(t, err)
 	assert.Contains(t, out, "scope: milestone \"2026\"\n")
-	assert.Contains(t, out, "status: running\n")
+	assert.Contains(t, out, "status: stopped without finishing")
 
 	_, err = statusCmd(t, "o/r", "--milestone", "2027")
 	require.ErrorContains(t, err, "error connecting to api.github.com")
