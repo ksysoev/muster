@@ -532,6 +532,11 @@ func (e *Engine) observeBacklog(ctx context.Context) error {
 		}
 
 		for _, change := range core.BacklogChanges(&e.state) {
+			// The last look did not find the worker, and the next one tells whether it ended.
+			if change.Worker != "" && e.ended[change.Issue] {
+				continue
+			}
+
 			if err := e.record(ctx, core.EventIssueChanged, change); err != nil {
 				return err
 			}
@@ -553,7 +558,10 @@ func (e *Engine) observeBacklog(ctx context.Context) error {
 
 	e.backlogFailures++
 
-	if !e.watching() && (!e.state.Backlog.Observed || e.backlogFailures >= maxBacklogFailures) {
+	// A run that waited for new work had read the backlog, if perhaps in an earlier process.
+	unread := !e.state.Backlog.Observed && e.state.Idle == nil
+
+	if !e.watching() && (unread || e.backlogFailures >= maxBacklogFailures) {
 		return err
 	}
 

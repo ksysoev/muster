@@ -167,5 +167,9 @@ func TestIdleOver(t *testing.T) {
 	assert.False(t, IdleOver(&s, s.Idle.Until.Add(-time.Second)))
 	assert.True(t, IdleOver(&s, s.Idle.Until))
 	assert.False(t, IdleOver(&none, finishTime))
+
+	starting := waiting(false)
+	starting.Workers = map[int]Worker{1: {Issue: 1, Phase: PhaseStarting}}
+	assert.False(t, IdleOver(&starting, starting.Idle.Until), "new work is about to begin")
 	assert.False(t, IdleOver(&expired, expired.Idle.Until), "that is recorded already")
 }

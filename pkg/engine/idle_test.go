@@ -341,3 +341,71 @@ func TestEngine_Run_IdleExitResumed(t *testing.T) {
 		})
 	}
 }
+
+// An outage in a resumed run that waits is put up with like in one that was not interrupted.
+func TestEngine_Run_IdleExitResumedOffline(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	w := newWatched()
+	w.then[3] = cancel
+	s := store.NewMemory(w)
+
+	require.NoError(t, w.watch(ctx, s, 30))
+
+	w.onBacklog = func(read int) error {
+		if read < 12 {
+			return errors.New("no network")
+		}
+
+		return nil
+	}
+
+	require.NoError(t, w.watch(t.Context(), s, 30))
+	assert.Equal(t, []string{"5: idle until 35", "15: interrupted", "35: expired", "60: done"}, story(t, s))
+}
+
+// The time does not run out while it is not known whether a worker was started.
+func TestEngine_Run_IdleExitWhileStarting(t *testing.T) {
+	w := newWatched()
+	w.then[2] = func() { w.opens(1); w.unknown = 1 }
+
+	tries := 0
+	w.find = func(int) (bool, error) {
+		tries++
+		if tries < 4 {
+			return false, errors.New("no list")
+		}
+
+		return true, nil
+	}
+
+	s := store.NewMemory(w)
+
+	require.NoError(t, w.watch(t.Context(), s, 10))
+	assert.Equal(t, []string{
+		"5: idle until 15", "10: new #1 ready", "25: started #1", "35: finished #1", "40: idle until 50", "50: expired", "55: done",
+	}, story(t, s))
+}
+
+// A worker that the last look did not find is not said to keep running.
+func TestEngine_Run_GoneWithItsSession(t *testing.T) {
+	w := newWatched(1)
+	w.then[2] = func() { delete(w.blockers, 1) }
+
+	s := store.NewMemory(w)
+	engine := w.config(s)
+	engine.Tracker, engine.Clock, engine.Runtime = w, w, lost{w.world}
+
+	require.NoError(t, New(engine).Run(t.Context(), testConfig()))
+	assert.Equal(t, []string{"5: started #1", "15: done"}, story(t, s))
+}
+
+// lost is a world in which every session is gone at the first look.
+type lost struct{ *world }
+
+func (w lost) ObserveWorkers(ctx context.Context, workers []core.Worker) ([]core.Observation, error) {
+	clear(w.looks)
+
+	return w.world.ObserveWorkers(ctx, workers)
+}
