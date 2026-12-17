@@ -40,6 +40,14 @@ func observedState() State {
 	}}
 }
 
+// readingState is observedState in the middle of a new read that has observed issues 1 and 2 again.
+func readingState() State {
+	s := observedState()
+	s.Backlog.Pending = []int{1, 2}
+
+	return s
+}
+
 func TestReduce(t *testing.T) {
 	rounds := 2
 
@@ -127,7 +135,7 @@ func TestReduce(t *testing.T) {
 				Milestone: &Milestone{Title: "v1", DueOn: &dueTime}, OpenSubIssues: 2,
 				BlockedBy:  []IssueRef{{Repo: "o/r", Number: 6, Open: true}},
 				ClosingPRs: []PullRef{{Number: 9}},
-			}}}},
+			}}, Pending: []int{7}}},
 		},
 		{
 			name:  "task observed again replaces the facts",
@@ -136,8 +144,14 @@ func TestReduce(t *testing.T) {
 			want: State{Backlog: Backlog{
 				Repo: "o/r", Viewer: "me", OpenIssues: []int{1, 2, 3}, Scope: []int{1, 2},
 				Tasks:      map[int]TaskObserved{1: {Number: 1, Title: "One, renamed"}, 2: {Number: 2, Title: "Two"}},
-				ObservedAt: startTime, Observed: true,
+				ObservedAt: startTime, Observed: true, Pending: []int{1},
 			}},
+		},
+		{
+			name:  "task observed twice in one read is pending once",
+			in:    readingState(),
+			event: event(4, EventTaskObserved, finishTime, `{"number":1,"title":"One"}`),
+			want:  readingState(),
 		},
 		{
 			name:    "task observed with no number",
@@ -153,7 +167,7 @@ func TestReduce(t *testing.T) {
 			name: "backlog observed",
 			in: State{Backlog: Backlog{Tasks: map[int]TaskObserved{
 				1: {Number: 1, Title: "One"}, 2: {Number: 2, Title: "Two"},
-			}}},
+			}, Pending: []int{2, 1}}},
 			event: event(3, EventBacklogObserved, startTime,
 				`{"repo":"o/r","milestone":"v1","viewer":"me","open_issues":[1,2,3],"tasks":[1,2]}`),
 			want: State{Backlog: Backlog{
@@ -164,7 +178,7 @@ func TestReduce(t *testing.T) {
 		},
 		{
 			name: "backlog observed drops issues out of scope",
-			in:   observedState(),
+			in:   readingState(),
 			event: event(4, EventBacklogObserved, finishTime,
 				`{"repo":"o/r","viewer":"me","open_issues":[2,3],"tasks":[2]}`),
 			want: State{Backlog: Backlog{
@@ -185,9 +199,15 @@ func TestReduce(t *testing.T) {
 		},
 		{
 			name:    "backlog observed names a task not observed",
-			in:      observedState(),
+			in:      readingState(),
 			event:   event(4, EventBacklogObserved, finishTime, `{"repo":"o/r","tasks":[1,5]}`),
-			wantErr: "backlog_observed (seq 4): task #5 not observed",
+			wantErr: "backlog_observed (seq 4): task #5 not observed in this read",
+		},
+		{
+			name:    "backlog observed names a task from an earlier read only",
+			in:      observedState(),
+			event:   event(4, EventBacklogObserved, finishTime, `{"repo":"o/r","tasks":[1]}`),
+			wantErr: "backlog_observed (seq 4): task #1 not observed in this read",
 		},
 		{
 			name:    "backlog observed with bad payload",
@@ -243,8 +263,8 @@ func TestReduce_DoesNotModifyInputBacklog(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			in := observedState()
-			before := observedState()
+			in := readingState()
+			before := readingState()
 
 			out, _, err := Reduce(in, tt.event)
 

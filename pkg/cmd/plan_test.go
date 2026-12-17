@@ -174,6 +174,47 @@ func TestRunPlan_TrackerError(t *testing.T) {
 	}
 }
 
+func TestCleanText(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "plain", in: "muster plan: read the backlog", want: "muster plan: read the backlog"},
+		{name: "tabs and line breaks", in: "a\tb\nc\r\nd e", want: "a b c  d e"},
+		{name: "ANSI color", in: "\x1b[31mred\x1b[0m", want: "[31mred[0m"},
+		{name: "OSC title and bell", in: "\x1b]0;pwned\x07title", want: "]0;pwnedtitle"},
+		{name: "C1 control", in: "a\u009bb", want: "ab"},
+		{name: "unicode kept", in: "Won’t fix — café", want: "Won’t fix — café"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, cleanText(tt.in))
+		})
+	}
+}
+
+func TestRunPlan_CleansGitHubText(t *testing.T) {
+	tracker := core.NewMockTracker(t)
+	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "").Return(core.BacklogRead{
+		Tasks: []core.TaskObserved{
+			{Number: 1, Title: "Evil\x1b]0;pwned\x07\ttitle\nsecond line"},
+			{Number: 2, Title: "Taken", Assignees: []string{"al\x1b[2Jice"}},
+		},
+		Backlog: core.BacklogObserved{Repo: "o/r", Viewer: "me", OpenIssues: []int{1, 2}, Tasks: []int{1, 2}},
+	}, nil)
+
+	var out bytes.Buffer
+
+	require.NoError(t, runPlan(context.Background(), &out, tracker, &fixedClock{}, "o/r", "", 1))
+
+	assert.NotContains(t, out.String(), "\x1b")
+	assert.NotContains(t, out.String(), "\x07")
+	assert.Contains(t, out.String(), "  #1  Evil]0;pwned title second line\n")
+	assert.Contains(t, out.String(), "  #2  assigned  al[2Jice  Taken\n")
+}
+
 func TestRunPlan_InvalidObservation(t *testing.T) {
 	tracker := core.NewMockTracker(t)
 	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "").Return(core.BacklogRead{

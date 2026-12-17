@@ -8,6 +8,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -109,7 +110,7 @@ func printPlan(w io.Writer, backlog *core.Backlog, queue []core.QueueItem, paral
 		scope = fmt.Sprintf("milestone %q", backlog.Milestone)
 	}
 
-	_, _ = fmt.Fprintf(w, "repo: %s\n", backlog.Repo)
+	_, _ = fmt.Fprintf(w, "repo: %s\n", cleanText(backlog.Repo))
 	_, _ = fmt.Fprintf(w, "scope: %s\n", scope)
 
 	if len(queue) == 0 {
@@ -201,15 +202,37 @@ func printSection(w io.Writer, title string, items []core.QueueItem, row func(*c
 	printRows(w, items, row)
 }
 
-// printRows writes one indented row per item to w, with the cells of row aligned in columns.
+// printRows writes one indented row per item to w, with the cells of row aligned in columns. Every cell is passed
+// through cleanText, since titles, labels and logins come from GitHub.
 func printRows(w io.Writer, items []core.QueueItem, row func(*core.QueueItem) []string) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 
 	for i := range items {
-		_, _ = fmt.Fprintln(tw, "  "+strings.Join(row(&items[i]), "\t"))
+		cells := row(&items[i])
+		for j := range cells {
+			cells[j] = cleanText(cells[j])
+		}
+
+		_, _ = fmt.Fprintln(tw, "  "+strings.Join(cells, "\t"))
 	}
 
 	_ = tw.Flush()
+}
+
+// cleanText makes text from GitHub safe to print on one line of a terminal: tabs, line breaks and other white space
+// become a space, and other control characters, such as the escape that starts a terminal escape sequence, are
+// dropped.
+func cleanText(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return ' '
+		case unicode.IsControl(r):
+			return -1
+		default:
+			return r
+		}
+	}, s)
 }
 
 // issueRef returns "#n".

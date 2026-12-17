@@ -28,6 +28,9 @@ type Backlog struct {
 	OpenIssues []int `json:"open_issues,omitempty"`
 	// Scope are the numbers of the issues in scope, as listed by the last backlog_observed event.
 	Scope []int `json:"scope,omitempty"`
+	// Pending are the numbers of the issues observed by task_observed events since the last backlog_observed event:
+	// the read in progress. A backlog_observed event may only name these, and empties the list.
+	Pending []int `json:"pending,omitempty"`
 	// Observed is true once a backlog_observed event has been reduced.
 	Observed bool `json:"observed"`
 }

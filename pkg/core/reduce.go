@@ -105,12 +105,17 @@ func applyTaskObserved(backlog *Backlog, e *Event) error {
 	tasks[p.Number] = p
 	backlog.Tasks = tasks
 
+	if !slices.Contains(backlog.Pending, p.Number) {
+		backlog.Pending = append(slices.Clone(backlog.Pending), p.Number)
+	}
+
 	return nil
 }
 
 // applyBacklogObserved closes a read of the backlog: it records the read's scope and keeps only the facts of the
 // issues in it, so issues that were closed or left the scope drop out. Every issue in scope must have been
-// observed.
+// observed by a task_observed event of this read, that is since the previous backlog_observed event: facts left
+// over from an earlier read do not count.
 func applyBacklogObserved(backlog *Backlog, e *Event) error {
 	var p BacklogObserved
 	if err := decodePayload(e, &p); err != nil {
@@ -121,12 +126,14 @@ func applyBacklogObserved(backlog *Backlog, e *Event) error {
 
 	for _, n := range p.Tasks {
 		t, ok := backlog.Tasks[n]
-		if !ok {
-			return invalidEvent(e, fmt.Sprintf("task #%d not observed", n))
+		if !ok || !slices.Contains(backlog.Pending, n) {
+			return invalidEvent(e, fmt.Sprintf("task #%d not observed in this read", n))
 		}
 
 		tasks[n] = t
 	}
+
+	backlog.Pending = nil
 
 	backlog.Repo = p.Repo
 	backlog.Milestone = p.Milestone
