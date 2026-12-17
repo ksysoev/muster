@@ -48,10 +48,12 @@ func writeConfig(t *testing.T, name, data string) string {
 }
 
 func TestRun_Defaults(t *testing.T) {
+	originRepo(t, "git@github.com:Owner/Repo.git")
+
 	out, err := runCmd(t)
 
 	require.NoError(t, err)
-	assert.Contains(t, out, "repo: (repository of the current directory)\n")
+	assert.Contains(t, out, "repo: Owner/Repo\n")
 	assert.Contains(t, out, "milestone: (none)\n")
 	assert.Contains(t, out, "parallel: 1\n")
 	assert.Contains(t, out, "rounds: (chosen by the worker)\n")
@@ -114,6 +116,8 @@ func TestRun_Validation(t *testing.T) {
 		{name: "bad repo", args: []string{"nonsense"}, wantErr: "must be owner/repo or a GitHub URL"},
 	}
 
+	originRepo(t, "git@github.com:o/r.git")
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := runCmd(t, tt.args...)
@@ -172,6 +176,8 @@ func TestParseRepo(t *testing.T) {
 }
 
 func TestRun_Precedence(t *testing.T) {
+	originRepo(t, "git@github.com:o/r.git")
+
 	file := writeConfig(t, "c.yaml", "parallel: 2\nupdate_every: 20\nidle_exit: 30\nnotify_command: notify-send\n")
 
 	// default < file
@@ -203,16 +209,16 @@ func TestRun_EnvOnly(t *testing.T) {
 	t.Setenv("MUSTER_PERMISSION_MODE", "manual")
 	t.Setenv("MUSTER_NO_MERGE", "true")
 	t.Setenv("MUSTER_ROUNDS", "3")
-	t.Setenv("MUSTER_MILESTONE", "7")
+	t.Setenv("MUSTER_MILESTONE", "v7")
 	t.Setenv("MUSTER_NOTIFY_COMMAND", "say")
 
-	out, err := runCmd(t)
+	out, err := runCmd(t, "o/r")
 
 	require.NoError(t, err)
 	assert.Contains(t, out, "permission_mode: manual\n")
 	assert.Contains(t, out, "no_merge: true\n")
 	assert.Contains(t, out, "rounds: 3\n")
-	assert.Contains(t, out, "milestone: 7\n")
+	assert.Contains(t, out, "milestone: v7\n")
 	assert.Contains(t, out, "notify_command: (set)\n")
 }
 
@@ -243,7 +249,7 @@ func TestRun_ValidatesEveryLayer(t *testing.T) {
 }
 
 func TestRun_JSONConfig(t *testing.T) {
-	out, err := runCmd(t, "--config", writeConfig(t, "c.json", `{"parallel": 5, "no_merge": true, "rounds": 2}`))
+	out, err := runCmd(t, "o/r", "--config", writeConfig(t, "c.json", `{"parallel": 5, "no_merge": true, "rounds": 2}`))
 
 	require.NoError(t, err)
 	assert.Contains(t, out, "parallel: 5\n")
@@ -264,7 +270,7 @@ func TestRun_UnknownConfigKeyWarns(t *testing.T) {
 	cmd := newRunCommand(&cmdFlags{})
 	file := writeConfig(t, "c.yaml", "unknown_key: 2\nparallel: 2\n")
 
-	cfg, err := loadRunConfig(file, cmd.Flags(), nil)
+	cfg, err := loadRunConfig(t.Context(), nil, file, cmd.Flags(), []string{"o/r"})
 
 	require.NoError(t, err)
 	assert.Equal(t, 2, cfg.Parallel)
@@ -297,6 +303,8 @@ func TestRun_HelpDocumentsOptions(t *testing.T) {
 }
 
 func TestRun_PrecedenceCases(t *testing.T) {
+	originRepo(t, "git@github.com:o/r.git")
+
 	file := writeConfig(t, "c.yaml", "parallel: 2\npermission_mode: manual\nno_merge: true\n")
 
 	t.Run("flag over file", func(t *testing.T) {

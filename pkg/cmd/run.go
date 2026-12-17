@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,6 +14,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
+
+	"github.com/ksysoev/muster/pkg/tracker/github"
 )
 
 const (
@@ -54,9 +57,9 @@ var repoNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 type runConfig struct {
 	// Rounds is the number of review rounds per issue, or nil to let the worker choose.
 	Rounds *int
-	// Repo is "owner/repo", or empty when the repository of the current directory is to be used.
+	// Repo is "owner/repo".
 	Repo string
-	// Milestone is a milestone title or number, or empty for no milestone filter.
+	// Milestone is a milestone title, or empty for no milestone filter. With Repo it is the run's runKey.
 	Milestone      string
 	PermissionMode string
 	// NotifyCommand is the command run with a message when something needs the user. Empty means none.
@@ -73,7 +76,9 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 		Use:   "run [owner/repo|URL]",
 		Short: "Work through a repository's backlog",
 		Long: "Work through a repository's backlog.\n\n" +
-			"The repository is given as owner/repo or a GitHub URL. Without one, the repository of the current directory is used.\n\n" +
+			"The repository is given as owner/repo or a GitHub URL. Without one, the origin remote of the current\n" +
+			"directory is used. A run is identified by its repository and milestone; a milestone given by number is looked\n" +
+			"up on GitHub through gh, so its number and its title name the same run.\n\n" +
 			"Every option can also be set in the config file (--config, keys in snake_case such as update_every)\n" +
 			"and in the environment (MUSTER_ plus the upper-cased key, such as MUSTER_UPDATE_EVERY).\n" +
 			"Precedence: flag, environment, config file, default. The config file also holds notify_command,\n" +
@@ -86,7 +91,7 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 				return err
 			}
 
-			cfg, err := loadRunConfig(flags.ConfigPath, cmd.Flags(), args)
+			cfg, err := loadRunConfig(cmd.Context(), github.New(github.ExecRunner{}), flags.ConfigPath, cmd.Flags(), args)
 			if err != nil {
 				return err
 			}
@@ -120,16 +125,31 @@ func flagName(key string) string {
 
 // loadRunConfig resolves the settings of "muster run" from flags, environment, the config file at configPath
 // (skipped when empty) and defaults, in that order of precedence, and validates them.
-// args holds the positional arguments; at most one is expected, the repository.
+// args holds the positional arguments; at most one is expected, the repository. The repository and the milestone are
+// resolved by resolveRunKey, with titler, once every other setting is valid.
 // Unknown keys in the config file are logged as warnings.
-// It returns an error if the file cannot be read or a setting is invalid.
-func loadRunConfig(configPath string, flagSet *pflag.FlagSet, args []string) (*runConfig, error) {
+// It returns an error if the file cannot be read, a setting is invalid or the repository or milestone is not found.
+func loadRunConfig(ctx context.Context, titler milestoneTitler, configPath string, flagSet *pflag.FlagSet,
+	args []string,
+) (*runConfig, error) {
 	v, err := loadSettings(configPath, flagSet)
 	if err != nil {
 		return nil, err
 	}
 
-	return buildRunConfig(v, args)
+	cfg, err := buildRunConfig(v)
+	if err != nil {
+		return nil, err
+	}
+
+	key, err := resolveRunKey(ctx, titler, args, v.GetString(keyMilestone))
+	if err != nil {
+		return nil, err
+	}
+
+	cfg.Repo, cfg.Milestone = key.Repo, key.Milestone
+
+	return cfg, nil
 }
 
 // loadSettings returns the settings of the config file at configPath (skipped when empty), overridden by the
@@ -172,18 +192,11 @@ func warnUnknownKeys(keys []string, path string) {
 	}
 }
 
-// buildRunConfig reads and validates every setting from v.
-func buildRunConfig(v *viper.Viper, args []string) (*runConfig, error) {
-	cfg := &runConfig{
-		Milestone:     strings.TrimSpace(v.GetString(keyMilestone)),
-		NotifyCommand: strings.TrimSpace(v.GetString(keyNotifyCommand)),
-	}
+// buildRunConfig reads and validates every setting from v except the milestone, which is resolved with the repository.
+func buildRunConfig(v *viper.Viper) (*runConfig, error) {
+	cfg := &runConfig{NotifyCommand: strings.TrimSpace(v.GetString(keyNotifyCommand))}
 
 	var err error
-
-	if cfg.Repo, err = repoFromArgs(args); err != nil {
-		return nil, err
-	}
 
 	if cfg.Parallel, err = intSetting(v, keyParallel, minParallel, maxParallel); err != nil {
 		return nil, err
@@ -248,16 +261,6 @@ func rangeText(lo, hi int) string {
 	return fmt.Sprintf("must be a whole number from %d to %d", lo, hi)
 }
 
-// repoFromArgs returns the repository named by the positional arguments as "owner/repo",
-// or an empty string when there is none.
-func repoFromArgs(args []string) (string, error) {
-	if len(args) == 0 {
-		return "", nil
-	}
-
-	return parseRepo(args[0])
-}
-
 // parseRepo accepts "owner/repo" or a GitHub URL such as https://github.com/owner/repo(.git)
 // and returns "owner/repo". It returns an error for anything else.
 func parseRepo(s string) (string, error) {
@@ -316,18 +319,13 @@ func (*intText) Type() string { return "number" }
 
 // printRunConfig writes the resolved configuration to w, one setting per line.
 func printRunConfig(w io.Writer, cfg *runConfig) {
-	repo := cfg.Repo
-	if repo == "" {
-		repo = "(repository of the current directory)"
-	}
-
 	rounds := "(chosen by the worker)"
 	if cfg.Rounds != nil {
 		rounds = strconv.Itoa(*cfg.Rounds)
 	}
 
-	_, _ = fmt.Fprintf(w, "repo: %s\n", repo)
-	_, _ = fmt.Fprintf(w, "milestone: %s\n", orNone(cfg.Milestone))
+	_, _ = fmt.Fprintf(w, "repo: %s\n", cfg.Repo)
+	_, _ = fmt.Fprintf(w, "milestone: %s\n", cleanText(orNone(cfg.Milestone)))
 	_, _ = fmt.Fprintf(w, "parallel: %d\n", cfg.Parallel)
 	_, _ = fmt.Fprintf(w, "rounds: %s\n", rounds)
 	_, _ = fmt.Fprintf(w, "update_every: %d\n", cfg.UpdateEvery)

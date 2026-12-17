@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/url"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/ksysoev/muster/pkg/core"
 	"github.com/ksysoev/muster/pkg/store"
+	"github.com/ksysoev/muster/pkg/tracker/github"
 )
 
 // newStatusCommand creates the "status" subcommand.
@@ -26,7 +28,8 @@ func newStatusCommand(flags *cmdFlags) *cobra.Command {
 		Long: "Show the state of a run: its repository, its scope, when it started and whether it is still running.\n\n" +
 			"The repository is given as owner/repo or a GitHub URL. Without one, the origin remote of the current\n" +
 			"directory is used. A run is identified by its repository and milestone; the milestone is read like\n" +
-			"\"muster run\" reads it: --milestone, then MUSTER_MILESTONE, then the config file.\n\n" +
+			"\"muster run\" reads it: --milestone, then MUSTER_MILESTONE, then the config file.\n" +
+			"A milestone given by number is looked up on GitHub through gh; its title needs no lookup.\n\n" +
 			"The run's event log is only read, so status works while the run is going.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -36,7 +39,7 @@ func newStatusCommand(flags *cmdFlags) *cobra.Command {
 				return err
 			}
 
-			return runStatus(cmd.Context(), cmd.OutOrStdout(), flags.ConfigPath, cmd.Flags(), args)
+			return runStatus(cmd.Context(), cmd.OutOrStdout(), github.New(github.ExecRunner{}), flags.ConfigPath, cmd.Flags(), args)
 		},
 	}
 
@@ -45,19 +48,22 @@ func newStatusCommand(flags *cmdFlags) *cobra.Command {
 	return cmd
 }
 
-// runStatus finds the run named by args and the milestone setting, replays its event log and writes its header to w.
+// runStatus finds the run named by args and the milestone setting with resolveRunKey, replays its event log and writes
+// its header to w.
 // A run whose log is missing or has no run_started event is reported as no run yet, which is not an error.
-func runStatus(ctx context.Context, w io.Writer, configPath string, flagSet *pflag.FlagSet, args []string) error {
+// When a milestone number cannot be looked up, a run of the milestone with that number as its title is still shown,
+// with a warning.
+func runStatus(ctx context.Context, w io.Writer, titler milestoneTitler, configPath string, flagSet *pflag.FlagSet,
+	args []string,
+) error {
 	v, err := loadSettings(configPath, flagSet)
 	if err != nil {
 		return err
 	}
 
-	milestone := strings.TrimSpace(v.GetString(keyMilestone))
-
-	repo, err := statusRepo(ctx, args)
-	if err != nil {
-		return err
+	key, keyErr := resolveRunKey(ctx, titler, args, v.GetString(keyMilestone))
+	if keyErr != nil && key.Repo == "" {
+		return keyErr
 	}
 
 	stateHome, err := store.StateHome()
@@ -65,9 +71,19 @@ func runStatus(ctx context.Context, w io.Writer, configPath string, flagSet *pfl
 		return err
 	}
 
-	events, err := store.Load(filepath.Join(store.RunDir(stateHome, repo, milestone), store.LogFile))
+	events, err := store.Load(filepath.Join(store.RunDir(stateHome, key.Repo, key.Milestone), store.LogFile))
 	if err != nil {
 		return fmt.Errorf("failed to read the run's event log: %w", err)
+	}
+
+	// Runs are only ever stored under titles, so a log found here belongs to the milestone titled like the number.
+	if keyErr != nil {
+		if len(events) == 0 {
+			return keyErr
+		}
+
+		slog.Warn("Milestone number not looked up, showing the run of the milestone with that title",
+			slog.String("milestone", key.Milestone), slog.Any("error", keyErr))
 	}
 
 	state, err := replay(events)
@@ -75,14 +91,14 @@ func runStatus(ctx context.Context, w io.Writer, configPath string, flagSet *pfl
 		return fmt.Errorf("failed to replay the run's event log: %w", err)
 	}
 
-	printStatus(w, repo, milestone, &state.Run)
+	printStatus(w, key.Repo, key.Milestone, &state.Run)
 
 	return nil
 }
 
-// statusRepo returns the repository named by args or, without one, the GitHub repository of the origin remote of
+// resolveRepo returns the repository named by args or, without one, the GitHub repository of the origin remote of
 // the current directory.
-func statusRepo(ctx context.Context, args []string) (string, error) {
+func resolveRepo(ctx context.Context, args []string) (string, error) {
 	if len(args) > 0 {
 		return parseRepo(args[0])
 	}
