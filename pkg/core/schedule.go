@@ -37,6 +37,24 @@ const (
 // Blockers that failed, that muster does not work on or that are outside the queue do not move.
 func Remaining(s *State) Activity { return newSchedule(s).remaining() }
 
+// Closing reports whether an issue whose pull request was merged a moment ago is still open, so that the backlog is about
+// to change.
+func Closing(s *State) bool {
+	for issue := range s.Workers {
+		w := s.Workers[issue]
+		if closing(&s.Backlog, &w) && slices.Contains(s.Backlog.OpenIssues, issue) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// closing reports whether the pull request of w was merged less than closeGrace before b was read.
+func closing(b *Backlog, w *Worker) bool {
+	return !w.MergedAt.IsZero() && b.ObservedAt.Sub(w.MergedAt) < closeGrace
+}
+
 // WaitingPR is a pull request of a run that waits to be merged.
 type WaitingPR struct {
 	// PullRequest is the URL the worker reported, or "#n" when it did not report the pull request.
@@ -161,9 +179,7 @@ func (sc *schedule) waits(w *Worker) bool {
 // moving reports whether issue can still close through this run.
 func (sc *schedule) moving(issue int) bool {
 	if w, ok := sc.state.Workers[issue]; ok {
-		closing := !w.MergedAt.IsZero() && sc.state.Backlog.ObservedAt.Sub(w.MergedAt) < closeGrace
-
-		return w.Active() || closing || sc.waits(&w)
+		return w.Active() || closing(&sc.state.Backlog, &w) || sc.waits(&w)
 	}
 
 	if moves, ok := sc.moves[issue]; ok {

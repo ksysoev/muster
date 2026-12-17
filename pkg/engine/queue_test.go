@@ -617,6 +617,22 @@ func TestEngine_Run_SameDecisionTwice(t *testing.T) {
 	assert.Equal(t, []int{1, 2, 4}, w.started)
 }
 
+// After a merge the backlog is read often until the issue is closed, however long the usual interval is.
+func TestEngine_Run_IssueClosesLate(t *testing.T) {
+	w := newWorld(map[int][]int{1: nil, 2: {1}})
+	w.closeLate = 3
+
+	s := store.NewMemory(fixedClock{})
+	engine := w.config(s)
+	engine.BacklogInterval = time.Hour
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	require.NoError(t, New(engine).Run(ctx, testConfig()))
+	assert.Equal(t, []int{1, 2}, w.started)
+}
+
 // A look that has no time for every pull request goes on next time where it stopped.
 func TestEngine_Run_ManyPullRequests(t *testing.T) {
 	w := newWorld(map[int][]int{1: nil, 2: nil, 3: nil})

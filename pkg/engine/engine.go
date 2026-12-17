@@ -56,7 +56,8 @@ type Config struct {
 	// PullRequestsTimeout limits one look at all waiting pull requests, DefaultPullRequestsTimeout when zero. The next look
 	// begins with those that were left.
 	PullRequestsTimeout time.Duration
-	// BacklogInterval is the longest time between two reads of the backlog, DefaultBacklogInterval when zero.
+	// BacklogInterval is the longest time between two reads of the backlog, DefaultBacklogInterval when zero. While GitHub
+	// has yet to close the issue of a merged pull request, it is PullRequestInterval if that is shorter.
 	BacklogInterval time.Duration
 }
 
@@ -468,9 +469,18 @@ func (e *Engine) observeBacklog(ctx context.Context) error {
 
 	err := observe.Backlog(ctx, e.cfg.Tracker, e.cfg.Store, &e.state.Backlog, cfg.Repo, cfg.Milestone)
 	if err == nil {
-		e.backlogFailures, e.nextBacklog = 0, time.Now().Add(e.cfg.BacklogInterval)
+		if err := e.sync(ctx); err != nil {
+			return err
+		}
 
-		return e.sync(ctx)
+		interval := e.cfg.BacklogInterval
+		if core.Closing(&e.state) {
+			interval = min(interval, e.cfg.PullRequestInterval)
+		}
+
+		e.backlogFailures, e.nextBacklog = 0, time.Now().Add(interval)
+
+		return nil
 	}
 
 	if ctx.Err() != nil || !errors.Is(err, observe.ErrUnreadable) {

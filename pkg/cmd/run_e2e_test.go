@@ -64,7 +64,7 @@ esac
 
 // fakeGHScript answers what muster run asks gh about o/repo, which has the ready issues 7 and 8, issue 9 when the file
 // nine is there, which waits for issue 7, and no milestone. Pull request 4<n> is the one for issue 7+n. It is in the
-// state in the file pr-4<n>, open when there is none; once the number in the file merge-in is used up, one look at a
+// state in the file pr-4<n>, open when there is none, and 40 is listed with issue 7 while that file says OPEN; once the number in the file merge-in is used up, one look at a
 // time, every pull request is merged and its issue closed. Its files are in %GITHUB%.
 const fakeGHScript = `cd '%GITHUB%' || exit 1
 case "$1 $2" in
@@ -74,7 +74,10 @@ case "$1 $2" in
   nodes=""
   [ -f nine ] && [ ! -f closed-9 ] && nodes="$nodes"',{"number":9,"title":"Nine","body":"Blocked by: #7"}'
   [ -f closed-8 ] || nodes="$nodes"',{"number":8,"title":"Eight"}'
-  [ -f closed-7 ] || nodes="$nodes"',{"number":7,"title":"Seven"}'
+  refs=""
+  [ -f pr-40 ] && [ "$(cat pr-40)" = OPEN ] &&
+    refs=',"closedByPullRequestsReferences":{"nodes":[{"number":40,"state":"OPEN","repository":{"nameWithOwner":"o/repo"}}]}'
+  [ -f closed-7 ] || nodes="$nodes"',{"number":7,"title":"Seven"'"$refs"'}'
   echo '{"data":{"repository":{"nameWithOwner":"o/repo","page":{"nodes":['"${nodes#,}"']}}}}' ;;
 pr\ view)
   [ "$4 $5" = "--repo o/repo" ] || exit 1
@@ -320,6 +323,24 @@ func TestRun_Parallel(t *testing.T) {
 	}
 
 	assert.Contains(t, out.String(), "#9 failed: no network — claude attach aaaa0009\nRun finished: done\n")
+}
+
+// A pull request that is closed and not merged unblocks nothing, so the run ends at once.
+func TestRun_PullRequestClosed(t *testing.T) {
+	w := newWorld(t)
+	w.write(t, "", w.github, "nine")
+	w.write(t, "", w.github, "closed-8")
+
+	var out output
+
+	out.when(t, func() {
+		_ = os.WriteFile(filepath.Join(w.github, "pr-40"), []byte("OPEN"), 0o600)
+		_ = os.WriteFile(filepath.Join(w.bin, "result-7"), []byte("status: pr-open https://github.com/o/repo/pull/40"), 0o600)
+	}, "#7 working\n")
+	out.when(t, func() { _ = os.WriteFile(filepath.Join(w.github, "pr-40"), []byte("CLOSED"), 0o600) }, "Waiting for you to merge or close #7 → ")
+	require.NoError(t, w.muster(t.Context(), &out))
+	assert.True(t, strings.HasSuffix(out.String(),
+		"#7: pull request is closed\nRun finished: nothing ready. Left: blocked #9 (by #7)\n"), out.String())
 }
 
 // A run that cannot go on says which issues are left and why.
