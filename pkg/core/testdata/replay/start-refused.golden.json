@@ -48,6 +48,10 @@
     }
   ],
   "state": {
+    "seen": {
+      "7": "ready",
+      "8": "ready"
+    },
     "backlog": {
       "observed_at": "2026-12-17T10:11:00Z",
       "tasks": {

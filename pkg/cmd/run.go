@@ -99,6 +99,12 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 			"them every minute and at the backlog every 5 minutes, and starts the issues that a merge unblocks. The run\n" +
 			"ends when no worker is active, no issue is ready and no pull request of the run waits to be merged or closed.\n" +
 			"Its last line says why it ended and which issues are left.\n\n" +
+			"With --idle-exit the run does not end then but watches for new issues for that many minutes. One that can\n" +
+			"start ends the wait, and the full time counts again once its work is done. An issue that waits for you does\n" +
+			"not. Running the same command again goes on with the same wait.\n\n" +
+			"After each read of the backlog muster prints what changed in it: \"new #n <status>\", \"changed #n <status>\",\n" +
+			"\"gone #n\" for an issue that was closed or left the milestone, and \"gone #n <session>\" when a worker is still\n" +
+			"on it. That worker keeps running. Other issues that had a worker are not mentioned.\n\n" +
 			"When the worker's pull request is open, muster copies the worker's notes to implement-issue/<n> in the git\n" +
 			"directory and removes the worker, session and worktree. A worker whose notes cannot be kept, and one without\n" +
 			"an open pull request, is left in place.\n\n" +

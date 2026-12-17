@@ -79,7 +79,7 @@ func findStarting(s *State) ([]Command, error) {
 }
 
 // decide returns what a run does next: start a worker for the first ready issue that had none while a slot is free,
-// wait, or finish. It asks for one start at a time, as the event that records the start leads to the next decision.
+// go on as it is, or, when the stop rule holds, wait for new work or finish. It asks for one start at a time, as the event that records the start leads to the next decision.
 // Nothing is decided on a backlog that may have changed since it was read.
 func decide(s *State) ([]Command, error) {
 	if !s.Run.active() {
@@ -111,9 +111,9 @@ func decide(s *State) ([]Command, error) {
 	case sc.remaining() != ActivityNone:
 		return nil, nil
 	case len(sc.left()) > 0:
-		return finishCommand(ReasonNothingReady)
+		return waitOrFinish(s, ReasonNothingReady)
 	default:
-		return finishCommand(ReasonDone)
+		return waitOrFinish(s, ReasonDone)
 	}
 }
 

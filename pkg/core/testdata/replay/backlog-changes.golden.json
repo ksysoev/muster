@@ -1,0 +1,96 @@
+{
+  "steps": [
+    {
+      "commands": [
+        {
+          "id": "start_worker/1",
+          "type": "start_worker",
+          "payload": {
+            "repo": "o/r",
+            "name": "r-1",
+            "worktree": "issue-1",
+            "permission_mode": "auto",
+            "issue": 1
+          }
+        }
+      ],
+      "seq": 5
+    },
+    {
+      "commands": [
+        {
+          "id": "start_worker/2",
+          "type": "start_worker",
+          "payload": {
+            "repo": "o/r",
+            "name": "r-2",
+            "worktree": "issue-2",
+            "permission_mode": "auto",
+            "issue": 2
+          }
+        }
+      ],
+      "seq": 16
+    }
+  ],
+  "state": {
+    "workers": {
+      "1": {
+        "requested_at": "2026-12-17T10:01:00Z",
+        "started_at": "2026-12-17T10:02:00Z",
+        "result": {
+          "id": "aaaa0001",
+          "status": "stopped",
+          "reason": "closed",
+          "issue": 1
+        },
+        "id": "aaaa0001",
+        "name": "r-1",
+        "worktree": "issue-1",
+        "phase": "finished",
+        "issue": 1
+      }
+    },
+    "seen": {
+      "2": "ready",
+      "4": "ready"
+    },
+    "backlog": {
+      "observed_at": "2026-12-17T10:07:00Z",
+      "tasks": {
+        "2": {
+          "title": "Issue 2",
+          "number": 2
+        },
+        "4": {
+          "title": "Issue 4",
+          "number": 4
+        }
+      },
+      "repo": "o/r",
+      "viewer": "me",
+      "open_issues": [
+        2,
+        4
+      ],
+      "scope": [
+        2,
+        4
+      ],
+      "observed": true
+    },
+    "run": {
+      "started_at": "2026-12-17T10:00:00Z",
+      "config": {
+        "repo": "o/r",
+        "permission_mode": "auto",
+        "parallel": 1,
+        "update_every": 10,
+        "idle_exit": 0,
+        "no_merge": true
+      },
+      "started": true,
+      "finished": false
+    }
+  }
+}

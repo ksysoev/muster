@@ -34,6 +34,10 @@
         "issue": 7
       }
     },
+    "seen": {
+      "7": "ready",
+      "8": "ready"
+    },
     "unreadable": {
       "since": "2026-12-17T10:13:00Z",
       "reason": "no login"

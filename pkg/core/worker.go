@@ -314,7 +314,8 @@ func applyWorkerStarting(s *State, e *Event) error {
 	return nil
 }
 
-// applyWorkerStarted records the session of a worker that was being started.
+// applyWorkerStarted records the session of a worker that was being started. The run has work again, so it does not wait
+// for any.
 func applyWorkerStarted(s *State, e *Event) error {
 	var p WorkerStarted
 	if err := decodePayload(e, &p); err != nil {
@@ -334,6 +335,7 @@ func applyWorkerStarted(s *State, e *Event) error {
 	w.Phase = PhaseStarted
 	w.StartedAt = e.Time
 	s.setWorker(&w)
+	s.Idle = nil
 
 	return nil
 }

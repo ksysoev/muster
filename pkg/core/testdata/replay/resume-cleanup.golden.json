@@ -153,6 +153,11 @@
         "issue": 7
       }
     },
+    "seen": {
+      "4": "needs-triage",
+      "7": "ready",
+      "8": "ready"
+    },
     "backlog": {
       "observed": false
     },

@@ -271,3 +271,64 @@ func TestReporter_Left(t *testing.T) {
 	assert.Equal(t, "Run finished: nothing ready. Left: needs-triage #5, #6; blocked #4 (by #3, o/x#1); "+
 		"not started #1 (worktree /w already exists)\n", out.String())
 }
+
+func TestReporter_Changes(t *testing.T) {
+	tests := []struct {
+		name    string
+		payload string
+		want    string
+	}{
+		{name: "new", payload: `{"kind":"new","issue":7,"status":"ready"}`, want: "new #7 ready\n"},
+		{
+			name: "new and blocked", payload: `{"kind":"new","issue":7,"status":"blocked","detail":"#1,o/x#2"}`,
+			want: "new #7 blocked (by #1, o/x#2)\n",
+		},
+		{
+			name: "changed", payload: `{"kind":"changed","issue":7,"status":"needs-triage","detail":"follow-up of #1"}`,
+			want: "changed #7 needs-triage (follow-up of #1)\n",
+		},
+		{name: "gone", payload: `{"kind":"gone","issue":7}`, want: "gone #7: closed or not in scope any more\n"},
+		{
+			name: "gone with a worker", payload: `{"kind":"gone","issue":7,"worker":"aaaa0007"}`,
+			want: "gone #7 aaaa0007: closed or not in scope any more, its worker keeps running: claude attach aaaa0007\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+
+			r := reporter{w: &out}
+			r.event(core.Event{Type: core.EventIssueChanged, Payload: json.RawMessage(tt.payload)}, &core.State{})
+			assert.Equal(t, tt.want, out.String())
+		})
+	}
+}
+
+func TestReporter_Idle(t *testing.T) {
+	start := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	s := core.State{
+		Run:  core.Run{StartedAt: start, Config: core.RunConfig{IdleExit: 30}, FinishReason: core.ReasonDone},
+		Idle: &core.Idle{StartedAt: start, Until: start.Add(30 * time.Minute)},
+	}
+	prints := func(typ core.EventType, at time.Time) string {
+		var out bytes.Buffer
+
+		r := reporter{w: &out}
+		r.event(core.Event{Type: typ, Time: at}, &s)
+
+		return out.String()
+	}
+
+	const resuming = "Resuming the run started at 2026-12-17T10:00:00Z\n"
+
+	assert.Equal(t, "queue empty, watching for new issues (30 min left)\n", prints(core.EventIdleStarted, start.Add(time.Second)))
+	assert.Equal(t, resuming+"Still watching for new issues (11 min left)\n", prints(core.EventRunResumed, start.Add(19*time.Minute+time.Second)))
+	assert.Equal(t, resuming, prints(core.EventRunResumed, start.Add(time.Hour)))
+	assert.Equal(t, "Run finished: done\n", prints(core.EventRunFinished, start.Add(time.Minute)))
+
+	s.Idle.Expired = true
+
+	assert.Equal(t, resuming, prints(core.EventRunResumed, start.Add(time.Hour)))
+	assert.Equal(t, "Run finished: done, no new work for 30 min\n", prints(core.EventRunFinished, start.Add(time.Hour)))
+}

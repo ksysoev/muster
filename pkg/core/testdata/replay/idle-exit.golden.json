@@ -1,0 +1,116 @@
+{
+  "steps": [
+    {
+      "commands": [
+        {
+          "id": "wait_for_work",
+          "type": "wait_for_work",
+          "payload": {
+            "minutes": 30
+          }
+        }
+      ],
+      "seq": 2
+    },
+    {
+      "commands": [
+        {
+          "id": "start_worker/1",
+          "type": "start_worker",
+          "payload": {
+            "repo": "o/r",
+            "name": "r-1",
+            "worktree": "issue-1",
+            "permission_mode": "auto",
+            "issue": 1
+          }
+        }
+      ],
+      "seq": 5
+    },
+    {
+      "commands": [
+        {
+          "id": "wait_for_work",
+          "type": "wait_for_work",
+          "payload": {
+            "minutes": 30
+          }
+        }
+      ],
+      "seq": 10
+    },
+    {
+      "commands": [
+        {
+          "id": "finish_run",
+          "type": "finish_run",
+          "payload": {
+            "reason": "done"
+          }
+        }
+      ],
+      "seq": 17
+    }
+  ],
+  "state": {
+    "workers": {
+      "1": {
+        "requested_at": "2026-12-17T10:06:00Z",
+        "started_at": "2026-12-17T10:07:00Z",
+        "result": {
+          "id": "aaaa0001",
+          "status": "stopped",
+          "reason": "no",
+          "issue": 1
+        },
+        "id": "aaaa0001",
+        "name": "r-1",
+        "worktree": "issue-1",
+        "phase": "finished",
+        "issue": 1
+      }
+    },
+    "seen": {
+      "1": "ready"
+    },
+    "idle": {
+      "started_at": "2026-12-17T10:20:00Z",
+      "until": "2026-12-17T10:50:00Z",
+      "expired": true
+    },
+    "backlog": {
+      "observed_at": "2026-12-17T10:50:00Z",
+      "tasks": {
+        "1": {
+          "title": "Issue 1",
+          "number": 1
+        }
+      },
+      "repo": "o/r",
+      "viewer": "me",
+      "open_issues": [
+        1
+      ],
+      "scope": [
+        1
+      ],
+      "observed": true
+    },
+    "run": {
+      "started_at": "2026-12-17T10:00:00Z",
+      "finished_at": "2026-12-17T10:50:00Z",
+      "finish_reason": "done",
+      "config": {
+        "repo": "o/r",
+        "permission_mode": "auto",
+        "parallel": 1,
+        "update_every": 10,
+        "idle_exit": 30,
+        "no_merge": true
+      },
+      "started": true,
+      "finished": true
+    }
+  }
+}
