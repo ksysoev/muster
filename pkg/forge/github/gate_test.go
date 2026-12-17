@@ -198,10 +198,12 @@ func TestForge_ReadGate_Suites(t *testing.T) {
 			name: "workflows that did not start", suites: []string{
 				suite(1, 5, "CI", done, "STARTUP_FAILURE"), suite(2, 6, "Tests", done, "ACTION_REQUIRED"),
 				suite(3, 7, "Docs", done, "STARTUP_FAILURE"), suite(4, 7, "Docs", done, "SUCCESS"),
+				suite(5, 8, "Broken", done, "FAILURE"), suite(6, 9, "Canceled", done, "CANCELLED"), suite(7, 10, "Skipped", done, "SKIPPED"),
 			},
 			checks: []string{passed("a", 1)},
 			want: []core.Check{
 				{Name: "a", State: core.CheckPassed}, {Name: "CI", State: core.CheckFailed}, {Name: "Tests", State: core.CheckFailed},
+				{Name: "Broken", State: core.CheckFailed}, {Name: "Canceled", State: core.CheckFailed},
 			},
 		},
 		{

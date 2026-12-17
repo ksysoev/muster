@@ -216,6 +216,7 @@ func TestDecide_RefusedStart(t *testing.T) {
 	}{
 		{name: "not looked at yet"},
 		{name: "pass", gate: Verdict{Kind: VerdictPass}},
+		{name: "pass that GitHub does not merge", gate: Verdict{Kind: VerdictPass}, merge: MergeFailed, finishes: true},
 		{name: "unknown", gate: Verdict{Kind: VerdictUnknown}},
 		{name: "pending ci", gate: Verdict{Kind: VerdictPending, Wait: WaitChecks}},
 		{name: "pending mergeable", gate: Verdict{Kind: VerdictPending, Wait: WaitMergeable}},
@@ -244,6 +245,22 @@ func TestDecide_RefusedStart(t *testing.T) {
 			assert.Equal(t, tt.finishes, len(cmds) == 1, "finishes the run")
 		})
 	}
+}
+
+// A verdict does not end the run while other pull requests may have passed since they were looked at.
+func TestMerge_RefusedStartLookGoesOn(t *testing.T) {
+	s := merging(t)
+
+	other := withPR(3, PullRequestOpen)
+	other.Gate = Verdict{Kind: VerdictRed, Detail: "a"}
+	s.state.Workers[2] = Worker{Issue: 2, Phase: PhaseStartFailed, StartFailure: StartFailedRefused}
+	s.state.Workers[3] = other
+
+	assert.Empty(t, s.sees(0, red))
+	assert.Equal(t, []string{"merge_pull_request/3"}, s.sees(0, func(o *GateObserved) { o.Issue = 3 }))
+
+	s.state.Workers[3] = other
+	assert.Equal(t, []string{"finish_run"}, s.do(0, EventBacklogObserved, BacklogObserved{Repo: "o/r"}))
 }
 
 func TestMerge_Failed(t *testing.T) {

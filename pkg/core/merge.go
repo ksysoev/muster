@@ -136,8 +136,11 @@ func (w *Worker) gated(o *GateObserved, noMerge bool, now time.Time) Worker {
 // anything about it, as far as the last look tells.
 func (w *Worker) passesAlone() bool {
 	switch w.Gate.Kind {
-	case "", VerdictPass, VerdictUnknown:
+	case "", VerdictUnknown:
 		return true
+	case VerdictPass:
+		// GitHub refuses the merge for a reason that muster does not know.
+		return w.Merge.State != MergeFailed
 	case VerdictPending:
 		return w.Gate.Wait == WaitChecks || w.Gate.Wait == WaitMergeable || w.Merge.State == MergeQueued
 	default:
@@ -247,7 +250,8 @@ func (w *Worker) leavesBranch() bool {
 }
 
 // mergeNext returns what follows from event e about a pull request: to merge it, to delete its branch, or
-// what else the run does next.
+// what else the run does next. A verdict on one that still waits leads to nothing else: other pull requests may not have
+// been looked at since, so whether the run is over is decided with the next read of the backlog.
 func mergeNext(s *State, e *Event) ([]Command, error) {
 	issue, err := issueOf(e)
 	if err != nil {
@@ -257,6 +261,10 @@ func mergeNext(s *State, e *Event) ([]Command, error) {
 	cmds, err := mergeCommands(s, issue)
 	if err != nil {
 		return nil, err
+	}
+
+	if w := s.Workers[issue]; e.Type == EventGateObserved && w.WaitsForMerge() {
+		return cmds, nil
 	}
 
 	next, err := cleanUpNext(s, e)

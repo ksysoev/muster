@@ -311,6 +311,8 @@ func (e *Engine) execute(ctx context.Context) error {
 		case core.CommandFinishRun:
 			var p core.FinishRun
 			if err = decode(&cmd, &p); err == nil {
+				// What was asked for after it is for the next run.
+				e.pending = nil
 				err = e.finish(ctx, p.Reason)
 			}
 		default:

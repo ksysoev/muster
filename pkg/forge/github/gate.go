@@ -287,7 +287,7 @@ func (f *Forge) readGatePage(ctx context.Context, repo, number, after string) (*
 // again only once, so checks of one name in one suite are different jobs, and all of them count.
 //
 // The latest run of a workflow is a check of its own, named after the workflow, while it is unfinished, as it may have no
-// jobs yet, and when it failed without a job that says so. Suites of other apps are not, as some never report anything.
+// jobs yet, and when it failed without a job that says so, such as for a broken workflow file. Suites of other apps are not, as some never report anything.
 func countedChecks(suites []checkSuite, checks []gateCheck) []core.Check {
 	type job struct {
 		name   string
@@ -339,7 +339,7 @@ func countedChecks(suites []checkSuite, checks []gateCheck) []core.Check {
 		case workflow.Name == "" || suite.DatabaseID < latest[suite.source()]:
 		case suite.Status != "COMPLETED":
 			out = append(out, core.Check{Name: workflow.Name, State: core.CheckPending})
-		case (suite.Conclusion == "STARTUP_FAILURE" || suite.Conclusion == "ACTION_REQUIRED") && !failed[suite.DatabaseID]:
+		case stateOf(suite.Conclusion) == core.CheckFailed && !failed[suite.DatabaseID]:
 			out = append(out, core.Check{Name: workflow.Name, State: core.CheckFailed})
 		}
 	}
@@ -347,7 +347,7 @@ func countedChecks(suites []checkSuite, checks []gateCheck) []core.Check {
 	return out
 }
 
-// state returns how the check went. A conclusion that muster does not know is a failure.
+// state returns how the check went.
 func (c *gateCheck) state() core.CheckState {
 	result := c.Conclusion
 
@@ -358,6 +358,11 @@ func (c *gateCheck) state() core.CheckState {
 		return core.CheckPending
 	}
 
+	return stateOf(result)
+}
+
+// stateOf returns what a conclusion, or the state of a commit status, means. One that muster does not know is a failure.
+func stateOf(result string) core.CheckState {
 	switch result {
 	case "SUCCESS", "NEUTRAL", "SKIPPED":
 		return core.CheckPassed
