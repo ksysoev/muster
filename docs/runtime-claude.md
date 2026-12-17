@@ -87,9 +87,17 @@ The order the runtime uses for the text of an attention item: the last assistant
 ## 4. Where a worker may write notes
 
 - A background session sets `CLAUDE_JOB_DIR` (`~/.claude/jobs/<id>`; observed: `JOB=/home/user/.claude/jobs/<id>`). A worker can create `$CLAUDE_JOB_DIR/tmp/notes/...` and `$CLAUDE_JOB_DIR/tmp/implement-issue/<n>/...` without a prompt. This is where the skill puts `brief.md`, `plan.md`, `log.md` and `result.md` under worktree isolation.
-- **`<git-common-dir>/...`.** In my runs the write **worked** with `--permission-mode auto` (exit 0) and **needed a permission prompt** with `--permission-mode default`. So the skill's statement that a worktree session cannot write there does not hold in every mode. It stays the safe assumption: workers are told to write to the job directory, and that is all the runtime reads now. The fallback to `<git-common-dir>/implement-issue/<n>/` (the `lib/notes.sh` order) comes with issue #8.
+- **`<git-common-dir>/...`.** In my runs the write **worked** with `--permission-mode auto` (exit 0) and **needed a permission prompt** with `--permission-mode default`. So the skill's statement that a worktree session cannot write there does not hold in every mode. It stays the safe assumption: workers are told to write to the job directory, and the runtime reads `<git-common-dir>/implement-issue/<n>/` only once the job directory is gone (the `lib/notes.sh` order). What is there before is from an earlier worker for the issue; a `result.md` older than the worker is never taken for its result.
 - A worktree-isolated session refuses `$(git rev-parse ...)` inside a compound command ("names git in a form too complex to verify that it stays inside the worktree"). The worker's prompt must tell it to run `git rev-parse --path-format=absolute --git-common-dir` as its own command, as the skill already says.
-- The job directory disappears with `claude rm`. muster copies the notes out before removing a worker (issue #8).
+- The job directory disappears with `claude rm`. muster copies the notes to `<git-common-dir>/implement-issue/<n>/` before it removes a worker. Notes in both places of the job directory are refused: copying one would lose the other.
+
+### Removing a worker
+
+From the help and the messages in Claude Code **2.1.348**; only the unknown id was tried:
+
+- `claude rm <id>` of an id that does not exist prints `No session matching '<id>'` and exits 1. The runtime looks at `claude agents` first, so a worker that is gone already is not an error.
+- It removes the worktree only "if it's safe": with unpushed commits or uncommitted changes it refuses and names a `--discard-unpushed` value that would override it. muster never passes that or `--force-remove-worktree`; it reports the refusal.
+- Some messages say that the session was removed and the worktree kept. The runtime therefore checks after `claude rm` that the session is gone from the list (for up to 15 seconds) and that the worktree directory is gone.
 
 ## 5. Changes to the phase plan
 

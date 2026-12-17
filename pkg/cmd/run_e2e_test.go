@@ -21,7 +21,7 @@ import (
 
 // fakeClaudeScript is a claude that "runs" one worker at a time. Its files are in the directory of the script:
 // calls gets one line per call, agents.json is the session list, and result, once a test writes it, is what the
-// next worker without a result reports. %CONFIG% is Claude Code's configuration directory.
+// next worker without a result reports. rm removes the worker, unless the file refuse-rm says why not. %CONFIG% is Claude Code's configuration directory.
 const fakeClaudeScript = `#!/bin/sh
 cd "$(dirname "$0")" || exit 1
 repo="$OLDPWD"
@@ -45,16 +45,22 @@ auth)
   mkdir -p "$repo/.claude/worktrees/$3"
   echo '[{"id":"aaaa000'"$n"'","name":"'"$name"'","kind":"background","state":"working"}]' > agents.json
   echo "backgrounded · aaaa000$n · $name" ;;
+rm)
+  echo "rm $2" >> calls
+  if [ -f refuse-rm ]; then cat refuse-rm >&2; exit 1; fi
+  rm -rf "%CONFIG%/jobs/$2" "$repo/.claude/worktrees/issue-${2#aaaa000}" agents.json issue ;;
 *)
   echo "unexpected $*" >> calls; exit 9 ;;
 esac
 `
 
 // fakeGHScript answers what muster run asks gh about o/repo, which has the ready issues 7 and 8 and no milestone.
+// Every pull request is in the state $FAKE_PR_STATE, open when that is not set.
 const fakeGHScript = `case "$1 $2" in
 "auth status") exit 0 ;;
 "api user") echo me ;;
 "api graphql") echo '{"data":{"repository":{"nameWithOwner":"o/repo","page":{"nodes":[{"number":8,"title":"Eight"},{"number":7,"title":"Seven"}]}}}}' ;;
+pr\ view) [ "$3" = https://github.com/o/repo/pull/40 ] && echo "${FAKE_PR_STATE:-OPEN}" ;;
 *) echo "unexpected gh $*" >&2; exit 9 ;;
 esac`
 
@@ -111,6 +117,13 @@ func (*world) write(t *testing.T, data string, elem ...string) {
 func (w *world) starts(t *testing.T) []string {
 	t.Helper()
 
+	return w.calls(t, "start ")
+}
+
+// calls returns the calls of claude that begin with prefix.
+func (w *world) calls(t *testing.T, prefix string) []string {
+	t.Helper()
+
 	data, err := os.ReadFile(filepath.Join(w.bin, "calls"))
 	if os.IsNotExist(err) {
 		return nil
@@ -118,17 +131,17 @@ func (w *world) starts(t *testing.T) []string {
 
 	require.NoError(t, err)
 
-	var starts []string
+	var calls []string
 
 	for line := range strings.Lines(string(data)) {
 		assert.NotContains(t, line, "unexpected")
 
-		if strings.HasPrefix(line, "start ") {
-			starts = append(starts, line)
+		if strings.HasPrefix(line, prefix) {
+			calls = append(calls, line)
 		}
 	}
 
-	return starts
+	return calls
 }
 
 // muster runs "muster run --no-merge --yes" with args and ctx. A run that does not end is interrupted.
@@ -183,24 +196,32 @@ func TestRun_EndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, status, "(interrupted)")
 
-	// Second run: the same worker is watched, and it is done.
+	// Second run: the same worker is watched, and it is done. Its notes are kept and it is removed.
 	w.write(t, "status: pr-open https://github.com/o/repo/pull/40 ci=green\n", w.bin, "result")
 	out.Reset()
 
 	require.NoError(t, w.muster(t.Context(), &out))
 	assert.Contains(t, out.String(), "Resuming the run started at ")
 	assert.Contains(t, out.String(), "#7 already has session repo-7 (aaaa0007)")
-	assert.Contains(t, out.String(), "#7 → https://github.com/o/repo/pull/40 (ci=green)\nRun finished: done\n")
+
+	kept := filepath.Join(w.gitDir(t), "implement-issue", "7")
+	assert.Contains(t, out.String(), "#7 → https://github.com/o/repo/pull/40 (ci=green)\n"+
+		"#7: notes kept in "+kept+"\n#7: worker aaaa0007 removed\nRun finished: done\n")
+	assert.FileExists(t, filepath.Join(kept, "result.md"))
+	assert.NoDirExists(t, filepath.Join(w.repo, ".claude", "worktrees", "issue-7"))
+	assert.NoDirExists(t, filepath.Join(w.config, "jobs", "aaaa0007"))
 	assert.NotContains(t, out.String(), "Reminder")
 	assert.Len(t, w.starts(t), 1, "the worker is not started again")
 
-	// Third run: issue 7 is handled, so issue 8 is next. Its worker gives up.
+	// Third run: issue 7 is handled, so issue 8 is next. Its worker gives up and stays.
 	w.write(t, "status: stopped needs a decision\n", w.bin, "result")
 	out.Reset()
 
 	require.NoError(t, w.muster(t.Context(), &out))
 	assert.Contains(t, out.String(), "#8 stopped: needs a decision — claude attach aaaa0008\nRun finished: done\n")
 	assert.Len(t, w.starts(t), 2)
+	assert.DirExists(t, filepath.Join(w.repo, ".claude", "worktrees", "issue-8"))
+	assert.Equal(t, []string{"rm aaaa0007\n"}, w.calls(t, "rm "))
 
 	// Fourth run: every issue had its worker.
 	out.Reset()
@@ -208,6 +229,138 @@ func TestRun_EndToEnd(t *testing.T) {
 	require.NoError(t, w.muster(t.Context(), &out))
 	assert.Contains(t, out.String(), "Run finished: nothing ready\n")
 	assert.Len(t, w.starts(t), 2)
+}
+
+// gitDir returns the git directory of the checkout as git prints it.
+func (w *world) gitDir(t *testing.T) string {
+	t.Helper()
+
+	dir, err := gitCommonDir(t.Context(), w.repo)
+	require.NoError(t, err)
+
+	return dir
+}
+
+// A worker that cannot be cleaned up stays, the run goes on, and the next run tries again.
+func TestRun_CleanupFails(t *testing.T) {
+	prOpen := "status: pr-open https://github.com/o/repo/pull/40\n"
+	job := func(w *world, elem ...string) string {
+		return filepath.Join(append([]string{w.config, "jobs", "aaaa0007", "tmp"}, elem...)...)
+	}
+
+	tests := []struct {
+		setup func(t *testing.T, w *world)
+		fix   func(t *testing.T, w *world)
+		want  func(w *world) string
+		name  string
+		rms   int // calls of claude rm before the fix
+		final bool
+	}{
+		{
+			name: "notes split",
+			setup: func(t *testing.T, w *world) {
+				t.Helper()
+				w.write(t, "x", job(w, "notes", "log.md"))
+			},
+			fix: func(t *testing.T, w *world) {
+				t.Helper()
+				require.NoError(t, os.RemoveAll(job(w, "notes")))
+			},
+			want: func(w *world) string {
+				return "#7: notes not kept (notes split between " + job(w, "implement-issue", "7") + " and " + job(w, "notes") +
+					"), worker aaaa0007 left in place\n"
+			},
+		},
+		{
+			name: "copy fails",
+			setup: func(t *testing.T, w *world) {
+				t.Helper()
+				w.write(t, "in the way", w.gitDir(t), "implement-issue")
+			},
+			fix: func(t *testing.T, w *world) {
+				t.Helper()
+				require.NoError(t, os.Remove(filepath.Join(w.gitDir(t), "implement-issue")))
+			},
+			want: func(*world) string { return "#7: notes not kept (failed to make the directory for the notes: " },
+		},
+		{
+			name: "claude refuses",
+			setup: func(t *testing.T, w *world) {
+				t.Helper()
+				w.write(t, "worktree has unpushed commits", w.bin, "refuse-rm")
+			},
+			fix: func(t *testing.T, w *world) {
+				t.Helper()
+				require.NoError(t, os.Remove(filepath.Join(w.bin, "refuse-rm")))
+			},
+			want: func(*world) string {
+				return "#7: worker aaaa0007 not removed (failed to remove session aaaa0007: claude rm aaaa0007 failed (exit 1): " +
+					"worktree has unpushed commits)\n"
+			},
+			rms: 1,
+		},
+		{
+			name: "pull request not found",
+			setup: func(t *testing.T, w *world) {
+				t.Helper()
+				w.write(t, "status: pr-open https://github.com/o/repo/pull/41", w.bin, "result")
+			},
+			fix: func(t *testing.T, w *world) {
+				t.Helper()
+				fakeGH(t, strings.ReplaceAll(fakeGHScript, "pull/40", "pull/41"))
+			},
+			want: func(*world) string { return "#7: pull request not checked (failed to read the pull request: " },
+		},
+		{
+			name: "pull request closed",
+			setup: func(t *testing.T, _ *world) {
+				t.Helper()
+				t.Setenv("FAKE_PR_STATE", "CLOSED")
+			},
+			want: func(*world) string { return "#7: pull request is closed, worker aaaa0007 left in place\n" }, final: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.write(t, prOpen, w.bin, "result")
+			tt.setup(t, w)
+
+			worktree := filepath.Join(w.repo, ".claude", "worktrees", "issue-7")
+
+			var out bytes.Buffer
+
+			require.NoError(t, w.muster(t.Context(), &out))
+			assert.Contains(t, out.String(), tt.want(w))
+			assert.Contains(t, out.String(), "Run finished: done\n")
+			assert.DirExists(t, worktree)
+			assert.FileExists(t, job(w, "implement-issue", "7", "result.md"))
+			assert.Len(t, w.calls(t, "rm "), tt.rms)
+
+			// The next run works on issue 8, after the cleanup of issue 7.
+			if tt.fix != nil {
+				tt.fix(t, w)
+			}
+
+			w.write(t, "status: stopped enough", w.bin, "result")
+			out.Reset()
+
+			require.NoError(t, w.muster(t.Context(), &out))
+			assert.Contains(t, out.String(), "#8 stopped: enough")
+
+			if tt.final {
+				assert.NotContains(t, out.String(), "#7")
+				assert.DirExists(t, worktree)
+
+				return
+			}
+
+			assert.Contains(t, out.String(), "#7: worker aaaa0007 removed\n")
+			assert.NoDirExists(t, worktree)
+			assert.FileExists(t, filepath.Join(w.gitDir(t), "implement-issue", "7", "result.md"))
+		})
+	}
 }
 
 func TestRun_WorktreeLeftBehind(t *testing.T) {

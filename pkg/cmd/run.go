@@ -18,6 +18,7 @@ import (
 
 	"github.com/ksysoev/muster/pkg/core"
 	"github.com/ksysoev/muster/pkg/engine"
+	forge "github.com/ksysoev/muster/pkg/forge/github"
 	"github.com/ksysoev/muster/pkg/runtime/claude"
 	"github.com/ksysoev/muster/pkg/store"
 	"github.com/ksysoev/muster/pkg/tracker/github"
@@ -89,6 +90,9 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 			"background session in its own git worktree, watch it and report the pull request it opens.\n\n" +
 			"Merging and parallel workers are not implemented yet, so --no-merge is required and --parallel must be 1.\n" +
 			"One run brings one worker to its end. Run the command again to go on with the next issue.\n\n" +
+			"When the worker's pull request is open, muster copies the worker's notes to implement-issue/<n> in the git\n" +
+			"directory and removes the worker, session and worktree. A worker whose notes cannot be kept, and one without\n" +
+			"an open pull request, is left in place.\n\n" +
 			"Run it in a local clone of the repository. gh must be logged in, and Claude Code must have the\n" +
 			"implement-issue skill. The workers use your Claude subscription; when an API key is configured, which they\n" +
 			"would bill instead, muster asks first (--yes answers for you).\n\n" +
@@ -166,6 +170,11 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 		return err
 	}
 
+	gitDir, err := gitCommonDir(ctx, dir)
+	if err != nil {
+		return err
+	}
+
 	configDir, err := claude.ConfigDir()
 	if err != nil {
 		return err
@@ -194,7 +203,7 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 		return fmt.Errorf("failed to replay the run's event log: %w", err)
 	}
 
-	runtime := claude.New(claude.ExecRunner{}, dir, configDir)
+	runtime := claude.New(claude.ExecRunner{}, dir, gitDir, configDir)
 
 	if err := preflight(ctx, tracker, runtime); err != nil {
 		return notStarted(ctx, err)
@@ -211,7 +220,8 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 	report := reporter{w: cmd.OutOrStdout()}
 
 	return engine.New(engine.Config{
-		Store: log, Tracker: tracker, Runtime: runtime, OnEvent: report.event, PollInterval: pollInterval,
+		Store: log, Tracker: tracker, Forge: forge.New(github.ExecRunner{}), Runtime: runtime, OnEvent: report.event,
+		PollInterval: pollInterval,
 	}).Run(ctx, cfg.core())
 }
 

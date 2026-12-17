@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +38,7 @@ type fixture struct {
 	store   core.Store
 	tracker *core.MockTracker
 	runtime *core.MockRuntime
+	forge   *core.MockForge
 	events  []core.Event
 	state   core.State
 }
@@ -45,7 +47,7 @@ type fixture struct {
 func newFixture(t *testing.T, s core.Store) *fixture {
 	t.Helper()
 
-	return &fixture{store: s, tracker: core.NewMockTracker(t), runtime: core.NewMockRuntime(t)}
+	return &fixture{store: s, tracker: core.NewMockTracker(t), runtime: core.NewMockRuntime(t), forge: core.NewMockForge(t)}
 }
 
 // backlog makes the tracker report ready issues with these numbers, for one read.
@@ -70,10 +72,38 @@ func (f *fixture) observes(issue int, err error, obs ...core.Observation) {
 	})).Return(obs, err).Once()
 }
 
+// cleansUp expects the cleanup of the worker of issue, which goes well.
+func (f *fixture) cleansUp(issue int) {
+	f.pullRequest(core.PullRequestOpen, nil)
+	f.keepsNotes(issue, nil)
+	f.removes(issue, nil)
+}
+
+// pullRequest expects one look at the pull request.
+func (f *fixture) pullRequest(state core.PullRequestState, err error) {
+	f.forge.EXPECT().PullRequestState(mock.Anything, "https://x/1").Return(state, err).Once()
+}
+
+// keepsNotes expects the notes of the worker of issue to be kept once.
+func (f *fixture) keepsNotes(issue int, err error) {
+	f.runtime.EXPECT().KeepNotes(mock.Anything, core.KeepNotes{Issue: issue, ID: testID}).
+		Return(core.NotesKept{Outcome: core.NotesCopied, Dir: "/git/notes", From: "/job/notes"}, err).Once()
+}
+
+// removes expects the worker of issue to be removed once.
+func (f *fixture) removes(issue int, err error) {
+	f.runtime.EXPECT().RemoveWorker(mock.Anything, mock.MatchedBy(func(cmd core.RemoveWorker) bool {
+		return cmd.Issue == issue && cmd.ID == testID && cmd.Worktree == fmt.Sprintf("issue-%d", issue)
+	})).Return(err).Once()
+}
+
+// cleaned are the events of a cleanup that goes well.
+var cleaned = []core.EventType{core.EventPullRequestObserved, core.EventNotesKept, core.EventWorkerRemoved}
+
 // run runs a new engine, as a new muster process would.
 func (f *fixture) run(ctx context.Context) error {
 	return New(Config{
-		Store: f.store, Tracker: f.tracker, Runtime: f.runtime, PollInterval: time.Millisecond,
+		Store: f.store, Tracker: f.tracker, Forge: f.forge, Runtime: f.runtime, PollInterval: time.Millisecond,
 		OnEvent: func(e core.Event, s *core.State) {
 			f.events = append(f.events, e)
 			f.state = *s
@@ -145,8 +175,9 @@ func TestEngine_Run_OneWorker(t *testing.T) {
 				f.observes(7, nil, state(core.WorkerWorking))
 				f.observes(7, nil, state(core.WorkerWorking)) // nothing new, so no event
 				f.observes(7, nil, finished(7, core.ResultPROpen))
+				f.cleansUp(7)
 			},
-			want:   []core.EventType{core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerObserved, core.EventWorkerFinished},
+			want:   append([]core.EventType{core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerObserved, core.EventWorkerFinished}, cleaned...),
 			reason: core.ReasonDone, phase: core.PhaseFinished,
 		},
 		{
@@ -175,11 +206,12 @@ func TestEngine_Run_OneWorker(t *testing.T) {
 				f.observes(7, nil, blocked)
 				f.observes(7, nil, state(core.WorkerWorking))
 				f.observes(7, nil, finished(7, core.ResultPROpen))
+				f.cleansUp(7)
 			},
-			want: []core.EventType{
+			want: append([]core.EventType{
 				core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerObserved, core.EventWorkerObserved,
 				core.EventWorkerFinished,
-			},
+			}, cleaned...),
 			reason: core.ReasonDone, phase: core.PhaseFinished,
 		},
 		{
@@ -204,8 +236,9 @@ func TestEngine_Run_OneWorker(t *testing.T) {
 				f.observes(7, nil, ended)
 				f.observes(7, nil, state(core.WorkerWorking))
 				f.observes(7, nil, finished(7, core.ResultPROpen))
+				f.cleansUp(7)
 			},
-			want:   []core.EventType{core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerObserved, core.EventWorkerFinished},
+			want:   append([]core.EventType{core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerObserved, core.EventWorkerFinished}, cleaned...),
 			reason: core.ReasonDone, phase: core.PhaseFinished,
 		},
 		{
@@ -214,11 +247,12 @@ func TestEngine_Run_OneWorker(t *testing.T) {
 				f.starts(7, core.WorkerRef{}, core.NewWorktreeExistsError("/w/issue-7"))
 				f.starts(8, ref, nil)
 				f.observes(8, nil, finished(8, core.ResultPROpen))
+				f.cleansUp(8)
 			},
-			want: []core.EventType{
+			want: append([]core.EventType{
 				core.EventWorkerStarting, core.EventWorkerStartFailed, core.EventWorkerStarting, core.EventWorkerStarted,
 				core.EventWorkerFinished,
-			},
+			}, cleaned...),
 			reason: core.ReasonDone, phase: core.PhaseStartFailed,
 		},
 		{
@@ -275,6 +309,7 @@ func TestEngine_Run_Refused(t *testing.T) {
 	f.backlog(7, 8)
 	f.starts(7, core.WorkerRef{ID: testID}, nil)
 	f.observes(7, nil, finished(7, core.ResultPROpen))
+	f.cleansUp(7)
 
 	require.NoError(t, f.run(t.Context()))
 	assert.Equal(t, core.PhaseFinished, f.replayed(t).Workers[7].Phase)
@@ -333,6 +368,7 @@ func TestEngine_Run_InterruptAndResume(t *testing.T) {
 	f.backlog(7, 8)
 	f.starts(8, core.WorkerRef{ID: testID}, nil)
 	f.observes(8, nil, finished(8, core.ResultPROpen))
+	f.cleansUp(8)
 
 	require.NoError(t, f.run(t.Context()))
 	assert.Equal(t, core.ResultStopped, f.replayed(t).Workers[7].Result.Status)
@@ -427,10 +463,12 @@ func TestEngine_Run_ResumeAfterCrashDuringStart(t *testing.T) {
 		f := newFixture(t, crashed(t))
 		f.runtime.EXPECT().FindWorker(mock.Anything, want).Return(ref, true, nil).Once()
 		f.observes(7, nil, finished(7, core.ResultPROpen))
+		f.cleansUp(7)
 
 		require.NoError(t, f.run(t.Context()))
 		assert.Equal(t, []core.EventType{
-			core.EventRunResumed, core.EventWorkerStarted, core.EventWorkerFinished, core.EventRunFinished,
+			core.EventRunResumed, core.EventWorkerStarted, core.EventWorkerFinished, core.EventPullRequestObserved,
+			core.EventNotesKept, core.EventWorkerRemoved, core.EventRunFinished,
 		}, f.types())
 	})
 
@@ -440,11 +478,13 @@ func TestEngine_Run_ResumeAfterCrashDuringStart(t *testing.T) {
 		f.runtime.EXPECT().FindWorker(mock.Anything, want).Return(core.WorkerRef{}, false, nil).Once()
 		f.starts(7, ref, nil)
 		f.observes(7, nil, finished(7, core.ResultPROpen))
+		f.cleansUp(7)
 
 		require.NoError(t, f.run(t.Context()))
 		assert.Equal(t, []core.EventType{
 			core.EventRunResumed, core.EventWorkerStartFailed, core.EventWorkerStarting, core.EventWorkerStarted,
-			core.EventWorkerFinished, core.EventRunFinished,
+			core.EventWorkerFinished, core.EventPullRequestObserved, core.EventNotesKept, core.EventWorkerRemoved,
+			core.EventRunFinished,
 		}, f.types())
 	})
 
@@ -454,6 +494,7 @@ func TestEngine_Run_ResumeAfterCrashDuringStart(t *testing.T) {
 		f.runtime.EXPECT().FindWorker(mock.Anything, want).Return(core.WorkerRef{}, false, nil).Once()
 		f.starts(8, ref, nil)
 		f.observes(8, nil, finished(8, core.ResultPROpen))
+		f.cleansUp(8)
 
 		require.NoError(t, f.run(t.Context()))
 		assert.NotContains(t, f.replayed(t).Workers, 7)
@@ -502,6 +543,7 @@ func TestEngine_Run_StartUnknown(t *testing.T) {
 	f.runtime.EXPECT().FindWorker(mock.Anything, mock.MatchedBy(func(cmd core.FindWorker) bool { return cmd.Issue == 7 })).
 		Return(core.WorkerRef{ID: testID}, true, nil).Once()
 	f.observes(7, nil, finished(7, core.ResultPROpen))
+	f.cleansUp(7)
 
 	require.NoError(t, f.run(t.Context()))
 	assert.Equal(t, core.PhaseFinished, f.replayed(t).Workers[7].Phase)
@@ -524,6 +566,7 @@ func TestEngine_Run_WorkersUnreadable(t *testing.T) {
 	f.observes(7, nil, state(core.WorkerWorking))
 	// A result is used even when the list is broken again.
 	f.observes(7, broken, finished(7, core.ResultPROpen))
+	f.cleansUp(7)
 
 	require.NoError(t, f.run(t.Context()))
 	assert.Equal(t, core.PhaseFinished, f.state.Workers[7].Phase)
@@ -546,4 +589,168 @@ func TestEngine_Run_InvalidEventIsNotRecorded(t *testing.T) {
 
 	require.ErrorIs(t, f.run(t.Context()), core.ErrInvalidEvent)
 	assert.Equal(t, core.PhaseStarting, f.replayed(t).Workers[7].Phase)
+}
+
+// Whatever goes wrong in a cleanup, the worker is not removed, the run ends well and the next run tries again, except
+// when the pull request is not open any more.
+func TestEngine_Run_CleanupFails(t *testing.T) {
+	broken := errors.New("broken")
+
+	tests := []struct {
+		setup  func(f *fixture)
+		name   string
+		reason string // in the last event of the cleanup
+		phase  core.CleanupPhase
+		want   []core.EventType
+	}{
+		{
+			name: "pull request not read", setup: func(f *fixture) { f.pullRequest("", broken) },
+			want: cleaned[:1], phase: core.CleanupFailed, reason: "broken",
+		},
+		{
+			name: "pull request closed", setup: func(f *fixture) { f.pullRequest(core.PullRequestClosed, nil) },
+			want: cleaned[:1], phase: core.CleanupSkipped,
+		},
+		{
+			name: "notes not kept",
+			setup: func(f *fixture) {
+				f.pullRequest(core.PullRequestOpen, nil)
+				f.keepsNotes(7, broken)
+			},
+			want: cleaned[:2], phase: core.CleanupFailed, reason: "broken",
+		},
+		{
+			name: "not removed",
+			setup: func(f *fixture) {
+				f.pullRequest(core.PullRequestOpen, nil)
+				f.keepsNotes(7, nil)
+				f.removes(7, broken)
+			},
+			want:  []core.EventType{core.EventPullRequestObserved, core.EventNotesKept, core.EventWorkerRemoveFailed},
+			phase: core.CleanupFailed, reason: "broken",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := store.NewMemory(fixedClock{})
+
+			f := newFixture(t, s)
+			f.backlog(7)
+			f.starts(7, core.WorkerRef{ID: testID}, nil)
+			f.observes(7, nil, finished(7, core.ResultPROpen))
+			tt.setup(f)
+
+			require.NoError(t, f.run(t.Context()))
+
+			types := f.types()
+			assert.Equal(t, append(slices.Clone(tt.want), core.EventRunFinished), types[4:])
+			assert.Equal(t, core.ReasonDone, f.state.Run.FinishReason)
+			assert.Equal(t, tt.phase, f.replayed(t).Workers[7].Cleanup)
+
+			var p struct {
+				Reason string `json:"reason"`
+			}
+
+			require.NoError(t, json.Unmarshal(f.events[len(f.events)-2].Payload, &p))
+			assert.Equal(t, tt.reason, p.Reason)
+
+			f = newFixture(t, s)
+			f.backlog()
+
+			want := tt.phase
+			if tt.phase == core.CleanupFailed {
+				f.cleansUp(7)
+
+				want = core.CleanupDone
+			}
+
+			require.NoError(t, f.run(t.Context()))
+			assert.Equal(t, want, f.replayed(t).Workers[7].Cleanup)
+			assert.Equal(t, core.ReasonNothingReady, f.state.Run.FinishReason)
+
+			// Nothing is left to do: the mocks expect no call.
+			f = newFixture(t, s)
+			f.backlog()
+
+			require.NoError(t, f.run(t.Context()))
+			assert.Equal(t, []core.EventType{core.EventRunResumed, core.EventRunFinished}, f.types())
+		})
+	}
+}
+
+// An interrupt stops the cleanup between two steps, never within one, and the next run starts it again.
+func TestEngine_Run_InterruptedCleanup(t *testing.T) {
+	tests := []struct {
+		setup func(f *fixture, cancel func())
+		name  string
+		want  []core.EventType
+	}{
+		{
+			name: "while reading the pull request",
+			setup: func(f *fixture, cancel func()) {
+				f.forge.EXPECT().PullRequestState(mock.Anything, mock.Anything).
+					RunAndReturn(func(ctx context.Context, _ string) (core.PullRequestState, error) {
+						cancel()
+
+						return "", ctx.Err()
+					}).Once()
+			},
+		},
+		{
+			name: "while keeping the notes",
+			setup: func(f *fixture, cancel func()) {
+				f.pullRequest(core.PullRequestOpen, nil)
+				f.runtime.EXPECT().KeepNotes(mock.Anything, mock.Anything).
+					RunAndReturn(func(ctx context.Context, _ core.KeepNotes) (core.NotesKept, error) {
+						cancel()
+
+						return core.NotesKept{Outcome: core.NotesCopied}, ctx.Err()
+					}).Once()
+			},
+			want: cleaned[:2],
+		},
+		{
+			name: "while removing",
+			setup: func(f *fixture, cancel func()) {
+				f.pullRequest(core.PullRequestOpen, nil)
+				f.keepsNotes(7, nil)
+				f.runtime.EXPECT().RemoveWorker(mock.Anything, mock.Anything).
+					RunAndReturn(func(ctx context.Context, _ core.RemoveWorker) error {
+						cancel()
+
+						return ctx.Err()
+					}).Once()
+			},
+			want: cleaned,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			s := store.NewMemory(fixedClock{})
+
+			f := newFixture(t, s)
+			f.backlog(7)
+			f.starts(7, core.WorkerRef{ID: testID}, nil)
+			f.observes(7, nil, finished(7, core.ResultPROpen))
+			tt.setup(f, cancel)
+
+			require.NoError(t, f.run(ctx))
+			assert.Equal(t, append(slices.Clone(tt.want), core.EventRunFinished), f.types()[4:])
+
+			f = newFixture(t, s)
+			f.backlog()
+
+			if len(tt.want) < len(cleaned) {
+				f.cleansUp(7)
+			}
+
+			require.NoError(t, f.run(t.Context()))
+			assert.Equal(t, core.CleanupDone, f.replayed(t).Workers[7].Cleanup)
+		})
+	}
 }
