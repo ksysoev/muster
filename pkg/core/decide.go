@@ -97,8 +97,10 @@ func decide(s *State) ([]Command, error) {
 	active, cleaning, refused := countWorkers(s)
 
 	if refused {
-		// No other issue could be started either. The workers that run are still brought to their end.
-		if active > 0 || cleaning {
+		// No other issue could be started either. The workers that run are still brought to their end, and their pull requests
+		// merged.
+		merging := slices.ContainsFunc(WaitingPRs(s), func(pr WaitingPR) bool { return !pr.ByUser })
+		if active > 0 || cleaning || merging {
 			return nil, nil
 		}
 

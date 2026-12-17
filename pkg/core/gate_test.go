@@ -108,6 +108,11 @@ func TestGate(t *testing.T) {
 			change: func(o *GateObserved) { o.MergeStatus, o.ReviewDecision = MergeStatusBlocked, ReviewRequired },
 		},
 		{name: "mergeable not known yet", want: "pending mergeable", change: func(o *GateObserved) { o.Mergeable = MergeableUnknown }},
+		{name: "merge status not known yet", want: "pending mergeable", change: func(o *GateObserved) { o.MergeStatus = MergeStatusUnknown }},
+		{name: "of someone else", want: "unknown someone else opened it", change: func(o *GateObserved) { o.OtherAuthor = true }},
+		{name: "for another issue", want: "unknown it closes #2 and not #1", change: func(o *GateObserved) { o.Closes = []int{2} }},
+		{name: "for this issue as well", want: "pass abc", change: func(o *GateObserved) { o.Closes = []int{2, 1} }},
+		{name: "merged by someone else", want: "merged", change: func(o *GateObserved) { o.State, o.OtherAuthor = PullRequestMerged, true }},
 		{name: "blocked", want: "pending blocked", change: func(o *GateObserved) { o.MergeStatus = MergeStatusBlocked }},
 		{name: "unstable", want: "pass abc", change: func(o *GateObserved) { o.MergeStatus = "unstable" }},
 	}

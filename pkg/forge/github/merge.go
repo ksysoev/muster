@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +23,8 @@ var (
 	ErrNotMerged = errors.New("the pull request is not merged")
 	// ErrFork means a branch is in a fork and not in the repository.
 	ErrFork = errors.New("the branch is in a fork")
+	// ErrBranchInUse means other pull requests are to be merged into a branch. Without it GitHub would close them.
+	ErrBranchInUse = errors.New("other pull requests are based on the branch")
 	// ErrBranchMoved means a branch has other commits than the merged pull request.
 	ErrBranchMoved = errors.New("the branch changed after the merge")
 )
@@ -110,7 +113,7 @@ func (f *Forge) mergeMethod(ctx context.Context, repo string) (string, error) {
 // DeleteBranch deletes the branch of a merged pull request on GitHub, never a local one. A branch that is gone already,
 // such as in a repository that deletes merged branches itself, is fine.
 //
-// It returns an error wrapping ErrNotMerged, ErrFork or ErrBranchMoved when the branch must stay.
+// It returns an error wrapping ErrNotMerged, ErrFork, ErrBranchMoved or ErrBranchInUse when the branch must stay.
 func (f *Forge) DeleteBranch(ctx context.Context, cmd core.DeleteBranch) error {
 	_, number, err := parsePullRequest(cmd.URL)
 	if err != nil {
@@ -156,11 +159,42 @@ func (f *Forge) DeleteBranch(ctx context.Context, cmd core.DeleteBranch) error {
 		return fmt.Errorf("%w: %s", ErrBranchMoved, pr.Branch)
 	}
 
+	if err := f.checkUnused(ctx, cmd.Repo, pr.Branch); err != nil {
+		return err
+	}
+
 	if _, err := f.gh.Run(ctx, "api", "--method", "DELETE", "repos/"+cmd.Repo+"/git/refs/"+path); err != nil && !isGone(err) {
 		return fmt.Errorf("failed to delete branch %s: %w", pr.Branch, err)
 	}
 
 	return nil
+}
+
+// checkUnused returns an error wrapping ErrBranchInUse when open pull requests of repo are based on branch.
+func (f *Forge) checkUnused(ctx context.Context, repo, branch string) error {
+	out, err := f.gh.Run(ctx, "pr", "list", "--repo", repo, "--state", "open", "--base", branch, "--json", "number")
+	if err != nil {
+		return fmt.Errorf("failed to read the pull requests based on branch %s: %w", branch, err)
+	}
+
+	var prs []struct {
+		Number int `json:"number"`
+	}
+
+	if err := json.Unmarshal(out, &prs); err != nil {
+		return fmt.Errorf("%w: %w", ErrBadResponse, err)
+	}
+
+	if len(prs) == 0 {
+		return nil
+	}
+
+	refs := make([]string, 0, len(prs))
+	for _, pr := range prs {
+		refs = append(refs, "#"+strconv.Itoa(pr.Number))
+	}
+
+	return fmt.Errorf("%w %s: %s", ErrBranchInUse, branch, strings.Join(refs, ", "))
 }
 
 // branchPath returns branch as a reference in the path of a URL.

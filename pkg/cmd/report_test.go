@@ -272,6 +272,10 @@ func TestReporter_Merge(t *testing.T) {
 			name: "unknown", worker: gate(core.VerdictUnknown, "", "no network, try it"),
 			want: "#7: pull request not checked (no network, try it), trying again\n",
 		},
+		{
+			name: "not the worker's", worker: core.Worker{Gate: core.Verdict{Kind: core.VerdictUnknown, Detail: "someone else opened it", ByUser: true}},
+			want: "#7: pull request is not the worker's (someone else opened it), muster does not merge it: merge or close it yourself\n",
+		},
 		{name: "passed", worker: wanted},
 		{name: "passed with auto-merge", worker: passed, want: "#7: pull request passed, GitHub merges it by itself\n"},
 		{name: "merged by the user", worker: core.Worker{PullRequest: core.PullRequestMerged}, want: "#7 merged → unblocks #8, #9\n"},

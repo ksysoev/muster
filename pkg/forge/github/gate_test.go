@@ -21,10 +21,11 @@ const (
 
 var pushedAt = time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
 
-// checkRun is a check run in GitHub's answer, of a workflow that a pull request started, minute minutes after 10:00.
-func checkRun(name, status, conclusion string, minute int, required bool) string {
-	return fmt.Sprintf(`{"name":%q,"status":%q,"conclusion":%q,"startedAt":"2026-12-17T10:%02d:00Z","isRequired":%t,
-		"checkSuite":{"workflowRun":{"event":"pull_request","workflow":{"name":"CI"}}}}`, name, status, conclusion, minute, required)
+// checkRun is a check run in GitHub's answer, in check suite number suite of a workflow that a pull request started.
+func checkRun(name, status, conclusion string, suite int, required bool) string {
+	return fmt.Sprintf(`{"name":%q,"status":%q,"conclusion":%q,"isRequired":%t,"checkSuite":{"databaseId":%d,
+		"app":{"slug":"github-actions"},"workflowRun":{"event":"pull_request","workflow":{"name":"CI"}}}}`,
+		name, status, conclusion, required, suite)
 }
 
 // page is GitHub's answer about an open pull request with these fields besides and one page of checks.
@@ -38,7 +39,7 @@ func page(fields, head, next string, checks ...string) string {
 		fields = `"state":"OPEN","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":null`
 	}
 
-	return fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"url":%q,"updatedAt":"2026-12-17T10:00:00Z","headRefOid":"abc",
+	return fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"url":%q,"viewerDidAuthor":true,"updatedAt":"2026-12-17T10:00:00Z","headRefOid":"abc",
 		"baseRefName":"main","baseRef":{"target":{"statusCheckRollup":{"state":"SUCCESS"}}},%s,
 		"commits":{"nodes":[{"commit":{"oid":%q,"committedDate":"2026-12-17T10:00:00Z","statusCheckRollup":%s}}]}}}}}`,
 		testPR, fields, head, rollup)
@@ -77,7 +78,7 @@ func TestForge_ReadGate(t *testing.T) {
 				`{"context":"status","state":"SUCCESS","isRequired":true}`, `{"context":"waits","state":"EXPECTED"}`, `{"context":"broken","state":"ERROR"}`),
 		},
 		{
-			name: "a check that ran again", want: open(func(o *core.GateObserved) {
+			name: "a workflow that was triggered again, and two jobs of one name", want: open(func(o *core.GateObserved) {
 				o.Checks = []core.Check{{Name: "a", State: core.CheckPassed}, {Name: "b", State: core.CheckPassed}, {Name: "b", State: core.CheckFailed}}
 			}),
 			out: page("", testHead, "", checkRun("a", "COMPLETED", "CANCELLED", 1, false), checkRun("a", "COMPLETED", "SUCCESS", 2, false),
@@ -93,6 +94,20 @@ func TestForge_ReadGate(t *testing.T) {
 				"baseRef":{"target":{"statusCheckRollup":null}},"latestOpinionatedReviews":{"nodes":[
 				{"author":{"login":"a"},"state":"CHANGES_REQUESTED","submittedAt":"2026-12-17T10:00:00Z"},
 				{"author":null,"state":"APPROVED","submittedAt":"2026-12-17T10:00:00Z"}]}`, testHead, ""),
+		},
+		{
+			name: "of someone else, for other issues", want: open(func(o *core.GateObserved) { o.OtherAuthor, o.Closes = true, []int{8, 9} }),
+			out: page(`"state":"OPEN","viewerDidAuthor":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","closingIssuesReferences":{"nodes":[
+				{"number":8,"repository":{"nameWithOwner":"o/r"}},{"number":9,"repository":{"nameWithOwner":"O/R"}},
+				{"number":7,"repository":{"nameWithOwner":"o/other"}}]}`, testHead, ""),
+		},
+		{
+			name: "a workflow without jobs yet", want: open(func(o *core.GateObserved) {
+				o.Checks = []core.Check{{Name: "lint", State: core.CheckPassed}, {Name: "Tests", State: core.CheckPending}}
+			}),
+			out: strings.Replace(page("", testHead, "", checkRun("lint", "COMPLETED", "SUCCESS", 1, false)), `"statusCheckRollup":{"contexts"`,
+				`"checkSuites":{"nodes":[{"status":"QUEUED","workflowRun":null},{"status":"COMPLETED","workflowRun":{"workflow":{"name":"Lint"}}},
+				{"status":"QUEUED","workflowRun":{"workflow":{"name":"Tests"}}}]},"statusCheckRollup":{"contexts"`, 1),
 		},
 		{
 			name: "in a merge queue", want: open(func(o *core.GateObserved) { o.Queued, o.MergeStatus = true, core.MergeStatusBlocked }),

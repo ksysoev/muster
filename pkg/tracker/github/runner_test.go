@@ -2,6 +2,8 @@ package github
 
 import (
 	"context"
+	"os/exec"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -57,6 +59,22 @@ func TestExecRunner_Canceled(t *testing.T) {
 	_, err := ExecRunner{Path: "/bin/sh"}.Run(ctx, "-c", "exit 0")
 
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+// Ctrl-C in a terminal goes to muster's process group, which gh must not be part of.
+func TestExecRunner_OwnProcessGroup(t *testing.T) {
+	const showGroup = "ps -o pgid= -p $$"
+
+	own, err := exec.CommandContext(t.Context(), "/bin/sh", "-c", showGroup).Output()
+	if err != nil {
+		t.Skip("needs ps")
+	}
+
+	out, err := ExecRunner{Path: "/bin/sh"}.Run(t.Context(), "-c", showGroup)
+
+	require.NoError(t, err)
+	assert.NotEmpty(t, strings.TrimSpace(string(out)))
+	assert.NotEqual(t, strings.TrimSpace(string(own)), strings.TrimSpace(string(out)))
 }
 
 func TestCommandError_Error(t *testing.T) {

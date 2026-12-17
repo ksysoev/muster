@@ -48,6 +48,8 @@ const (
 	MergeStatusBlocked MergeStatus = "blocked"
 	// MergeStatusDirty is one with conflicts.
 	MergeStatusDirty MergeStatus = "dirty"
+	// MergeStatusUnknown is one of which GitHub is still working it out.
+	MergeStatusUnknown MergeStatus = "unknown"
 )
 
 // ReviewDecision is what the review rules of a repository say about a pull request, empty when there are none.
@@ -107,8 +109,12 @@ type GateObserved struct {
 	Checks []Check `json:"checks,omitempty"`
 	// Reviews are the latest reviews of the reviewers.
 	Reviews []Review `json:"reviews,omitempty"`
+	// Closes are the issues of the same repository that a merge closes.
+	Closes []int `json:"closes,omitempty"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`
+	// OtherAuthor is true when someone else than the user that muster acts as opened the pull request.
+	OtherAuthor bool `json:"other_author,omitempty"`
 	// Draft is true for a draft.
 	Draft bool `json:"draft,omitempty"`
 	// BaseHasChecks is true when the last commit of the base branch has checks.
@@ -137,7 +143,7 @@ const (
 	VerdictDraft            VerdictKind = "draft"
 	VerdictMerged           VerdictKind = "merged"
 	VerdictClosed           VerdictKind = "closed"
-	// VerdictUnknown is one that could not be read, for the reason in Detail.
+	// VerdictUnknown is one that could not be read or that muster does not merge, for the reason in Detail.
 	VerdictUnknown VerdictKind = "unknown"
 )
 
@@ -164,6 +170,8 @@ type Verdict struct {
 	Wait Wait `json:"wait,omitempty"`
 	// Detail is the commit, the checks separated by commas, the base branch or the reason, by kind.
 	Detail string `json:"detail,omitempty"`
+	// ByUser is true for a pull request that is not the worker's, as far as can be told, so muster never merges it.
+	ByUser bool `json:"by_user,omitempty"`
 }
 
 // String returns the verdict in one line, such as "pass <sha>", "pending ci a,b" or "draft".
@@ -174,10 +182,10 @@ func (v *Verdict) String() string {
 }
 
 // same reports whether o says nothing new compared with v. Of a pull request that waits only what it waits for counts,
-// and of one that cannot be read only that.
+// and of one that cannot be read only that and whether muster would merge it.
 func (v *Verdict) same(o *Verdict) bool {
 	if v.Kind == VerdictPending || v.Kind == VerdictUnknown {
-		return v.Kind == o.Kind && v.Wait == o.Wait
+		return v.Kind == o.Kind && v.Wait == o.Wait && v.ByUser == o.ByUser
 	}
 
 	return *v == *o
@@ -188,6 +196,9 @@ func (v *Verdict) same(o *Verdict) bool {
 //
 // The checks that the base branch requires count, and when none of them is required all do. A request for changes counts
 // until something is pushed; then the pull request waits for another review.
+//
+// A worker writes the URL of its pull request itself, so one that is open and that cannot be the worker's is unknown: it
+// was opened by someone else, or closes issues but not the worker's.
 func Gate(o *GateObserved, now time.Time) Verdict {
 	failed, pending := countedChecks(o.Checks)
 	requestedAt, requested := changesRequested(o)
@@ -199,6 +210,10 @@ func Gate(o *GateObserved, now time.Time) Verdict {
 		return Verdict{Kind: VerdictMerged}
 	case o.State == PullRequestClosed:
 		return Verdict{Kind: VerdictClosed}
+	case o.OtherAuthor:
+		return Verdict{Kind: VerdictUnknown, Detail: "someone else opened it", ByUser: true}
+	case len(o.Closes) > 0 && !slices.Contains(o.Closes, o.Issue):
+		return Verdict{Kind: VerdictUnknown, Detail: fmt.Sprintf("it closes #%d and not #%d", o.Closes[0], o.Issue), ByUser: true}
 	case o.Draft:
 		return Verdict{Kind: VerdictDraft}
 	case o.Mergeable == MergeableConflicting || o.MergeStatus == MergeStatusDirty:
@@ -215,7 +230,7 @@ func Gate(o *GateObserved, now time.Time) Verdict {
 		return Verdict{Kind: VerdictBehind, Detail: o.Base}
 	case requested || o.ReviewDecision == ReviewRequired:
 		return Verdict{Kind: VerdictPending, Wait: WaitReview}
-	case o.Mergeable != MergeableYes:
+	case o.Mergeable != MergeableYes || o.MergeStatus == MergeStatusUnknown:
 		return Verdict{Kind: VerdictPending, Wait: WaitMergeable}
 	case o.MergeStatus == MergeStatusBlocked:
 		return Verdict{Kind: VerdictPending, Wait: WaitBlocked}

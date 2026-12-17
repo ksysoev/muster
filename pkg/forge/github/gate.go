@@ -22,20 +22,25 @@ const gateTimeout = 30 * time.Second
 const gateQuery = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      url state isDraft mergeable mergeStateStatus reviewDecision updatedAt headRefOid baseRefName isInMergeQueue
+      url viewerDidAuthor state isDraft mergeable mergeStateStatus reviewDecision updatedAt headRefOid baseRefName isInMergeQueue
       autoMergeRequest { enabledAt }
       baseRef { target { ... on Commit { statusCheckRollup { state } } } }
       latestOpinionatedReviews(first: 100) { nodes { author { login } state submittedAt } }
-      commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { contexts(first: 100, after: $after) {
-        pageInfo { hasNextPage endCursor }
-        nodes {
-          ... on CheckRun {
-            name status conclusion startedAt isRequired(pullRequestNumber: $number)
-            checkSuite { workflowRun { event workflow { name } } }
+      closingIssuesReferences(first: 50) { nodes { number repository { nameWithOwner } } }
+      commits(last: 1) { nodes { commit {
+        oid committedDate
+        checkSuites(first: 100) { nodes { status workflowRun { workflow { name } } } }
+        statusCheckRollup { contexts(first: 100, after: $after) {
+          pageInfo { hasNextPage endCursor }
+          nodes {
+            ... on CheckRun {
+              name status conclusion isRequired(pullRequestNumber: $number)
+              checkSuite { databaseId app { slug } workflowRun { event workflow { name } } }
+            }
+            ... on StatusContext { context state isRequired(pullRequestNumber: $number) }
           }
-          ... on StatusContext { context state isRequired(pullRequestNumber: $number) }
-        }
-      } } } } }
+        } }
+      } } }
     }
   }
 }`
@@ -68,13 +73,22 @@ type gatePullRequest struct {
 	Reviews          struct {
 		Nodes []gateReview `json:"nodes"`
 	} `json:"latestOpinionatedReviews"`
+	ClosingIssues struct {
+		Nodes []struct {
+			Repository struct {
+				NameWithOwner string `json:"nameWithOwner"`
+			} `json:"repository"`
+			Number int `json:"number"`
+		} `json:"nodes"`
+	} `json:"closingIssuesReferences"`
 	Commits struct {
 		Nodes []struct {
 			Commit gateCommit `json:"commit"`
 		} `json:"nodes"`
 	} `json:"commits"`
-	IsDraft        bool `json:"isDraft"`
-	IsInMergeQueue bool `json:"isInMergeQueue"`
+	ViewerDidAuthor bool `json:"viewerDidAuthor"`
+	IsDraft         bool `json:"isDraft"`
+	IsInMergeQueue  bool `json:"isInMergeQueue"`
 }
 
 // gateReview is a review that approves, requests changes or was dismissed, the latest of its author.
@@ -98,26 +112,38 @@ type gateCommit struct {
 			Nodes []gateCheck `json:"nodes"`
 		} `json:"contexts"`
 	} `json:"statusCheckRollup"`
-	OID string `json:"oid"`
+	OID         string `json:"oid"`
+	CheckSuites struct {
+		Nodes []struct {
+			WorkflowRun *workflowRun `json:"workflowRun"`
+			Status      string       `json:"status"`
+		} `json:"nodes"`
+	} `json:"checkSuites"`
+}
+
+// workflowRun is the GitHub Actions workflow that a check suite belongs to.
+type workflowRun struct {
+	Event    string `json:"event"`
+	Workflow struct {
+		Name string `json:"name"`
+	} `json:"workflow"`
 }
 
 // gateCheck is a check run, which has a name, or a commit status, which has a context.
 type gateCheck struct {
-	StartedAt  time.Time `json:"startedAt"`
-	CheckSuite struct {
-		WorkflowRun struct {
-			Event    string `json:"event"`
-			Workflow struct {
-				Name string `json:"name"`
-			} `json:"workflow"`
-		} `json:"workflowRun"`
-	} `json:"checkSuite"`
 	Name       string `json:"name"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
 	Context    string `json:"context"`
 	State      string `json:"state"`
-	IsRequired bool   `json:"isRequired"`
+	CheckSuite struct {
+		App struct {
+			Slug string `json:"slug"`
+		} `json:"app"`
+		WorkflowRun workflowRun `json:"workflowRun"`
+		DatabaseID  int64       `json:"databaseId"`
+	} `json:"checkSuite"`
+	IsRequired bool `json:"isRequired"`
 }
 
 // ReadGate reads what the merge gate needs to know about the pull request at url. It returns the errors of
@@ -147,6 +173,13 @@ func (f *Forge) ReadGate(ctx context.Context, repo, url string) (core.GateObserv
 		Base:           pr.BaseRefName, Head: pr.HeadRefOid, UpdatedAt: pr.UpdatedAt,
 		BaseHasChecks: pr.BaseRef != nil && pr.BaseRef.Target.StatusCheckRollup != nil,
 		Queued:        pr.IsInMergeQueue || pr.AutoMergeRequest != nil,
+		OtherAuthor:   !pr.ViewerDidAuthor,
+	}
+
+	for _, issue := range pr.ClosingIssues.Nodes {
+		if m := pullRequestPattern.FindStringSubmatch(pr.URL); len(m) > 0 && strings.EqualFold(m[1], issue.Repository.NameWithOwner) {
+			facts.Closes = append(facts.Closes, issue.Number)
+		}
 	}
 
 	if facts.State, err = parseState(pr.State); err != nil {
@@ -169,7 +202,7 @@ func (f *Forge) ReadGate(ctx context.Context, repo, url string) (core.GateObserv
 		return core.GateObserved{}, err
 	}
 
-	facts.HeadAt, facts.Checks = commit.CommittedDate, latestRuns(checks)
+	facts.HeadAt, facts.Checks = commit.CommittedDate, append(latestRuns(checks), commit.runningWorkflows()...)
 
 	return facts, nil
 }
@@ -231,44 +264,49 @@ func (f *Forge) readGatePage(ctx context.Context, repo, number, after string) (*
 	return res.Data.Repository.PullRequest, nil
 }
 
-// latestRuns returns the checks without the runs that a later one took the place of, such as one that was canceled
-// because of a push or started again.
-func latestRuns(checks []gateCheck) []core.Check {
-	type key struct{ name, workflow, event string }
+// runningWorkflows returns a pending check for every workflow that runs on the commit. A workflow that was just created
+// has no checks of its own yet. Suites of other apps are left out, as some never report anything.
+func (c *gateCommit) runningWorkflows() []core.Check {
+	var out []core.Check
 
-	type run struct {
-		startedAt time.Time
-		index     int
+	for _, suite := range c.CheckSuites.Nodes {
+		if suite.WorkflowRun != nil && suite.Status != "COMPLETED" {
+			out = append(out, core.Check{Name: suite.WorkflowRun.Workflow.Name, State: core.CheckPending})
+		}
+	}
+
+	return out
+}
+
+// latestRuns returns the checks without those that a later suite of the same workflow took the place of, such as one that
+// was canceled because the workflow was triggered again. GitHub lists a job that was run again only once, so checks of
+// one name in one suite are different jobs, and all of them count.
+func latestRuns(checks []gateCheck) []core.Check {
+	type key struct{ name, app, workflow, event string }
+
+	keyOf := func(c *gateCheck) key {
+		run := &c.CheckSuite.WorkflowRun
+
+		return key{name: c.Name, app: c.CheckSuite.App.Slug, workflow: run.Workflow.Name, event: run.Event}
+	}
+
+	latest := make(map[key]int64)
+
+	for i := range checks {
+		k := keyOf(&checks[i])
+		latest[k] = max(latest[k], checks[i].CheckSuite.DatabaseID)
 	}
 
 	var out []core.Check
 
-	latest := make(map[key]run)
-
 	for i := range checks {
 		c := &checks[i]
-		check := core.Check{Name: c.Name, State: c.state(), Required: c.IsRequired}
-
-		if c.Context != "" {
-			check.Name = c.Context
-			out = append(out, check)
-
-			continue
-		}
-
-		k := key{name: c.Name, workflow: c.CheckSuite.WorkflowRun.Workflow.Name, event: c.CheckSuite.WorkflowRun.Event}
-
-		before, ok := latest[k]
 
 		switch {
-		case !ok || c.StartedAt.Equal(before.startedAt):
-			// Of two that started at the same time both count.
-			latest[k] = run{startedAt: c.StartedAt, index: len(out)}
-			out = append(out, check)
-		case c.StartedAt.IsZero() || (!before.startedAt.IsZero() && c.StartedAt.After(before.startedAt)):
-			// One that has not started yet is the latest.
-			latest[k] = run{startedAt: c.StartedAt, index: before.index}
-			out[before.index] = check
+		case c.Context != "":
+			out = append(out, core.Check{Name: c.Context, State: c.state(), Required: c.IsRequired})
+		case c.CheckSuite.DatabaseID == latest[keyOf(c)]:
+			out = append(out, core.Check{Name: c.Name, State: c.state(), Required: c.IsRequired})
 		}
 	}
 

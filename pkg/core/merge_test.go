@@ -143,6 +143,35 @@ func TestMerge_Closed(t *testing.T) {
 	assert.True(t, s.state.Backlog.Stale)
 }
 
+// A pull request that is not the worker's is never merged, also when it could not be read before.
+func TestMerge_NotTheWorkers(t *testing.T) {
+	s := merging(t)
+
+	s.sees(0, func(o *GateObserved) { o.Reason = "no network" })
+	assert.False(t, WaitingPRs(&s.state)[0].ByUser)
+
+	assert.Empty(t, s.sees(time.Minute, func(o *GateObserved) { o.OtherAuthor = true }))
+	assert.True(t, s.state.Workers[1].Gate.ByUser)
+	assert.True(t, WaitingPRs(&s.state)[0].ByUser)
+}
+
+// After a refused start the run still merges the pull requests that it has.
+func TestMerge_AfterRefusedStart(t *testing.T) {
+	s := merging(t)
+	s.state.Workers[2] = Worker{Issue: 2, Phase: PhaseStartFailed, StartFailure: StartFailedRefused}
+
+	assert.Empty(t, s.sees(0, red), "the run goes on")
+	assert.Equal(t, merge, s.sees(time.Minute, nil))
+	s.do(time.Minute, EventMergeStarted, MergeStarted{Issue: 1, Head: "abc"})
+	s.do(time.Minute, EventMergeFinished, MergeFinished{Issue: 1, State: MergeDone})
+	s.do(time.Minute, EventNotesKept, NotesKept{Issue: 1, ID: "aaaa", Outcome: NotesNone})
+	assert.Equal(t, []string{"finish_run"}, s.do(time.Minute, EventWorkerRemoved, WorkerRemoved{Issue: 1, ID: "aaaa"}))
+
+	s = merging(t)
+	s.state.Workers[2] = Worker{Issue: 2, Phase: PhaseStartFailed, StartFailure: StartFailedRefused}
+	assert.Equal(t, []string{"finish_run"}, s.sees(0, func(o *GateObserved) { o.OtherAuthor = true }), "nothing to wait for")
+}
+
 func TestMerge_Failed(t *testing.T) {
 	s := merging(t)
 
@@ -237,6 +266,30 @@ func TestMerge_Resumed(t *testing.T) {
 			assert.Equal(t, tt.want, s.sees(time.Hour, tt.change))
 		})
 	}
+
+	t.Run("the request did not arrive", func(t *testing.T) {
+		s := merging(t)
+		s.sees(0, nil)
+		s.do(0, EventMergeStarted, MergeStarted{Issue: 1, Head: "abc"})
+		s.do(time.Hour, EventRunResumed, RunResumed{Config: s.state.Run.Config})
+
+		assert.Empty(t, s.sees(time.Hour, red))
+		assert.Zero(t, s.state.Workers[1].Merge)
+		assert.Equal(t, []string{"keep_notes/1"}, s.sees(2*time.Hour, mergedByUser), "the branch is the user's")
+	})
+
+	t.Run("without merging", func(t *testing.T) {
+		s := merging(t)
+		s.sees(0, nil)
+		s.do(0, EventMergeStarted, MergeStarted{Issue: 1, Head: "abc"})
+
+		cfg := s.state.Run.Config
+		cfg.NoMerge = true
+		s.do(time.Hour, EventRunResumed, RunResumed{Config: cfg})
+
+		assert.NotContains(t, s.do(time.Hour, EventPullRequestObserved, PullRequestObserved{Issue: 1, State: PullRequestMerged}),
+			"delete_branch/1")
+	})
 
 	t.Run("before the request", func(t *testing.T) {
 		s := merging(t)

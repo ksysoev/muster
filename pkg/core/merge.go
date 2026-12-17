@@ -101,6 +101,9 @@ func (w *Worker) gated(o *GateObserved, noMerge bool, now time.Time) Worker {
 
 	switch {
 	case m.State == "" || m.State == MergeDone:
+	case m.State == MergeAsking && !o.Queued:
+		// The process that asked died, and GitHub did not take the request.
+		*m = Merge{}
 	case o.Queued:
 		// Also a request that seemed to fail, or whose outcome nobody saw.
 		m.State, m.Reason, m.UnqueuedAt = MergeQueued, "", time.Time{}
@@ -259,7 +262,7 @@ func mergeCommands(s *State, issue int) ([]Command, error) {
 	case w.Merge.Wanted:
 		typ = CommandMergePullRequest
 		payload = MergePullRequest{Issue: issue, Repo: s.Run.Config.Repo, URL: w.Result.PRURL, Head: w.Gate.Detail}
-	case w.leavesBranch():
+	case w.leavesBranch() && !s.Run.Config.NoMerge:
 		typ, payload = CommandDeleteBranch, DeleteBranch{Issue: issue, Repo: s.Run.Config.Repo, URL: w.Result.PRURL}
 	default:
 		return nil, nil

@@ -108,7 +108,7 @@ case "$1 $2" in
     fi
     if [ -f "pr-$n" ]; then state="$(cat "pr-$n")"; fi
     if [ -f "checks-$n" ]; then conclusion="$(cat "checks-$n")"; fi
-    echo '{"data":{"repository":{"pullRequest":{"url":"https://github.com/o/repo/pull/'"$n"'","state":"'"$state"'",
+    echo '{"data":{"repository":{"pullRequest":{"viewerDidAuthor":true,"url":"https://github.com/o/repo/pull/'"$n"'","state":"'"$state"'",
       "mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"abc'"$n"'","baseRefName":"main","isInMergeQueue":'"$queued"',
       "commits":{"nodes":[{"commit":{"oid":"abc'"$n"'","statusCheckRollup":{"contexts":{"nodes":[
       {"name":"tests","status":"COMPLETED","conclusion":"'"$conclusion"'"}]}}}}]}}}}}'
@@ -139,6 +139,7 @@ pr\ view)
   if [ -f queue ]; then : > "queued-$3"; exit; fi
   echo MERGED > "pr-$3"; : > "closed-$(($3 - 33))" ;;
 "api repos/o/repo/git/ref/heads/feat/"*) echo "abc${2##*/}" ;;
+"pr list") echo '[]' ;;
 "api --method") echo "$3 $4" >> deleted ;;
 *) echo "unexpected gh $*" >&2; exit 9 ;;
 esac`

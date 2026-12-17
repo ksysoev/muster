@@ -296,6 +296,10 @@ func gateText(w *core.Worker) string {
 
 		return "is closed, worker " + w.ID + " left in place"
 	case core.VerdictUnknown:
+		if w.Gate.ByUser {
+			return "is not the worker's (" + w.Gate.Detail + "), muster does not merge it: merge or close it yourself"
+		}
+
 		return "not checked (" + w.Gate.Detail + "), trying again"
 	default:
 		if !w.Merge.Wanted && !queued {

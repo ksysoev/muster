@@ -67,7 +67,8 @@ type ExecRunner struct {
 	Path string
 }
 
-// Run runs gh with args and returns its standard output. See Runner.
+// Run runs gh with args and returns its standard output. See Runner. gh gets a process group of its own, so that Ctrl-C in
+// the terminal reaches muster only and never cuts a merge short.
 func (r ExecRunner) Run(ctx context.Context, args ...string) ([]byte, error) {
 	path := r.Path
 	if path == "" {
@@ -81,6 +82,7 @@ func (r ExecRunner) Run(ctx context.Context, args ...string) ([]byte, error) {
 
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Stderr = &stderr
+	setProcessGroup(cmd)
 
 	out, err := cmd.Output()
 	if err == nil {

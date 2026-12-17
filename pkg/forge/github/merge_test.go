@@ -112,6 +112,7 @@ func TestForge_DeleteBranch(t *testing.T) {
 	const (
 		view   = "pr view 40 --repo o/r --json state,headRefName,headRefOid,isCrossRepository"
 		read   = "api repos/o/r/git/ref/heads/feat/1%23a --jq .object.sha"
+		based  = "pr list --repo o/r --state open --base feat/1#a --json number"
 		remove = "api --method DELETE repos/o/r/git/refs/heads/feat/1%23a"
 		merged = `{"state":"MERGED","headRefName":"feat/1#a","headRefOid":"abc"}`
 	)
@@ -124,12 +125,24 @@ func TestForge_DeleteBranch(t *testing.T) {
 		name    string
 		calls   []call
 	}{
-		{name: "deleted", calls: []call{{args: view, out: merged}, {args: read, out: "abc\n"}, {args: remove}}},
+		{name: "deleted", calls: []call{{args: view, out: merged}, {args: read, out: "abc\n"}, {args: based, out: "[]"}, {args: remove}}},
+		{
+			name: "base of other pull requests", wantErr: ErrBranchInUse,
+			calls: []call{{args: view, out: merged}, {args: read, out: "abc\n"}, {args: based, out: `[{"number":41},{"number":42}]`}},
+		},
+		{
+			name: "others not read", wantErr: broken,
+			calls: []call{{args: view, out: merged}, {args: read, out: "abc\n"}, {args: based, err: broken}},
+		},
+		{
+			name: "others not JSON", wantErr: ErrBadResponse,
+			calls: []call{{args: view, out: merged}, {args: read, out: "abc\n"}, {args: based}},
+		},
 		{name: "gone already", calls: []call{{args: view, out: merged}, {args: read, err: notFound}}},
 		{
 			name: "gone in the meantime",
 			calls: []call{
-				{args: view, out: merged}, {args: read, out: "abc\n"},
+				{args: view, out: merged}, {args: read, out: "abc\n"}, {args: based, out: "[]"},
 				{args: remove, err: errors.New("gh: Reference does not exist (HTTP 422)")},
 			},
 		},
@@ -143,7 +156,7 @@ func TestForge_DeleteBranch(t *testing.T) {
 		{name: "not JSON", wantErr: ErrBadResponse, calls: []call{{args: view}}},
 		{name: "not read", wantErr: broken, calls: []call{{args: view, err: broken}}},
 		{name: "branch not read", wantErr: broken, calls: []call{{args: view, out: merged}, {args: read, err: broken}}},
-		{name: "refused", wantErr: broken, calls: []call{{args: view, out: merged}, {args: read, out: "abc"}, {args: remove, err: broken}}},
+		{name: "refused", wantErr: broken, calls: []call{{args: view, out: merged}, {args: read, out: "abc"}, {args: based, out: "[]"}, {args: remove, err: broken}}},
 	}
 
 	for _, tt := range tests {
