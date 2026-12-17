@@ -208,6 +208,34 @@ func TestReduce_PullRequestOfEndedWorkerGone(t *testing.T) {
 	assert.Equal(t, "finish_run", cmds[0].ID)
 }
 
+// A pull request that was closed and not merged closes no issue, so nothing is waited for, unless it is opened again.
+func TestReduce_PullRequestClosedThenGone(t *testing.T) {
+	open := TaskObserved{Number: 1, ClosingPRs: []PullRef{{Number: 40, Open: true}}}
+	s := queueState(open, blockedBy(2, 1))
+	s.Workers = map[int]Worker{1: withPR(1, PullRequestOpen)}
+
+	reduce := func(typ EventType, payload string) {
+		var err error
+
+		s, _, err = Reduce(s, event(9, typ, finishTime, payload))
+		require.NoError(t, err)
+	}
+	closing := `{"repo":"o/r","viewer":"me","open_issues":[1,2],"tasks":[1,2],"unchanged":[2]}`
+
+	reduce(EventPullRequestObserved, `{"issue":1,"state":"closed"}`)
+	reduce(EventTaskObserved, `{"number":1}`)
+	reduce(EventBacklogObserved, closing)
+	assert.Equal(t, ActivityNone, Remaining(&s))
+
+	reduce(EventTaskObserved, `{"number":1,"closing_prs":[{"number":40,"open":true}]}`)
+	reduce(EventBacklogObserved, closing)
+	assert.Equal(t, ActivityPullRequest, Remaining(&s))
+
+	reduce(EventTaskObserved, `{"number":1}`)
+	reduce(EventBacklogObserved, closing)
+	assert.Equal(t, ActivityBlocked, Remaining(&s))
+}
+
 func TestWaitingPRs(t *testing.T) {
 	s := queueState(
 		TaskObserved{Number: 1, ClosingPRs: []PullRef{{Number: 40, Open: true}}},

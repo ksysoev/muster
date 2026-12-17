@@ -153,10 +153,14 @@ func applyTaskObserved(s *State, e *Event) error {
 	}
 
 	before := backlog.Tasks[p.Number]
-	if w, ok := s.Workers[p.Number]; ok && !w.Active() && w.MergedAt.IsZero() &&
-		len(openPRs(before.ClosingPRs, backlog.Repo)) > 0 && len(openPRs(p.ClosingPRs, backlog.Repo)) == 0 {
-		w.MergedAt = e.Time
-		s.setWorker(&w)
+	gone := len(openPRs(before.ClosingPRs, backlog.Repo)) > 0 && len(openPRs(p.ClosingPRs, backlog.Repo)) == 0
+
+	if w, ok := s.Workers[p.Number]; ok && gone && !w.Active() {
+		// The read after a pull request was seen closed only confirms that. One that is gone later was opened again.
+		if closed := w.PullRequest == PullRequestClosed && backlog.Stale; !closed {
+			w.MergedAt = e.Time
+			s.setWorker(&w)
+		}
 	}
 
 	tasks := maps.Clone(backlog.Tasks)

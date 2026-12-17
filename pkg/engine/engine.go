@@ -26,9 +26,9 @@ const (
 	DefaultBacklogInterval = 5 * time.Minute
 )
 
-// pullRequestsTimeout limits one look at all waiting pull requests, so that a GitHub that hangs does not keep the run from
-// watching its workers.
-const pullRequestsTimeout = time.Minute
+// DefaultPullRequestsTimeout limits one look at all waiting pull requests, so that many of them, or a GitHub that hangs,
+// do not keep the run from watching its workers.
+const DefaultPullRequestsTimeout = time.Minute
 
 // maxBacklogFailures is how many reads of the backlog may fail in a row before a run with nothing to watch gives up. At
 // one try a minute that is enough for a network that comes back.
@@ -53,6 +53,9 @@ type Config struct {
 	// PullRequestInterval is the time between two looks at the waiting pull requests, DefaultPullRequestInterval when
 	// zero. A backlog that could not be read is tried again after the same time.
 	PullRequestInterval time.Duration
+	// PullRequestsTimeout limits one look at all waiting pull requests, DefaultPullRequestsTimeout when zero. The next look
+	// begins with those that were left.
+	PullRequestsTimeout time.Duration
 	// BacklogInterval is the longest time between two reads of the backlog, DefaultBacklogInterval when zero.
 	BacklogInterval time.Duration
 }
@@ -71,6 +74,9 @@ type Engine struct {
 	state core.State
 	// seq is the sequence number of the last event in state.
 	seq uint64
+	// firstPullRequest is the issue the next look at the pull requests begins with: the first one that the last look had
+	// no time for, or 0.
+	firstPullRequest int
 	// backlogFailures is the number of reads of the backlog that failed in a row.
 	backlogFailures int
 	// unreadable is true while the workers cannot be read, so that a lasting failure is logged once.
@@ -89,6 +95,10 @@ func New(cfg Config) *Engine { //nolint:gocritic // hugeParam: called once per r
 
 	if cfg.PullRequestInterval <= 0 {
 		cfg.PullRequestInterval = DefaultPullRequestInterval
+	}
+
+	if cfg.PullRequestsTimeout <= 0 {
+		cfg.PullRequestsTimeout = DefaultPullRequestsTimeout
 	}
 
 	if cfg.BacklogInterval <= 0 {
@@ -303,6 +313,9 @@ func (e *Engine) startWorker(ctx context.Context, cmd *core.Command) error {
 	// Nothing is recorded, so the worker stays starting and its session is looked for later, by the next run when this
 	// one has nothing else to do.
 	if errors.Is(err, core.ErrStartUnknown) {
+		// Another slot may be free. No event says so, hence a fresh backlog leads to the next decision.
+		e.nextBacklog = time.Time{}
+
 		return e.leaveStarting(ctx, p.Issue, fmt.Errorf("failed to start a worker for issue #%d, run again to look for it: %w", p.Issue, err))
 	}
 
@@ -357,8 +370,6 @@ func (e *Engine) leaveStarting(ctx context.Context, issue int, err error) error 
 	}
 
 	e.startUnknown = true
-	// Another slot may be free. No event says so, hence a fresh backlog leads to the next decision.
-	e.nextBacklog = time.Time{}
 
 	return nil
 }
@@ -490,10 +501,14 @@ func (e *Engine) observePullRequests(ctx context.Context) error {
 
 	var unreadable error
 
-	lookCtx, cancel := context.WithTimeout(ctx, pullRequestsTimeout)
+	lookCtx, cancel := context.WithTimeout(ctx, e.cfg.PullRequestsTimeout)
 	defer cancel()
 
-	for _, issue := range slices.Sorted(maps.Keys(e.state.Workers)) {
+	issues := slices.Sorted(maps.Keys(e.state.Workers))
+	first, _ := slices.BinarySearch(issues, e.firstPullRequest)
+	e.firstPullRequest = 0
+
+	for _, issue := range slices.Concat(issues[first:], issues[:first]) {
 		w := e.state.Workers[issue]
 		if !w.WaitsForMerge() {
 			continue
@@ -505,6 +520,14 @@ func (e *Engine) observePullRequests(ctx context.Context) error {
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
+		case err != nil && lookCtx.Err() != nil:
+			if e.firstPullRequest == 0 {
+				e.firstPullRequest = issue
+			}
+
+			unreadable = errors.Join(unreadable, err)
+
+			continue
 		case errors.Is(err, core.ErrNoPullRequest):
 			state, p.Reason = core.PullRequestNone, err.Error()
 		case err != nil:

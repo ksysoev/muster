@@ -617,6 +617,48 @@ func TestEngine_Run_SameDecisionTwice(t *testing.T) {
 	assert.Equal(t, []int{1, 2, 4}, w.started)
 }
 
+// A look that has no time for every pull request goes on next time where it stopped.
+func TestEngine_Run_ManyPullRequests(t *testing.T) {
+	w := newWorld(map[int][]int{1: nil, 2: nil, 3: nil})
+	s := store.NewMemory(fixedClock{})
+	engine := w.config(s)
+	engine.PullRequestsTimeout = 30 * time.Millisecond
+	engine.Forge = &slow{world: w}
+	cfg := testConfig()
+	cfg.Parallel = 3
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	require.NoError(t, New(engine).Run(ctx, cfg))
+
+	_, _, state := replayStarts(t, s)
+	assert.Equal(t, core.ReasonDone, state.Run.FinishReason)
+	assert.Equal(t, core.PullRequestMerged, state.Workers[3].PullRequest)
+}
+
+// slow is a forge on which only the pull request of issue 3 is ever merged before those of 1 and 2, whose reads take
+// nearly all the time of a look.
+type slow struct{ *world }
+
+func (f *slow) PullRequestState(ctx context.Context, repo, url string) (core.PullRequestState, error) {
+	_, third := f.prs[3]
+	if strings.HasSuffix(url, "/3") || !third {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+
+		return f.world.PullRequestState(ctx, repo, url)
+	}
+
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-time.After(20 * time.Millisecond):
+		return core.PullRequestOpen, nil
+	}
+}
+
 // awayOnce is a world whose second read of the backlog fails.
 type awayOnce struct{ *world }
 
