@@ -180,7 +180,8 @@ func TestTracker_ReadBacklog_MapsFacts(t *testing.T) {
 					map[string]any{"number": 2, "state": "CLOSED", "repository": map[string]any{"nameWithOwner": "a/b"}},
 				}},
 				"closedByPullRequestsReferences": map[string]any{"nodes": []any{
-					map[string]any{"number": 30, "state": "OPEN"}, map[string]any{"number": 31, "state": "MERGED"},
+					map[string]any{"number": 30, "state": "OPEN", "repository": map[string]any{"nameWithOwner": "o/r"}},
+					map[string]any{"number": 31, "state": "MERGED", "repository": map[string]any{"nameWithOwner": "x/y"}},
 				}},
 			},
 			{"number": 3, "title": "Three", "milestone": map[string]any{"title": "Someday", "dueOn": nil}},
@@ -198,7 +199,7 @@ func TestTracker_ReadBacklog_MapsFacts(t *testing.T) {
 				Milestone: &core.Milestone{Title: "v1", DueOn: &due},
 				Assignees: []string{"me", "bob"}, Labels: []string{"Zeta", "alpha"}, OpenSubIssues: 3,
 				BlockedBy:  []core.IssueRef{{Repo: "o/r", Number: 6, Open: true}, {Repo: "a/b", Number: 2}},
-				ClosingPRs: []core.PullRef{{Number: 30, Open: true}, {Number: 31}},
+				ClosingPRs: []core.PullRef{{Repo: "o/r", Number: 30, Open: true}, {Repo: "x/y", Number: 31}},
 			},
 		},
 		Backlog: core.BacklogObserved{Repo: "o/r", Viewer: "me", OpenIssues: []int{3, 7}, Tasks: []int{3, 7}},
@@ -378,6 +379,37 @@ func TestTracker_ReadBacklog_Errors(t *testing.T) {
 			}
 
 			assert.Contains(t, err.Error(), tt.wantMsg)
+			assert.Equal(t, core.BacklogRead{}, got)
+		})
+	}
+}
+
+func TestTracker_ReadBacklog_TruncatedLists(t *testing.T) {
+	more := map[string]any{"pageInfo": map[string]any{"hasNextPage": true}, "nodes": []any{}}
+
+	tests := []struct {
+		name  string
+		field string
+		want  string
+	}{
+		{name: "labels", field: "labels", want: "issue #5 has more labels than muster reads"},
+		{name: "blocking issues", field: "blockedBy", want: "issue #5 has more blocking issues than muster reads"},
+		{
+			name: "closing pull requests", field: "closedByPullRequestsReferences",
+			want: "issue #5 has more closing pull requests than muster reads",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			issue := plainIssue(5)
+			issue[tt.field] = more
+			f := &fakeGitHub{viewer: "me", issues: []map[string]any{plainIssue(4), issue}}
+
+			got, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", "")
+
+			require.ErrorIs(t, err, ErrGraphQL)
+			assert.ErrorContains(t, err, tt.want)
 			assert.Equal(t, core.BacklogRead{}, got)
 		})
 	}

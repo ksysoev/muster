@@ -114,3 +114,38 @@ func TestBacklog_Errors(t *testing.T) {
 		})
 	}
 }
+
+// failingStore fails every Append after the first ok ones.
+type failingStore struct {
+	core.Store
+	ok int
+}
+
+func (s *failingStore) Append(ctx context.Context, typ core.EventType, payload json.RawMessage) (core.Event, error) {
+	if s.ok == 0 {
+		return core.Event{}, errors.New("disk full")
+	}
+
+	s.ok--
+
+	return s.Store.Append(ctx, typ, payload)
+}
+
+func TestBacklog_StoreFailsPartWay(t *testing.T) {
+	tracker := core.NewMockTracker(t)
+	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "").Return(core.BacklogRead{
+		Tasks:   []core.TaskObserved{{Number: 1}, {Number: 2}},
+		Backlog: core.BacklogObserved{Repo: "o/r", Tasks: []int{1, 2}},
+	}, nil)
+
+	mem := store.NewMemory(fixedClock{})
+
+	err := Backlog(context.Background(), tracker, &failingStore{Store: mem, ok: 1}, "o/r", "")
+
+	require.ErrorContains(t, err, "failed to record task_observed: disk full")
+
+	events, rerr := mem.ReadFrom(context.Background(), 0)
+	require.NoError(t, rerr)
+	require.Len(t, events, 1, "the task recorded before the failure stays")
+	assert.Equal(t, core.EventTaskObserved, events[0].Type, "the read is never closed")
+}

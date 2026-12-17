@@ -90,7 +90,7 @@ func runPlan(ctx context.Context, w io.Writer, tracker core.Tracker, clock core.
 
 	state, err := replay(events)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to replay the observed backlog: %w", err)
 	}
 
 	rules := core.DefaultRules()

@@ -82,7 +82,12 @@ func (t *Tracker) ReadBacklog(ctx context.Context, repo, milestone string) (core
 	}
 
 	for i := range issues {
-		read.Tasks = append(read.Tasks, issues[i].task())
+		task, err := issues[i].task()
+		if err != nil {
+			return core.BacklogRead{}, fmt.Errorf("failed to read open issues of %s: %w", repo, err)
+		}
+
+		read.Tasks = append(read.Tasks, task)
 		read.Backlog.Tasks = append(read.Backlog.Tasks, issues[i].Number)
 	}
 
@@ -283,10 +288,13 @@ const issuesQuery = `query($owner: String!, $name: String!, $cursor: String%s) {
         number title body
         milestone { title dueOn }
         assignees(first: 10) { nodes { login } }
-        labels(first: 100) { nodes { name } }
+        labels(first: 100) { pageInfo { hasNextPage } nodes { name } }
         subIssuesSummary { total completed }
-        blockedBy(first: 50) { nodes { number state repository { nameWithOwner } } }
-        closedByPullRequestsReferences(first: 10, includeClosedPrs: false) { nodes { number state } }
+        blockedBy(first: 50) { pageInfo { hasNextPage } nodes { number state repository { nameWithOwner } } }
+        closedByPullRequestsReferences(first: 10, includeClosedPrs: false) {
+          pageInfo { hasNextPage }
+          nodes { number state repository { nameWithOwner } }
+        }
       }
     }
   }
@@ -322,6 +330,7 @@ type issueNode struct {
 		Nodes []struct {
 			Name string `json:"name"`
 		} `json:"nodes"`
+		PageInfo pageInfo `json:"pageInfo"`
 	} `json:"labels"`
 	BlockedBy struct {
 		Nodes []struct {
@@ -331,12 +340,17 @@ type issueNode struct {
 			} `json:"repository"`
 			Number int `json:"number"`
 		} `json:"nodes"`
+		PageInfo pageInfo `json:"pageInfo"`
 	} `json:"blockedBy"`
 	ClosedByPullRequestsReferences struct {
 		Nodes []struct {
-			State  string `json:"state"`
-			Number int    `json:"number"`
+			State      string `json:"state"`
+			Repository struct {
+				NameWithOwner string `json:"nameWithOwner"`
+			} `json:"repository"`
+			Number int `json:"number"`
 		} `json:"nodes"`
+		PageInfo pageInfo `json:"pageInfo"`
 	} `json:"closedByPullRequestsReferences"`
 	SubIssuesSummary struct {
 		Total     int `json:"total"`
@@ -373,8 +387,25 @@ func (r *repoQuery) openNumbers(ctx context.Context) ([]int, error) {
 	return numbers, nil
 }
 
-// task maps the issue to the facts core records.
-func (n *issueNode) task() core.TaskObserved {
+// task maps the issue to the facts core records. It returns an error wrapping ErrGraphQL when a list that decides
+// the issue's status (labels, blocking issues, closing pull requests) has more entries than one page holds: a
+// status derived from part of a list could be wrong. Assignees are not checked: GitHub allows at most 10.
+func (n *issueNode) task() (core.TaskObserved, error) {
+	lists := []struct {
+		name string
+		more bool
+	}{
+		{name: "labels", more: n.Labels.PageInfo.HasNextPage},
+		{name: "blocking issues", more: n.BlockedBy.PageInfo.HasNextPage},
+		{name: "closing pull requests", more: n.ClosedByPullRequestsReferences.PageInfo.HasNextPage},
+	}
+
+	for _, l := range lists {
+		if l.more {
+			return core.TaskObserved{}, fmt.Errorf("%w: issue #%d has more %s than muster reads", ErrGraphQL, n.Number, l.name)
+		}
+	}
+
 	t := core.TaskObserved{
 		Number:        n.Number,
 		Title:         n.Title,
@@ -401,8 +432,10 @@ func (n *issueNode) task() core.TaskObserved {
 	}
 
 	for _, pr := range n.ClosedByPullRequestsReferences.Nodes {
-		t.ClosingPRs = append(t.ClosingPRs, core.PullRef{Number: pr.Number, Open: pr.State == stateOpen})
+		t.ClosingPRs = append(t.ClosingPRs, core.PullRef{
+			Repo: pr.Repository.NameWithOwner, Number: pr.Number, Open: pr.State == stateOpen,
+		})
 	}
 
-	return t
+	return t, nil
 }

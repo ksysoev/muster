@@ -65,6 +65,13 @@ func TestBuildQueue_Status(t *testing.T) {
 			status: StatusHasPR, detail: "#3,#5",
 		},
 		{
+			name: "has-pr names pull requests of other repositories",
+			task: TaskObserved{Number: 1, ClosingPRs: []PullRef{
+				{Repo: "O/R", Number: 3, Open: true}, {Repo: "a/b", Number: 7, Open: true},
+			}},
+			status: StatusHasPR, detail: "#3,a/b#7",
+		},
+		{
 			name:   "closed pull request only",
 			task:   TaskObserved{Number: 1, ClosingPRs: []PullRef{{Number: 4}}},
 			status: StatusReady, detail: "-",

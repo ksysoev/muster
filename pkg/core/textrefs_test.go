@@ -20,6 +20,7 @@ func TestTextBlockers(t *testing.T) {
 		{name: "quoted blocked by", body: "> Blocked by #8", want: []int{8}},
 		{name: "list and quote markers", body: "* > - Blocked by: #1", want: []int{1}},
 		{name: "case ignored", body: "BLOCKED BY: #3", want: []int{3}},
+		{name: "phrase must end at a word boundary", body: "Depends only on #12\nBlocked bystanders: #13", want: nil},
 		{name: "blocked by not at line start", body: "This is blocked by #3", want: nil},
 		{
 			name: "dependencies section ends at blank line after content",
@@ -117,6 +118,21 @@ func TestFollowUpSource(t *testing.T) {
 		{name: "marker names a blocker anyway", body: "Follow-up of #3", repo: "o/r", blockers: []string{"#3"}, self: 9, want: 3},
 		{name: "self reference excluded", body: "This is #9, follow-up of #9; from #2", repo: "o/r", self: 9, want: 2},
 		{name: "only self", body: "#9", repo: "o/r", self: 9, want: 0},
+		{name: "source marker must start a word", body: "See #2, resource #3", repo: "o/r", self: 9, want: 2},
+		{
+			name: "marker URL ignores case",
+			body: "#1\nFollow-up of GitHub.com/O/R/Issues/12",
+			repo: "o/r",
+			self: 9,
+			want: 12,
+		},
+		{
+			name: "first URL ignores case",
+			body: "Seen in https://github.com/KSysoev/Muster/issues/11 then #4",
+			repo: "ksysoev/muster",
+			self: 9,
+			want: 11,
+		},
 		{name: "prefixed refs not matched", body: "a/b#3 x#4 #5", repo: "o/r", self: 9, want: 5},
 	}
 

@@ -137,7 +137,7 @@ func status(b *Backlog, t *TaskObserved, rules *Rules, m *matcher, item *QueueIt
 		return StatusSkipped, label
 	}
 
-	if prs := openPRs(t.ClosingPRs); len(prs) > 0 {
+	if prs := openPRs(t.ClosingPRs, b.Repo); len(prs) > 0 {
 		return StatusHasPR, strings.Join(prs, ",")
 	}
 
@@ -230,13 +230,17 @@ func blockers(b *Backlog, t *TaskObserved) []string {
 	return out
 }
 
-// openPRs returns the open pull requests of prs as "#n".
-func openPRs(prs []PullRef) []string {
+// openPRs returns the open pull requests of prs: "#n" in repo, "owner/repo#n" in another repository.
+func openPRs(prs []PullRef, repo string) []string {
 	var out []string
 
 	for _, pr := range prs {
-		if pr.Open {
+		switch {
+		case !pr.Open:
+		case pr.Repo == "" || strings.EqualFold(pr.Repo, repo):
 			out = append(out, "#"+strconv.Itoa(pr.Number))
+		default:
+			out = append(out, pr.Repo+"#"+strconv.Itoa(pr.Number))
 		}
 	}
 

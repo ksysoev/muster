@@ -112,8 +112,10 @@ type IssueRef struct {
 	Open bool `json:"open"`
 }
 
-// PullRef names a pull request of the same repository.
+// PullRef names a pull request, which may live in another repository.
 type PullRef struct {
+	// Repo is the pull request's repository as "owner/repo"; empty means the issue's own repository.
+	Repo string `json:"repo,omitempty"`
 	// Number is the pull request number.
 	Number int `json:"number"`
 	// Open is true while the pull request is open.

@@ -174,6 +174,22 @@ func TestRunPlan_TrackerError(t *testing.T) {
 	}
 }
 
+func TestRunPlan_InvalidObservation(t *testing.T) {
+	tracker := core.NewMockTracker(t)
+	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "").Return(core.BacklogRead{
+		Tasks:   []core.TaskObserved{{Number: 0, Title: "no number"}},
+		Backlog: core.BacklogObserved{Repo: "o/r"},
+	}, nil)
+
+	var out bytes.Buffer
+
+	err := runPlan(context.Background(), &out, tracker, &fixedClock{}, "o/r", "", 1)
+
+	require.ErrorIs(t, err, core.ErrInvalidEvent)
+	assert.ErrorContains(t, err, "failed to replay the observed backlog: invalid event task_observed (seq 1)")
+	assert.NotContains(t, err.Error(), "run's event log")
+}
+
 // planCmd executes "muster plan" with args and returns its output and error.
 func planCmd(t *testing.T, args ...string) (string, error) {
 	t.Helper()

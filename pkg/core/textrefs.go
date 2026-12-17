@@ -20,8 +20,9 @@ var (
 	blockerHeadingRe = regexp.MustCompile(`(?i)^#{1,6} +(dependencies|blocked by|depends on)\b`)
 	// blankLineRe matches a line holding only white space.
 	blankLineRe = regexp.MustCompile(`^[\s\p{Z}]*$`)
-	// blockerLineRe matches a "Blocked by:" or "Depends on:" line, also in a list, a quote or bold.
-	blockerLineRe = regexp.MustCompile(`(?i)^[-*> ]*(\*\*)?(blocked by|depends on)(\*\*)?:?`)
+	// blockerLineRe matches a "Blocked by:" or "Depends on:" line, also in a list, a quote or bold. The phrase must
+	// end at a word boundary, so "Depends only on" is not a blocker line.
+	blockerLineRe = regexp.MustCompile(`(?i)^[-*> ]*(\*\*)?(blocked by|depends on)\b(\*\*)?:?`)
 	// issueRefRe matches a reference "#n" that does not follow a word character or '/', so "a/b#3" and "x#4" are not
 	// references. Group 1 is the number.
 	issueRefRe = regexp.MustCompile(`(?:^|` + notWordOrSlash + `)#(\d+)`)
@@ -75,11 +76,13 @@ func TextBlockers(body string) []int {
 // or a github.com/<repo>/issues/n URL), else the first issue the body refers to ("#n" or such a URL) that is not one
 // of its blockers. The issue itself is never its own source.
 func FollowUpSource(body, repo string, self int, blockers []string) int {
-	ref := `(?:#(\d+)|github\.com/` + regexp.QuoteMeta(repo) + `/issues/(\d+))`
+	// The URL is matched ignoring case, as GitHub treats owner and repository names.
+	url := `(?i:github\.com/` + regexp.QuoteMeta(repo) + `/issues/)(\d+)`
+	// The marker must start a word, so "resource #3" names no source.
 	markerRe := regexp.MustCompile(
-		`(?i)(?:follow[- ]?up[- ](?:of|to|from|for)|found (?:in|while working on)|source):?\s+(?:issue\s+)?` + ref)
-	anyRe := regexp.MustCompile(`(?:^|` + notWordOrSlash + `)#(\d+)|github\.com/` + regexp.QuoteMeta(repo) +
-		`/issues/(\d+)`)
+		`(?i)\b(?:follow[- ]?up[- ](?:of|to|from|for)|found (?:in|while working on)|source):?\s+(?:issue\s+)?` +
+			`(?:#(\d+)|` + url + `)`)
+	anyRe := regexp.MustCompile(`(?:^|` + notWordOrSlash + `)#(\d+)|` + url)
 
 	var candidates []int
 

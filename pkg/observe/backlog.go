@@ -14,7 +14,9 @@ import (
 
 // Backlog reads the backlog of repo in scope of milestone (a title or number, empty for every open issue) through
 // t and records it in s: one task_observed event per issue in scope, in ascending issue number, then the
-// backlog_observed event that closes the read. Nothing is appended unless the whole read succeeded.
+// backlog_observed event that closes the read. Nothing is appended when the read fails. When the store fails part
+// way, the task_observed events appended before the failure stay in s, but backlog_observed is appended last, so
+// the read is never closed: reducing the events leaves the backlog's scope as it was.
 func Backlog(ctx context.Context, t core.Tracker, s core.Store, repo, milestone string) error {
 	read, err := t.ReadBacklog(ctx, repo, milestone)
 	if err != nil {
