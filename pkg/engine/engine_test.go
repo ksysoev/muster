@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +27,14 @@ var startTime = time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
 type fixedClock struct{}
 
 func (fixedClock) Now() time.Time { return startTime }
+
+// tickingClock starts at startTime and moves on a millisecond each time it is read, so that a call that failed is made
+// again after a few looks.
+type tickingClock struct{ ticks atomic.Int64 }
+
+func (c *tickingClock) Now() time.Time {
+	return startTime.Add(time.Duration(c.ticks.Add(1)) * time.Millisecond)
+}
 
 // testConfig is the configuration of every run in these tests.
 func testConfig() core.RunConfig {
@@ -125,7 +133,7 @@ var merged = append(slices.Clone(cleaned), core.EventPullRequestObserved)
 func (f *fixture) run(ctx context.Context) error {
 	return New(Config{
 		Store: f.store, Tracker: f.tracker, Forge: f.forge, Runtime: f.runtime, PollInterval: time.Millisecond, PullRequestInterval: time.Nanosecond,
-		Clock: fixedClock{},
+		Clock: &tickingClock{},
 		OnEvent: func(e core.Event, s *core.State) {
 			f.events = append(f.events, e)
 			f.state = *s
@@ -269,7 +277,10 @@ func TestEngine_Run_OneWorker(t *testing.T) {
 				f.observes(7, nil, finished(7, core.ResultPROpen))
 				f.cleansUp(7)
 			},
-			want:   append([]core.EventType{core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerObserved, core.EventWorkerFinished}, merged...),
+			want: append([]core.EventType{
+				core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerObserved, core.EventProviderDegraded,
+				core.EventProviderRecovered, core.EventWorkerFinished,
+			}, merged...),
 			reason: core.ReasonDone, phase: core.PhaseFinished,
 		},
 		{
@@ -595,7 +606,28 @@ func TestEngine_Run_WorkersUnreadable(t *testing.T) {
 
 	require.NoError(t, f.run(t.Context()))
 	assert.Equal(t, core.PhaseFinished, f.state.Workers[7].Phase)
-	assert.Equal(t, 2, strings.Count(logs.String(), "level=WARN"), "one warning per streak")
+	assert.Empty(t, logs.String(), "the failures are events, which the user is told of")
+
+	var calls []string
+
+	for _, e := range f.events {
+		switch e.Type {
+		case core.EventProviderDegraded:
+			var p core.ProviderDegraded
+
+			require.NoError(t, json.Unmarshal(e.Payload, &p))
+			assert.Equal(t, core.ProviderClaude, p.Provider)
+			assert.Equal(t, core.CallAgents, p.Call)
+			assert.Equal(t, "no list", p.Error)
+
+			calls = append(calls, "failed")
+		case core.EventProviderRecovered:
+			calls = append(calls, "works")
+		default:
+		}
+	}
+
+	assert.Equal(t, []string{"failed", "failed", "works", "failed"}, calls)
 }
 
 func TestEngine_Run_BacklogFails(t *testing.T) {

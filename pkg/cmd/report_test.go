@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
 )
@@ -459,4 +460,66 @@ func TestReporter_Idle(t *testing.T) {
 
 	assert.Equal(t, resuming, prints(core.EventRunResumed, start.Add(time.Hour)))
 	assert.Equal(t, "Run finished: done, no new work for 30 min\n", prints(core.EventRunFinished, start.Add(time.Hour)))
+}
+
+func TestReporter_Provider(t *testing.T) {
+	reset := time.Date(2026, 12, 17, 10, 30, 0, 0, time.UTC)
+	failed := `{"provider":"gh","call":"gh backlog","error":"HTTP 502"}`
+	recovered := `{"provider":"gh","call":"gh backlog"}`
+
+	tests := []struct {
+		name   string
+		want   string
+		events []core.Event
+	}{
+		{
+			name: "a streak is told of once, and its end",
+			events: []core.Event{
+				{Type: core.EventProviderDegraded, Payload: json.RawMessage(failed)},
+				{Type: core.EventProviderDegraded, Payload: json.RawMessage(failed)},
+				{Type: core.EventProviderDegraded, Payload: json.RawMessage(failed)},
+				{Type: core.EventProviderRecovered, Payload: json.RawMessage(recovered)},
+				{Type: core.EventProviderDegraded, Payload: json.RawMessage(failed)},
+			},
+			want: "gh backlog failed: HTTP 502; retrying\ngh backlog works again\ngh backlog failed: HTTP 502; retrying\n",
+		},
+		{
+			name: "rate limit",
+			events: []core.Event{{Type: core.EventProviderDegraded, Payload: json.RawMessage(
+				`{"provider":"gh","call":"gh pull requests","error":"API rate limit exceeded","rate_limited":true,"retry_at":"2026-12-17T10:30:00Z"}`,
+			)}},
+			want: "gh pull requests failed: API rate limit exceeded; GitHub's rate limit is hit, retrying after " +
+				reset.Local().Format(time.TimeOnly) + "\n",
+		},
+		{
+			name: "the events of older versions say nothing",
+			events: []core.Event{
+				{Type: core.EventWorkersUnreadable, Payload: json.RawMessage(`{"reason":"no login"}`)},
+				{Type: core.EventWorkersReadable, Payload: json.RawMessage(`{}`)},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var (
+				out   bytes.Buffer
+				state core.State
+				err   error
+			)
+
+			r := reporter{w: &out}
+
+			for i, e := range tt.events {
+				e.Seq, e.Time = uint64(i+1), reset.Add(-time.Hour)
+
+				state, _, err = core.Reduce(state, e)
+				require.NoError(t, err)
+
+				r.event(e, &state)
+			}
+
+			assert.Equal(t, tt.want, out.String())
+		})
+	}
 }

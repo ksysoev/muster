@@ -1,11 +1,10 @@
 package engine
 
 import (
-	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"slices"
 	"strconv"
@@ -391,15 +390,9 @@ func (a assigned) ReadBacklog(ctx context.Context, repo, milestone string) (core
 	return read, err
 }
 
-// GitHub being away for a while ends no run that has something to go on with.
+// GitHub being away for a while ends no run that has something to go on with. Each failing call is recorded, and that
+// it works again.
 func TestEngine_Run_GitHubAway(t *testing.T) {
-	var logs bytes.Buffer
-
-	prev := slog.Default()
-
-	t.Cleanup(func() { slog.SetDefault(prev) })
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-
 	w := newWorld(map[int][]int{1: nil, 2: {1}})
 	w.onBacklog = func(read int) error {
 		// The reads after each worker's end and each merge.
@@ -420,8 +413,29 @@ func TestEngine_Run_GitHubAway(t *testing.T) {
 	assert.Equal(t, []int{1, 2}, w.started)
 	assert.Equal(t, core.ReasonDone, state.Run.FinishReason)
 	assert.Equal(t, core.CleanupDone, state.Workers[1].Cleanup, "the cleanup goes on once the pull request can be read")
-	assert.Contains(t, logs.String(), "No issue is started until the backlog can be read")
-	assert.Contains(t, logs.String(), "Failed to read the pull requests")
+	assert.Empty(t, state.Degraded, "every call works again")
+
+	events, err := s.ReadFrom(t.Context(), 0)
+	require.NoError(t, err)
+
+	failed := make(map[string]int)
+
+	for _, e := range events {
+		if e.Type != core.EventProviderDegraded {
+			continue
+		}
+
+		var p core.ProviderDegraded
+
+		require.NoError(t, json.Unmarshal(e.Payload, &p))
+		assert.Equal(t, core.ProviderGitHub, p.Provider)
+		assert.Equal(t, "no network", p.Error)
+
+		failed[p.Call]++
+	}
+
+	assert.Positive(t, failed[core.CallBacklog])
+	assert.Positive(t, failed[core.CallPullRequests])
 }
 
 // flaky is a forge that fails every look but the third, the sixth and so on.

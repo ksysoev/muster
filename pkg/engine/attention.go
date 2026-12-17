@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/ksysoev/muster/pkg/core"
@@ -80,25 +79,6 @@ func (e *Engine) attend(ctx context.Context, issue int) error {
 	}
 
 	return nil
-}
-
-// recordReadable records when the workers' states cannot be read any more, with err as the reason, and when they can be
-// read again, as the start and the end of a streak of failures of core.CallAgents.
-func (e *Engine) recordReadable(ctx context.Context, err error) error {
-	unreadable := errors.Is(err, core.ErrWorkersUnreadable)
-	_, degraded := e.state.Degraded[core.CallAgents]
-
-	switch {
-	case unreadable && !degraded && ctx.Err() == nil:
-		return e.record(ctx, core.EventProviderDegraded, core.ProviderDegraded{
-			Provider: core.ProviderClaude, Call: core.CallAgents,
-			Error: strings.TrimPrefix(core.LastLine(err), core.ErrWorkersUnreadable.Error()+": "),
-		})
-	case !unreadable && degraded:
-		return e.record(ctx, core.EventProviderRecovered, core.ProviderRecovered{Provider: core.ProviderClaude, Call: core.CallAgents})
-	default:
-		return nil
-	}
 }
 
 // wait waits for the time between two rounds and takes the answers that come in meanwhile.
@@ -194,7 +174,7 @@ func (e *Engine) lookAt(ctx context.Context, issue int) error {
 			errors.Join(err, ctx.Err()))
 	}
 
-	if err := e.recordReadable(ctx, nil); err != nil {
+	if err := e.recovered(ctx, core.CallAgents); err != nil {
 		return err
 	}
 

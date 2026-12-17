@@ -95,6 +95,10 @@ func TestAttentionText(t *testing.T) {
 			name: "workers unreadable", item: itemOf(core.AttentionUnreadable, "no login", ""),
 			want: "cannot read the workers' states for 5 minutes: no login — check claude agents --json",
 		},
+		{
+			name: "GitHub unreadable", item: itemOf(core.AttentionGitHubUnreadable, "gh backlog: HTTP 502", ""),
+			want: "muster can't reach GitHub for 5 minutes: gh backlog: HTTP 502 — check gh auth status and gh api rate_limit",
+		},
 	}
 
 	for _, tt := range tests {
@@ -233,4 +237,40 @@ func TestPrintStatus_Attention(t *testing.T) {
 	assert.Equal(t, "repo: o/r\nscope: all open issues\nstarted: 2026-12-17T10:00:00Z\nstatus: running\nattention: 2\n"+
 		"  1h00m  #7 needs triage: Title — triage it, with /review-issues or by hand, and remove the label needs-triage; it is not started before\n"+
 		"  12m  #7 waits in a dialog — claude attach aaaa0007\n", out.String())
+}
+
+func TestPrintStatus_Failing(t *testing.T) {
+	since := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	degraded := map[string]core.Degradation{
+		core.CallPullRequests: {Since: since.Add(30 * time.Minute), Provider: core.ProviderGitHub, Call: core.CallPullRequests, Error: "HTTP 502", Failures: 1},
+		core.CallAgents:       {Since: since, Provider: core.ProviderClaude, Call: core.CallAgents, Error: "no login", Failures: 9},
+	}
+
+	tests := []struct {
+		name string
+		want string
+		run  core.Run
+	}{
+		{
+			name: "running", run: core.Run{Started: true, StartedAt: since},
+			want: "repo: o/r\nscope: all open issues\nstarted: 2026-12-17T10:00:00Z\nstatus: running\nfailing: 2\n" +
+				"  1h00m  claude agents: no login (9 failures since 2026-12-17T10:00:00Z)\n" +
+				"  30m  gh pull requests: HTTP 502 (1 failure since 2026-12-17T10:30:00Z)\nattention: none\n",
+		},
+		{
+			name: "finished", run: core.Run{Started: true, StartedAt: since, Finished: true, FinishedAt: since},
+			want: "repo: o/r\nscope: all open issues\nstarted: 2026-12-17T10:00:00Z\nstatus: finished at 2026-12-17T10:00:00Z\n" +
+				"attention: none\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+
+			printStatus(&out, "o/r", "", &runView{writer: writerAlive, state: core.State{Run: tt.run, Degraded: degraded}}, since.Add(time.Hour))
+
+			assert.Equal(t, tt.want, out.String())
+		})
+	}
 }

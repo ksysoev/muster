@@ -1,0 +1,399 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/store"
+)
+
+// manualClock is a clock that moves only when a test moves it.
+type manualClock struct{ now time.Time }
+
+func (c *manualClock) Now() time.Time { return c.now }
+
+// degradations returns the provider_degraded events in s, each with the time it was recorded.
+func degradations(t *testing.T, s core.Store) (failures []core.ProviderDegraded, at []time.Time) {
+	t.Helper()
+
+	events, err := s.ReadFrom(t.Context(), 0)
+	require.NoError(t, err)
+
+	for _, e := range events {
+		if e.Type != core.EventProviderDegraded {
+			continue
+		}
+
+		var p core.ProviderDegraded
+
+		require.NoError(t, json.Unmarshal(e.Payload, &p))
+
+		failures, at = append(failures, p), append(at, e.Time)
+	}
+
+	return failures, at
+}
+
+// types returns the types of the events in s.
+func types(t *testing.T, s core.Store) []core.EventType {
+	t.Helper()
+
+	events, err := s.ReadFrom(t.Context(), 0)
+	require.NoError(t, err)
+
+	out := make([]core.EventType, 0, len(events))
+	for _, e := range events {
+		out = append(out, e.Type)
+	}
+
+	return out
+}
+
+func TestEngine_Degraded(t *testing.T) {
+	base := 30 * time.Second
+	failed := errors.New("HTTP 502\n\nbad gateway  \n")
+
+	tests := []struct {
+		err      error
+		name     string
+		wantErr  string
+		failures int // before this one
+		want     time.Duration
+		limited  bool
+	}{
+		{name: "first failure", err: failed, want: base, wantErr: "bad gateway"},
+		{name: "second failure", err: failed, failures: 1, want: 2 * base, wantErr: "bad gateway"},
+		{name: "fourth failure", err: failed, failures: 3, want: 8 * base, wantErr: "bad gateway"},
+		{name: "capped", err: failed, failures: 4, want: core.MaxRetryDelay, wantErr: "bad gateway"},
+		{name: "long streak", err: failed, failures: 40, want: core.MaxRetryDelay, wantErr: "bad gateway"},
+		{
+			name: "rate limit until its reset", err: fmt.Errorf("read: %w", &core.RateLimitError{Reset: startTime.Add(time.Hour), Err: failed}),
+			want: time.Hour, limited: true, wantErr: "bad gateway",
+		},
+		{
+			name: "rate limit without a reset", err: &core.RateLimitError{Err: errors.New("API rate limit exceeded")},
+			want: core.MaxRetryDelay, limited: true, wantErr: "GitHub rate limit exceeded: API rate limit exceeded",
+		},
+		{
+			name: "rate limit that is over already", err: &core.RateLimitError{Reset: startTime.Add(-time.Minute), Err: failed},
+			want: core.MaxRetryDelay, limited: true, wantErr: "bad gateway",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clock := &manualClock{now: startTime}
+			log := store.NewMemory(clock)
+			e := New(Config{Store: log, Clock: clock, PollInterval: base})
+
+			for range tt.failures {
+				require.NoError(t, e.degraded(t.Context(), core.ProviderGitHub, core.CallBacklog, startTime, failed))
+			}
+
+			require.NoError(t, e.degraded(t.Context(), core.ProviderGitHub, core.CallBacklog, startTime, tt.err))
+
+			got := e.state.Degraded[core.CallBacklog]
+			assert.Equal(t, tt.failures+1, got.Failures)
+			assert.Equal(t, startTime.Add(tt.want), got.RetryAt)
+			assert.Equal(t, tt.limited, got.RateLimited)
+			assert.Equal(t, tt.wantErr, got.Error)
+		})
+	}
+}
+
+func TestEngine_Due(t *testing.T) {
+	later := startTime.Add(time.Minute)
+
+	tests := []struct {
+		degraded map[string]core.Degradation
+		name     string
+		call     string
+		want     bool
+	}{
+		{name: "nothing fails", call: core.CallBacklog, want: true},
+		{
+			name: "before the retry", call: core.CallBacklog,
+			degraded: map[string]core.Degradation{core.CallBacklog: {Provider: core.ProviderGitHub, RetryAt: later}},
+		},
+		{
+			name: "at the retry", call: core.CallBacklog, want: true,
+			degraded: map[string]core.Degradation{core.CallBacklog: {Provider: core.ProviderGitHub, RetryAt: startTime}},
+		},
+		{
+			name: "another call fails", call: core.CallPullRequests, want: true,
+			degraded: map[string]core.Degradation{core.CallBacklog: {Provider: core.ProviderGitHub, RetryAt: later}},
+		},
+		{
+			name: "GitHub's rate limit is hit by another call", call: core.CallPullRequests,
+			degraded: map[string]core.Degradation{core.CallBacklog: {Provider: core.ProviderGitHub, RetryAt: later, RateLimited: true}},
+		},
+		{
+			name: "GitHub's rate limit does not hold Claude", call: core.CallAgents, want: true,
+			degraded: map[string]core.Degradation{core.CallBacklog: {Provider: core.ProviderGitHub, RetryAt: later, RateLimited: true}},
+		},
+		{
+			name: "GitHub's rate limit is reset", call: core.CallPullRequests, want: true,
+			degraded: map[string]core.Degradation{core.CallBacklog: {Provider: core.ProviderGitHub, RetryAt: startTime, RateLimited: true}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := New(Config{})
+			e.state.Degraded = tt.degraded
+
+			assert.Equal(t, tt.want, e.due(tt.call, startTime))
+		})
+	}
+}
+
+// A backlog that cannot be read, or whose read hangs until it times out, is recorded as a failure of gh backlog with the
+// last line of the error. It is never taken for an empty one: no issue is gone and nothing is started until it is read
+// again, which is recorded too.
+func TestEngine_Run_BacklogDegraded(t *testing.T) {
+	tests := []struct {
+		fail    func(ctx context.Context) error
+		name    string
+		wantErr string
+	}{
+		{
+			name: "fails", wantErr: "no network",
+			fail: func(context.Context) error { return errors.New("gh: exit status 1\nno network\n") },
+		},
+		{
+			name: "hangs", wantErr: "context deadline exceeded",
+			fail: func(ctx context.Context) error {
+				// As the gh runner's own time limit does.
+				ctx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+				defer cancel()
+
+				<-ctx.Done()
+
+				return ctx.Err()
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(map[int][]int{1: nil, 2: nil})
+			w.works[1] = 3
+			// From the read after the end of the first worker until well after.
+			failing := 0
+			w.onBacklog = func(int) error {
+				if _, running := w.looks[1]; (!running && len(w.started) == 1) && failing < 4 {
+					failing++
+
+					return tt.fail(t.Context())
+				}
+
+				return nil
+			}
+
+			s := store.NewMemory(fixedClock{})
+
+			require.NoError(t, w.run(t.Context(), s, 1))
+			assert.Equal(t, []int{1, 2}, w.started)
+			require.Equal(t, 4, failing)
+
+			failures, _ := degradations(t, s)
+			require.Len(t, failures, 4)
+
+			for _, p := range failures {
+				assert.Equal(t, core.ProviderGitHub, p.Provider)
+				assert.Equal(t, core.CallBacklog, p.Call)
+				assert.Equal(t, tt.wantErr, p.Error)
+			}
+
+			all := types(t, s)
+			first := slices.Index(all, core.EventProviderDegraded)
+			back := slices.Index(all, core.EventProviderRecovered)
+
+			require.Positive(t, first)
+			require.Greater(t, back, first)
+			assert.NotContains(t, all[first:back], core.EventWorkerStarting, "nothing is started without a backlog")
+			assert.NotContains(t, all[first:back], core.EventIssueChanged, "an unread backlog changes nothing")
+			assert.Contains(t, all[back:], core.EventWorkerStarting)
+
+			events, err := s.ReadFrom(t.Context(), 0)
+			require.NoError(t, err)
+
+			for _, e := range events {
+				if e.Type == core.EventIssueChanged {
+					var change core.IssueChanged
+
+					require.NoError(t, json.Unmarshal(e.Payload, &change))
+					assert.NotEqual(t, core.ChangeGone, change.Kind)
+				}
+			}
+		})
+	}
+}
+
+// claude agents failing makes no worker look ended, and is recorded with the last line of the error until it works.
+func TestEngine_Run_AgentsDegraded(t *testing.T) {
+	s := &scene{now: startTime, looks: join(sees(1, working), fails(3), sees(1, working))}
+	log := store.NewMemory(s)
+
+	require.NoError(t, New(s.config(log)).Run(t.Context(), testConfig()))
+
+	failures, _ := degradations(t, log)
+	require.Len(t, failures, 3)
+
+	for _, p := range failures {
+		assert.Equal(t, core.ProviderDegraded{Provider: core.ProviderClaude, Call: core.CallAgents, Error: "no login", RetryAt: p.RetryAt}, p)
+	}
+
+	_, _, state := replayStarts(t, log)
+	assert.Equal(t, core.ResultStopped, state.Workers[7].Result.Status, "the worker's own result, not an end")
+	assert.Empty(t, state.Degraded)
+
+	events, err := log.ReadFrom(t.Context(), 0)
+	require.NoError(t, err)
+
+	for _, e := range events {
+		if e.Type == core.EventWorkerObserved {
+			var o core.WorkerObserved
+
+			require.NoError(t, json.Unmarshal(e.Payload, &o))
+			assert.NotEqual(t, core.WorkerEnded, o.State)
+		}
+	}
+}
+
+// GitHub failing for 5 minutes needs the user once; the item is resolved when it works again.
+func TestEngine_Run_GitHubUnreadable(t *testing.T) {
+	tests := []struct {
+		name  string
+		want  []string
+		until int // the first read that works again
+	}{
+		{name: "for a moment", until: 5, want: slices.Concat(degradedTimes(3), []string{"provider_recovered"})},
+		{
+			name: "for long", until: 10,
+			want: slices.Concat(degradedTimes(5), []string{"+github_unreadable"}, degradedTimes(3),
+				[]string{"provider_recovered", "-github_unreadable"}),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &scene{now: startTime, looks: sees(15, working)}
+			s.backlogErr = func(read int) error {
+				if read > 1 && read < tt.until {
+					return errors.New("no network")
+				}
+
+				return nil
+			}
+			log := store.NewMemory(s)
+
+			require.NoError(t, New(s.config(log)).Run(t.Context(), testConfig()))
+			assert.Equal(t, tt.want, marks(t, log))
+
+			events, err := log.ReadFrom(t.Context(), 0)
+			require.NoError(t, err)
+
+			for _, e := range events {
+				if e.Type == core.EventAttentionOpened {
+					assert.Contains(t, string(e.Payload), `"text":"gh backlog: no network"`)
+				}
+			}
+		})
+	}
+}
+
+// A call that keeps failing is made again after the poll interval, and after twice as long each time it fails again.
+func TestEngine_Run_Backoff(t *testing.T) {
+	// A look at the worker takes as long as the poll interval.
+	s := &scene{now: startTime, looks: sees(80, working), step: time.Millisecond}
+	s.backlogErr = func(read int) error {
+		if read > 1 && read < 8 {
+			return errors.New("no network")
+		}
+
+		return nil
+	}
+	log := store.NewMemory(s)
+
+	require.NoError(t, New(s.config(log)).Run(t.Context(), testConfig()))
+
+	failures, at := degradations(t, log)
+	require.Len(t, failures, 6)
+	require.Greater(t, len(s.readAt), 8)
+
+	for i := range failures {
+		delay := time.Millisecond << i
+		assert.Equal(t, at[i].Add(delay), failures[i].RetryAt, "failure %d", i+1)
+		// The reads are the first (which works), the failing ones and the one that works again.
+		assert.Equal(t, delay, s.readAt[i+2].Sub(s.readAt[i+1]), "time before read %d", i+3)
+	}
+}
+
+// While GitHub's rate limit is hit, nothing is read from GitHub until it is reset.
+func TestEngine_Run_RateLimited(t *testing.T) {
+	var reset time.Time
+
+	s := &scene{now: startTime, looks: sees(20, working)}
+	s.backlogErr = func(read int) error {
+		if read == 2 {
+			reset = s.now.Add(10 * time.Minute)
+
+			return &core.RateLimitError{Reset: reset, Err: errors.New("gh: API rate limit exceeded")}
+		}
+
+		return nil
+	}
+	log := store.NewMemory(s)
+
+	require.NoError(t, New(s.config(log)).Run(t.Context(), testConfig()))
+
+	failures, _ := degradations(t, log)
+	require.Len(t, failures, 1)
+	assert.True(t, failures[0].RateLimited)
+	assert.Equal(t, reset, failures[0].RetryAt)
+
+	require.Greater(t, len(s.readAt), 3)
+	assert.Equal(t, reset, s.readAt[2], "the next read is at the reset, and not before")
+}
+
+// A pull request whose gate cannot be read is not merged before it can be read again.
+func TestEngine_Run_GateDegraded(t *testing.T) {
+	m := newMerger(map[int][]int{1: nil})
+	m.gate[1] = func(look int, _ *core.GateObserved) error {
+		if look <= 3 {
+			return errors.New("HTTP 502\nno network")
+		}
+
+		return nil
+	}
+
+	s := store.NewMemory(m)
+
+	require.NoError(t, m.work(t.Context(), s))
+
+	failures, _ := degradations(t, s)
+	require.Len(t, failures, 3)
+
+	for _, p := range failures {
+		assert.Equal(t, core.ProviderGitHub, p.Provider)
+		assert.Equal(t, core.CallPullRequests, p.Call)
+		assert.Equal(t, "no network", p.Error)
+	}
+
+	all := types(t, s)
+	back := slices.Index(all, core.EventProviderRecovered)
+
+	require.Positive(t, back)
+	assert.NotContains(t, all[:back], core.EventMergeStarted, "no merge without a fresh verdict")
+	assert.Contains(t, all[back:], core.EventMergeStarted)
+}

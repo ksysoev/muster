@@ -84,8 +84,39 @@ func (r *reporter) event(e core.Event, s *core.State) { //nolint:gocritic // hug
 		}
 	case core.EventAnswerGiven, core.EventAnswerDelivered, core.EventAnswerFailed, core.EventAnswerRefused:
 		r.answer(&e, s)
+	case core.EventProviderDegraded, core.EventProviderRecovered:
+		r.provider(&e, s)
 	default:
 	}
+}
+
+// provider prints that a call of a provider began to fail, or works again, where s is the state after e. A failure in
+// a streak that was told of already prints nothing.
+func (r *reporter) provider(e *core.Event, s *core.State) {
+	// The payloads of these events have fields of the same names.
+	var p core.ProviderDegraded
+	if err := json.Unmarshal(e.Payload, &p); err != nil {
+		slog.Warn("Event not shown", slog.String("type", string(e.Type)), slog.Any("error", err))
+
+		return
+	}
+
+	if e.Type == core.EventProviderRecovered {
+		r.line("%s works again", p.Call)
+
+		return
+	}
+
+	if d, ok := s.Degraded[p.Call]; !ok || d.Failures != 1 {
+		return
+	}
+
+	retry := "retrying"
+	if p.RateLimited && !p.RetryAt.IsZero() {
+		retry = "GitHub's rate limit is hit, retrying after " + p.RetryAt.Local().Format(time.TimeOnly)
+	}
+
+	r.line("%s failed: %s; %s", p.Call, p.Error, retry)
 }
 
 // answer prints how the user's answer to a worker went, where s is the state after e.
