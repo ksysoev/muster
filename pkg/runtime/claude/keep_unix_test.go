@@ -15,7 +15,9 @@ import (
 
 // What cannot be copied is not left out in silence.
 func TestRuntime_KeepNotes_NotAFile(t *testing.T) {
-	r, _ := newTestRuntime(t)
+	r, runner := newTestRuntime(t)
+	lists(r, runner, doneList)
+
 	notes := filepath.Join(r.jobDir("aaaa0001"), "tmp", "notes")
 
 	writeFile(t, "log", notes, "log.md")

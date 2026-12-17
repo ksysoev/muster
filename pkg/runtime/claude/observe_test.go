@@ -292,10 +292,21 @@ func TestRuntime_result_KeptNotes(t *testing.T) {
 	w := &core.Worker{Issue: 7, ID: "aaaa0001", RequestedAt: asked}
 	kept := filepath.Join(r.keptNotes(7), resultFile)
 
+	// The worker's own result counts whatever the clock says.
+	own := filepath.Join(r.jobDir("aaaa0001"), "tmp", "notes", resultFile)
+	writeFile(t, "status: failed own", own)
+	require.NoError(t, os.Chtimes(own, asked, asked.Add(-time.Hour)))
+
+	got, err := r.result(w)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, "own", got.Reason)
+	require.NoError(t, os.Remove(own))
+
 	writeFile(t, "status: failed kept", kept)
 	require.NoError(t, os.MkdirAll(r.jobDir("aaaa0001"), 0o750))
 
-	got, err := r.result(w)
+	got, err = r.result(w)
 	require.NoError(t, err)
 	assert.Nil(t, got, "the job directory is still there")
 

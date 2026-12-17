@@ -23,6 +23,7 @@
           "id": "check_pull_request/7",
           "type": "check_pull_request",
           "payload": {
+            "repo": "ksysoev/muster",
             "url": "https://github.com/ksysoev/muster/pull/40",
             "issue": 7
           }
@@ -61,6 +62,7 @@
           "id": "check_pull_request/7",
           "type": "check_pull_request",
           "payload": {
+            "repo": "ksysoev/muster",
             "url": "https://github.com/ksysoev/muster/pull/40",
             "issue": 7
           }
@@ -101,6 +103,7 @@
           "id": "check_pull_request/7",
           "type": "check_pull_request",
           "payload": {
+            "repo": "ksysoev/muster",
             "url": "https://github.com/ksysoev/muster/pull/40",
             "issue": 7
           }

@@ -65,6 +65,8 @@ type FindWorker struct {
 
 // CheckPullRequest is the payload of CommandCheckPullRequest.
 type CheckPullRequest struct {
+	// Repo is the repository as "owner/repo". A pull request of another one is not the worker's.
+	Repo string `json:"repo"`
 	// URL is the pull request, as the worker reported it.
 	URL string `json:"url"`
 	// Issue is the issue number.

@@ -7,16 +7,30 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"time"
 
 	"github.com/ksysoev/muster/pkg/core"
 )
 
-// ErrCopyDiffers is wrapped by the error for a copy of notes that is not the same as the notes.
-var ErrCopyDiffers = errors.New("the copy differs")
+// Errors wrapped by the errors KeepNotes returns.
+var (
+	// ErrCopyDiffers means a copy of the notes does not have all that is in the notes.
+	ErrCopyDiffers = errors.New("the copy differs")
+	// ErrLinkOutside means the notes have a symbolic link to something that is not in them and may go with the worker.
+	ErrLinkOutside = errors.New("symbolic link to something outside the notes")
+	// ErrStillWorking means the session goes on after its result, so its notes may not be complete.
+	ErrStillWorking = errors.New("the worker is still working")
+	// ErrOtherCheckout means the worker belongs to another checkout of the repository than the one muster runs in.
+	ErrOtherCheckout = errors.New("the worker belongs to another checkout, run muster there")
+)
+
+// turnTimeout is how long KeepNotes waits for a session to end its turn. The result is the last thing a worker writes,
+// so little is left to do then.
+const turnTimeout = 2 * time.Minute
 
 // SplitNotesError is returned for a worker that left notes in both places of its job directory. Keeping one of them
 // would lose the other, and which one counts is for the user to say.
@@ -38,9 +52,16 @@ func (e *SplitNotesError) Error() string {
 // KeepNotes copies the notes of a worker from its job directory, which claude rm deletes, to the git directory of the
 // checkout. The copy is made next to its final place, compared with the notes and only then put there, so a failure
 // leaves nothing half done. Notes of an earlier worker that are in the way are renamed to
-// <issue>.prev-<timestamp>. It returns a *SplitNotesError when the worker left notes in two places.
-func (r *Runtime) KeepNotes(_ context.Context, cmd core.KeepNotes) (core.NotesKept, error) {
+// <issue>.prev-<timestamp>.
+//
+// It first waits until the session has ended its turn. It returns a *SplitNotesError when the worker left notes in two
+// places, and errors wrapping ErrStillWorking, ErrOtherCheckout, ErrLinkOutside or ErrCopyDiffers.
+func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.NotesKept, error) {
 	kept := core.NotesKept{Issue: cmd.Issue, ID: cmd.ID}
+
+	if err := r.awaitTurnEnd(ctx, cmd.ID); err != nil {
+		return core.NotesKept{}, err
+	}
 
 	places, err := r.jobNotes(cmd.Issue, cmd.ID)
 	if err != nil {
@@ -65,14 +86,9 @@ func (r *Runtime) KeepNotes(_ context.Context, cmd core.KeepNotes) (core.NotesKe
 	dest := r.keptNotes(cmd.Issue)
 	kept.Dir = dest
 
-	// The job directory is left as it is, so a repeated call finds the notes there again.
-	same := src == dest
-	if !same {
-		// A destination that cannot be read is like one with other notes: it is renamed, not replaced.
-		same = sameTree(src, dest) == nil
-	}
-
-	if same {
+	// The job directory is left as it is, so a repeated call finds the notes there again, or only some of them when
+	// claude rm was cut short. A destination that cannot be read is like one with other notes: it is renamed.
+	if src == dest || holdsTree(dest, src) == nil {
 		kept.Outcome = core.NotesAlreadyKept
 
 		return kept, nil
@@ -85,6 +101,54 @@ func (r *Runtime) KeepNotes(_ context.Context, cmd core.KeepNotes) (core.NotesKe
 	kept.Outcome, kept.From = core.NotesCopied, src
 
 	return kept, nil
+}
+
+// awaitTurnEnd waits until session id has ended its turn. A session that two looks in a row do not find is over.
+func (r *Runtime) awaitTurnEnd(ctx context.Context, id string) error {
+	missing := false
+
+	for until := r.now().Add(turnTimeout); ; {
+		agents, err := r.agents(ctx)
+		if err != nil {
+			return err
+		}
+
+		i := slices.IndexFunc(agents, func(a agent) bool { return a.ID == id })
+
+		switch {
+		case i < 0 && (missing || isGone(r.jobDir(id))):
+			return nil
+		case i < 0:
+			missing = true
+		default:
+			missing = false
+
+			if cwd := agents[i].Cwd; cwd != "" && !isWithin(r.dir, cwd) {
+				return fmt.Errorf("%w: %s", ErrOtherCheckout, cwd)
+			}
+
+			if agents[i].turnEnded() {
+				return nil
+			}
+		}
+
+		if !r.now().Before(until) {
+			return ErrStillWorking
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(r.sessionPoll):
+		}
+	}
+}
+
+// isWithin reports whether path is the directory dir or in it.
+func isWithin(dir, path string) bool {
+	rel, err := filepath.Rel(resolvePath(dir), resolvePath(path))
+
+	return err == nil && filepath.IsLocal(rel)
 }
 
 // copyNotes copies the directory src to dest and checks the copy. What is at dest is renamed.
@@ -109,7 +173,7 @@ func (r *Runtime) copyNotes(src, dest string) (err error) {
 		return fmt.Errorf("failed to copy %s: %w", src, err)
 	}
 
-	if err := sameTree(src, tmp); err != nil {
+	if err := holdsTree(tmp, src); err != nil {
 		return fmt.Errorf("failed to check the copy of %s: %w", src, err)
 	}
 
@@ -163,7 +227,8 @@ func (r *Runtime) setAside(dest string) (string, error) {
 }
 
 // copyTree copies the files, directories and symbolic links in the directory src to the existing directory dest. Files
-// keep their modification time, which tells the result of one worker from that of the next.
+// keep their modification time, which tells the result of one worker from that of the next. It returns an error wrapping
+// ErrLinkOutside for a link that would lose what it points to when src is deleted.
 func copyTree(src, dest string) error {
 	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -184,6 +249,11 @@ func copyTree(src, dest string) error {
 			target, err := os.Readlink(path)
 			if err != nil {
 				return err
+			}
+
+			inside := !filepath.IsAbs(target) && filepath.IsLocal(filepath.Join(filepath.Dir(rel), target))
+			if _, err := os.Stat(path); err == nil && !inside {
+				return fmt.Errorf("%w: %s", ErrLinkOutside, path)
 			}
 
 			return os.Symlink(target, to) //nolint:gosec // G122: the link is made in a directory of muster's own
@@ -225,39 +295,39 @@ func copyFile(src, dest string) error {
 	return os.Chtimes(dest, info.ModTime(), info.ModTime())
 }
 
-// sameTree returns nil when the directories a and b hold the same files with the same contents, and an error that
-// wraps ErrCopyDiffers or says what cannot be read otherwise.
-func sameTree(a, b string) error {
-	inA, err := listTree(a)
+// holdsTree returns nil when the directory dir has everything that is in the directory src, with the same contents, and
+// an error that wraps ErrCopyDiffers or says what cannot be read otherwise.
+func holdsTree(dir, src string) error {
+	want, err := listTree(src)
 	if err != nil {
 		return err
 	}
 
-	inB, err := listTree(b)
+	got, err := listTree(dir)
 	if err != nil {
 		return err
 	}
 
-	if !maps.Equal(inA, inB) {
-		return fmt.Errorf("%w: not the same files", ErrCopyDiffers)
-	}
+	for rel, entry := range want {
+		if other, ok := got[rel]; !ok || other != entry {
+			return fmt.Errorf("%w: %s", ErrCopyDiffers, rel)
+		}
 
-	for rel, entry := range inA {
 		if !entry.typ.IsRegular() {
 			continue
 		}
 
-		dataA, err := os.ReadFile(filepath.Join(a, rel))
+		wantData, err := os.ReadFile(filepath.Join(src, rel))
 		if err != nil {
 			return err
 		}
 
-		dataB, err := os.ReadFile(filepath.Join(b, rel))
+		gotData, err := os.ReadFile(filepath.Join(dir, rel))
 		if err != nil {
 			return err
 		}
 
-		if !bytes.Equal(dataA, dataB) {
+		if !bytes.Equal(wantData, gotData) {
 			return fmt.Errorf("%w: %s", ErrCopyDiffers, rel)
 		}
 	}

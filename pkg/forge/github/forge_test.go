@@ -16,6 +16,10 @@ func TestForge_PullRequestState(t *testing.T) {
 
 	broken := errors.New("gh broke")
 
+	answer := func(state, repo string) string {
+		return `{"state":"` + state + `","url":"https://github.com/` + repo + `/pull/40"}`
+	}
+
 	tests := []struct {
 		ghErr   error
 		wantErr error
@@ -24,12 +28,24 @@ func TestForge_PullRequestState(t *testing.T) {
 		out     string
 		want    core.PullRequestState
 	}{
-		{name: "open", url: pr, out: "OPEN\n", want: core.PullRequestOpen},
-		{name: "closed", url: pr, out: "CLOSED\n", want: core.PullRequestClosed},
-		{name: "merged", url: pr, out: "MERGED\n", want: core.PullRequestMerged},
-		{name: "a page of the pull request", url: pr + "/files", out: "OPEN", want: core.PullRequestOpen},
-		{name: "with a full stop", url: pr + ".", out: "OPEN", want: core.PullRequestOpen},
-		{name: "unknown state", url: pr, out: "", wantErr: ErrUnexpectedState},
+		{name: "open", url: pr, out: answer("OPEN", "o/r.x"), want: core.PullRequestOpen},
+		{name: "closed", url: pr, out: answer("CLOSED", "o/r.x"), want: core.PullRequestClosed},
+		{name: "merged", url: pr, out: answer("MERGED", "o/r.x"), want: core.PullRequestMerged},
+		{name: "a page of the pull request", url: pr + "/files", out: answer("OPEN", "o/r.x"), want: core.PullRequestOpen},
+		{name: "with a full stop", url: pr + ".", out: answer("OPEN", "o/r.x"), want: core.PullRequestOpen},
+		{
+			name: "in another case", url: "https://github.com/O/R.x/pull/40", out: answer("OPEN", "o/r.x"), want: core.PullRequestOpen,
+		},
+		{
+			name: "repository renamed", url: "https://github.com/o/new/pull/40", out: answer("OPEN", "o/new"),
+			want: core.PullRequestOpen,
+		},
+		{
+			name: "another repository", url: "https://github.com/other/r/pull/40", out: answer("OPEN", "o/r.x"),
+			wantErr: ErrOtherRepository,
+		},
+		{name: "unknown state", url: pr, out: answer("ODD", "o/r.x"), wantErr: ErrUnexpectedState},
+		{name: "not JSON", url: pr, out: "", wantErr: ErrBadResponse},
 		{name: "not found", url: pr, ghErr: broken, wantErr: broken},
 		{name: "an issue", url: "https://github.com/o/r/issues/40", wantErr: ErrNotPullRequest},
 		{name: "no number", url: "https://github.com/o/r/pull/", wantErr: ErrNotPullRequest},
@@ -40,11 +56,11 @@ func TestForge_PullRequestState(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			gh := NewMockRunner(t)
 			if !errors.Is(tt.wantErr, ErrNotPullRequest) {
-				gh.EXPECT().Run(mock.Anything, []string{"pr", "view", pr, "--json", "state", "--jq", ".state"}).
+				gh.EXPECT().Run(mock.Anything, []string{"pr", "view", "40", "--repo", "o/r.x", "--json", "state,url"}).
 					Return([]byte(tt.out), tt.ghErr).Once()
 			}
 
-			got, err := New(gh).PullRequestState(t.Context(), tt.url)
+			got, err := New(gh).PullRequestState(t.Context(), "o/r.x", tt.url)
 
 			require.ErrorIs(t, err, tt.wantErr)
 			assert.Equal(t, tt.want, got)

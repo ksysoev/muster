@@ -23,9 +23,9 @@ func (_m *MockForge) EXPECT() *MockForge_Expecter {
 	return &MockForge_Expecter{mock: &_m.Mock}
 }
 
-// PullRequestState provides a mock function with given fields: ctx, url
-func (_m *MockForge) PullRequestState(ctx context.Context, url string) (PullRequestState, error) {
-	ret := _m.Called(ctx, url)
+// PullRequestState provides a mock function with given fields: ctx, repo, url
+func (_m *MockForge) PullRequestState(ctx context.Context, repo string, url string) (PullRequestState, error) {
+	ret := _m.Called(ctx, repo, url)
 
 	if len(ret) == 0 {
 		panic("no return value specified for PullRequestState")
@@ -33,17 +33,17 @@ func (_m *MockForge) PullRequestState(ctx context.Context, url string) (PullRequ
 
 	var r0 PullRequestState
 	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string) (PullRequestState, error)); ok {
-		return rf(ctx, url)
+	if rf, ok := ret.Get(0).(func(context.Context, string, string) (PullRequestState, error)); ok {
+		return rf(ctx, repo, url)
 	}
-	if rf, ok := ret.Get(0).(func(context.Context, string) PullRequestState); ok {
-		r0 = rf(ctx, url)
+	if rf, ok := ret.Get(0).(func(context.Context, string, string) PullRequestState); ok {
+		r0 = rf(ctx, repo, url)
 	} else {
 		r0 = ret.Get(0).(PullRequestState)
 	}
 
-	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
-		r1 = rf(ctx, url)
+	if rf, ok := ret.Get(1).(func(context.Context, string, string) error); ok {
+		r1 = rf(ctx, repo, url)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -58,14 +58,15 @@ type MockForge_PullRequestState_Call struct {
 
 // PullRequestState is a helper method to define mock.On call
 //   - ctx context.Context
+//   - repo string
 //   - url string
-func (_e *MockForge_Expecter) PullRequestState(ctx interface{}, url interface{}) *MockForge_PullRequestState_Call {
-	return &MockForge_PullRequestState_Call{Call: _e.mock.On("PullRequestState", ctx, url)}
+func (_e *MockForge_Expecter) PullRequestState(ctx interface{}, repo interface{}, url interface{}) *MockForge_PullRequestState_Call {
+	return &MockForge_PullRequestState_Call{Call: _e.mock.On("PullRequestState", ctx, repo, url)}
 }
 
-func (_c *MockForge_PullRequestState_Call) Run(run func(ctx context.Context, url string)) *MockForge_PullRequestState_Call {
+func (_c *MockForge_PullRequestState_Call) Run(run func(ctx context.Context, repo string, url string)) *MockForge_PullRequestState_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run(args[0].(context.Context), args[1].(string))
+		run(args[0].(context.Context), args[1].(string), args[2].(string))
 	})
 	return _c
 }
@@ -75,7 +76,7 @@ func (_c *MockForge_PullRequestState_Call) Return(_a0 PullRequestState, _a1 erro
 	return _c
 }
 
-func (_c *MockForge_PullRequestState_Call) RunAndReturn(run func(context.Context, string) (PullRequestState, error)) *MockForge_PullRequestState_Call {
+func (_c *MockForge_PullRequestState_Call) RunAndReturn(run func(context.Context, string, string) (PullRequestState, error)) *MockForge_PullRequestState_Call {
 	_c.Call.Return(run)
 	return _c
 }

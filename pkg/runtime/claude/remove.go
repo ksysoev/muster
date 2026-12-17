@@ -38,7 +38,8 @@ func (r *Runtime) RemoveWorker(ctx context.Context, cmd core.RemoveWorker) error
 
 	said := ""
 
-	if listed {
+	// A session can be missing from the list for a moment. Its job directory is there until it is removed.
+	if listed || !isGone(r.jobDir(cmd.ID)) {
 		if said, err = r.remove(ctx, cmd.ID); err != nil {
 			return err
 		}

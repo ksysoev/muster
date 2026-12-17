@@ -258,7 +258,7 @@ func cleanUp(s *State, issue int) ([]Command, error) {
 
 	switch w.Cleanup {
 	case CleanupCheckPR:
-		typ, payload = CommandCheckPullRequest, CheckPullRequest{Issue: issue, URL: w.Result.PRURL}
+		typ, payload = CommandCheckPullRequest, CheckPullRequest{Issue: issue, Repo: s.Run.Config.Repo, URL: w.Result.PRURL}
 	case CleanupKeepNotes:
 		typ, payload = CommandKeepNotes, KeepNotes{Issue: issue, ID: w.ID}
 	default:

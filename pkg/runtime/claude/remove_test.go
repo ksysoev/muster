@@ -28,10 +28,12 @@ func TestRuntime_RemoveWorker(t *testing.T) {
 		wantText string
 		lists    []string // the session lists, in order
 		worktree bool     // left behind
+		job      bool     // the job directory is there
 	}{
 		{name: "removed", lists: []string{here, gone}, rm: removed},
 		{name: "listed a little longer", lists: []string{here, here, gone}, rm: removed},
 		{name: "gone before", lists: []string{gone}},
+		{name: "missing for a moment", lists: []string{gone, gone}, rm: removed, job: true},
 		{
 			name: "refused", lists: []string{here}, rm: &Output{}, worktree: true,
 			rmErr:    newCommandError([]string{"rm", "aaaa0001"}, 1, &Output{Stderr: []byte("unpushed commits")}),
@@ -60,6 +62,10 @@ func TestRuntime_RemoveWorker(t *testing.T) {
 
 			if tt.rm != nil {
 				runner.EXPECT().Run(mock.Anything, r.dir, []string{"rm", "aaaa0001"}).Return(*tt.rm, tt.rmErr).Once()
+			}
+
+			if tt.job {
+				require.NoError(t, os.MkdirAll(r.jobDir("aaaa0001"), 0o750))
 			}
 
 			if tt.worktree {

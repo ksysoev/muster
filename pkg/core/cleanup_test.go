@@ -24,7 +24,7 @@ func cleaningState(phase CleanupPhase) State {
 
 func TestReduce_Cleanup(t *testing.T) {
 	const (
-		check  = `check_pull_request/1 {"url":"https://x/1","issue":1}`
+		check  = `check_pull_request/1 {"repo":"o/r","url":"https://x/1","issue":1}`
 		keep   = `keep_notes/1 {"id":"aaaa0001","issue":1}`
 		remove = `remove_worker/1 {"id":"aaaa0001","worktree":"issue-1","issue":1}`
 		finish = `finish_run {"reason":"done"}`

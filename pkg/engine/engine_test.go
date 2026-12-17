@@ -81,7 +81,7 @@ func (f *fixture) cleansUp(issue int) {
 
 // pullRequest expects one look at the pull request.
 func (f *fixture) pullRequest(state core.PullRequestState, err error) {
-	f.forge.EXPECT().PullRequestState(mock.Anything, "https://x/1").Return(state, err).Once()
+	f.forge.EXPECT().PullRequestState(mock.Anything, "o/r", "https://x/1").Return(state, err).Once()
 }
 
 // keepsNotes expects the notes of the worker of issue to be kept once.
@@ -689,8 +689,8 @@ func TestEngine_Run_InterruptedCleanup(t *testing.T) {
 		{
 			name: "while reading the pull request",
 			setup: func(f *fixture, cancel func()) {
-				f.forge.EXPECT().PullRequestState(mock.Anything, mock.Anything).
-					RunAndReturn(func(ctx context.Context, _ string) (core.PullRequestState, error) {
+				f.forge.EXPECT().PullRequestState(mock.Anything, mock.Anything, mock.Anything).
+					RunAndReturn(func(ctx context.Context, _, _ string) (core.PullRequestState, error) {
 						cancel()
 
 						return "", ctx.Err()
@@ -698,14 +698,27 @@ func TestEngine_Run_InterruptedCleanup(t *testing.T) {
 			},
 		},
 		{
-			name: "while keeping the notes",
+			name: "while waiting to keep the notes",
 			setup: func(f *fixture, cancel func()) {
 				f.pullRequest(core.PullRequestOpen, nil)
 				f.runtime.EXPECT().KeepNotes(mock.Anything, mock.Anything).
 					RunAndReturn(func(ctx context.Context, _ core.KeepNotes) (core.NotesKept, error) {
 						cancel()
 
-						return core.NotesKept{Outcome: core.NotesCopied}, ctx.Err()
+						return core.NotesKept{}, ctx.Err()
+					}).Once()
+			},
+			want: cleaned[:1],
+		},
+		{
+			name: "while keeping the notes",
+			setup: func(f *fixture, cancel func()) {
+				f.pullRequest(core.PullRequestOpen, nil)
+				f.runtime.EXPECT().KeepNotes(mock.Anything, mock.Anything).
+					RunAndReturn(func(context.Context, core.KeepNotes) (core.NotesKept, error) {
+						cancel()
+
+						return core.NotesKept{Outcome: core.NotesCopied}, nil
 					}).Once()
 			},
 			want: cleaned[:2],

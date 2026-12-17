@@ -314,7 +314,7 @@ func (e *Engine) checkPullRequest(ctx context.Context, cmd *core.Command) error 
 
 	observed := core.PullRequestObserved{Issue: p.Issue, URL: p.URL}
 
-	state, err := e.cfg.Forge.PullRequestState(ctx, p.URL)
+	state, err := e.cfg.Forge.PullRequestState(ctx, p.Repo, p.URL)
 
 	switch {
 	case ctx.Err() != nil:
@@ -328,19 +328,20 @@ func (e *Engine) checkPullRequest(ctx context.Context, cmd *core.Command) error 
 	return e.record(ctx, core.EventPullRequestObserved, observed)
 }
 
-// keepNotes keeps the notes of a worker and records what became of them. Once begun, canceling ctx does not stop it.
+// keepNotes keeps the notes of a worker and records what became of them. When ctx is canceled before they are
+// kept nothing is recorded, and the next run starts the cleanup again.
 func (e *Engine) keepNotes(ctx context.Context, cmd *core.Command) error {
 	var p core.KeepNotes
 	if err := decode(cmd, &p); err != nil {
 		return err
 	}
 
-	if err := ctx.Err(); err != nil {
-		return err
-	}
+	kept, err := e.cfg.Runtime.KeepNotes(ctx, p)
 
-	kept, err := e.cfg.Runtime.KeepNotes(context.WithoutCancel(ctx), p)
-	if err != nil {
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return ctx.Err()
+	case err != nil:
 		kept = core.NotesKept{Outcome: core.NotesFailed, Reason: err.Error()}
 	}
 

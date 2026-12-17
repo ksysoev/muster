@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
@@ -38,8 +40,16 @@ func tree(t *testing.T, dir string) map[string]string {
 	return files
 }
 
+// lists makes claude list these sessions at every look.
+func lists(r *Runtime, runner *MockRunner, list string) {
+	runner.EXPECT().Run(mock.Anything, r.dir, listArgs).Return(Output{Stdout: []byte(list)}, nil)
+}
+
+// doneList lists the session as done.
+const doneList = `[{"id":"aaaa0001","kind":"background","state":"done","pid":1}]`
+
 func TestRuntime_KeepNotes(t *testing.T) {
-	const prev = "7.prev-20261216T134343Z/"
+	const prev = "7.prev-20261216T134353Z/"
 
 	tests := []struct {
 		job  map[string]string // files in the job directory's tmp
@@ -70,9 +80,14 @@ func TestRuntime_KeepNotes(t *testing.T) {
 			name: "earlier notes of the same second", job: map[string]string{"implement-issue/7/result.md": "new"},
 			git: map[string]string{"7/result.md": "old", prev + "result.md": "older"},
 			want: map[string]string{
-				"7/result.md": "new", prev + "result.md": "older", "7.prev-20261216T134343Z-2/result.md": "old",
+				"7/result.md": "new", prev + "result.md": "older", "7.prev-20261216T134353Z-2/result.md": "old",
 			},
 			out: core.NotesCopied, from: "implement-issue/7",
+		},
+		{
+			name: "leftovers of a claude rm that was cut short do not replace the copy",
+			job:  map[string]string{"implement-issue/7/log.md": "l"}, git: map[string]string{"7/log.md": "l", "7/result.md": "r"},
+			want: map[string]string{"7/log.md": "l", "7/result.md": "r"}, out: core.NotesAlreadyKept,
 		},
 		{
 			name: "already copied", job: map[string]string{"implement-issue/7/result.md": "r"},
@@ -91,7 +106,8 @@ func TestRuntime_KeepNotes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r, _ := newTestRuntime(t)
+			r, runner := newTestRuntime(t)
+			lists(r, runner, doneList)
 			tmp := filepath.Join(r.jobDir("aaaa0001"), "tmp")
 			git := filepath.Dir(r.keptNotes(7))
 
@@ -147,7 +163,8 @@ func TestRuntime_KeepNotes(t *testing.T) {
 }
 
 func TestRuntime_KeepNotes_Copy(t *testing.T) {
-	r, _ := newTestRuntime(t)
+	r, runner := newTestRuntime(t)
+	lists(r, runner, doneList)
 	src := filepath.Join(r.jobDir("aaaa0001"), "tmp", "notes")
 	written := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 
@@ -201,6 +218,23 @@ func TestRuntime_KeepNotes_Fails(t *testing.T) {
 			wantErr: "permission denied",
 		},
 		{
+			name: "link to something outside",
+			setup: func(t *testing.T, r *Runtime, notes string) {
+				t.Helper()
+				writeFile(t, "plan", r.jobDir("aaaa0001"), "tmp", "plan.md")
+				require.NoError(t, os.Symlink(filepath.Join("..", "..", "plan.md"), filepath.Join(notes, "plan.md")))
+			},
+			wantErr: "symbolic link to something outside the notes: ",
+		},
+		{
+			name: "absolute link",
+			setup: func(t *testing.T, _ *Runtime, notes string) {
+				t.Helper()
+				require.NoError(t, os.Symlink(filepath.Join(notes, "log.md"), filepath.Join(notes, "plan.md")))
+			},
+			wantErr: "symbolic link to something outside the notes: ",
+		},
+		{
 			name: "git directory not writable",
 			setup: func(t *testing.T, r *Runtime, _ string) {
 				t.Helper()
@@ -219,7 +253,8 @@ func TestRuntime_KeepNotes_Fails(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r, _ := newTestRuntime(t)
+			r, runner := newTestRuntime(t)
+			lists(r, runner, doneList)
 			notes := filepath.Join(r.jobDir("aaaa0001"), "tmp", "implement-issue", "7")
 
 			writeFile(t, "log", notes, "log.md")
@@ -240,7 +275,8 @@ func TestRuntime_KeepNotes_Fails(t *testing.T) {
 }
 
 func TestSplitNotesError(t *testing.T) {
-	r, _ := newTestRuntime(t)
+	r, runner := newTestRuntime(t)
+	lists(r, runner, doneList)
 	tmp := filepath.Join(r.jobDir("aaaa0001"), "tmp")
 
 	writeFile(t, "a", tmp, "implement-issue", "7", "log.md")
@@ -254,17 +290,85 @@ func TestSplitNotesError(t *testing.T) {
 	assert.EqualError(t, err, "notes split between "+filepath.Join(tmp, "implement-issue", "7")+" and "+filepath.Join(tmp, "notes"))
 }
 
-func TestSameTree(t *testing.T) {
+func TestHoldsTree(t *testing.T) {
 	a, b := t.TempDir(), t.TempDir()
 	writeFile(t, "x", a, "f")
 	writeFile(t, "y", b, "f")
 
-	require.ErrorIs(t, sameTree(a, b), ErrCopyDiffers)
+	require.ErrorIs(t, holdsTree(a, b), ErrCopyDiffers)
 
 	writeFile(t, "x", b, "f")
-	require.NoError(t, sameTree(a, b))
+	require.NoError(t, holdsTree(a, b))
 
 	writeFile(t, "x", b, "g")
-	require.ErrorIs(t, sameTree(a, b), ErrCopyDiffers)
-	require.ErrorIs(t, sameTree(a, filepath.Join(b, "none")), fs.ErrNotExist)
+	require.ErrorIs(t, holdsTree(a, b), ErrCopyDiffers)
+	require.NoError(t, holdsTree(b, a))
+	require.ErrorIs(t, holdsTree(a, filepath.Join(b, "none")), fs.ErrNotExist)
+}
+
+func TestRuntime_KeepNotes_WaitsForTheWorker(t *testing.T) {
+	const working = `[{"id":"aaaa0001","state":"working","pid":1}]`
+
+	tests := []struct {
+		wantErr error
+		name    string
+		lists   []string // the last one is repeated
+	}{
+		{name: "ends its turn", lists: []string{working, working, doneList}},
+		{name: "keeps working", lists: []string{working}, wantErr: ErrStillWorking},
+		{
+			name: "waits for a permission", wantErr: ErrStillWorking,
+			lists: []string{`[{"id":"aaaa0001","state":"blocked","waitingFor":"permission prompt","pid":1}]`},
+		},
+		{name: "turn ended, listed as blocked", lists: []string{`[{"id":"aaaa0001","state":"blocked","pid":1}]`}},
+		{name: "missing for a moment", lists: []string{`[]`, working}, wantErr: ErrStillWorking},
+		{name: "gone", lists: []string{`[]`}},
+		{name: "no list", lists: []string{`oops`}, wantErr: ErrAgentList},
+		{
+			name: "another checkout", wantErr: ErrOtherCheckout,
+			lists: []string{`[{"id":"aaaa0001","state":"done","cwd":"/elsewhere/repo/.claude/worktrees/issue-7"}]`},
+		},
+		{name: "in the worktree", lists: []string{`[{"id":"aaaa0001","state":"done","cwd":"%DIR%/.claude/worktrees/issue-7"}]`}},
+		{name: "stopped, in the checkout", lists: []string{`[{"id":"aaaa0001","state":"stopped","cwd":"%DIR%"}]`}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, runner := newTestRuntime(t)
+			writeFile(t, "log", r.jobDir("aaaa0001"), "tmp", "notes", "log.md")
+
+			for i, list := range tt.lists {
+				call := runner.EXPECT().Run(mock.Anything, r.dir, listArgs).
+					Return(Output{Stdout: []byte(replaceDir(list, r.dir))}, nil)
+				if i < len(tt.lists)-1 {
+					call.Once()
+				}
+			}
+
+			got, err := r.KeepNotes(t.Context(), core.KeepNotes{Issue: 7, ID: "aaaa0001"})
+
+			require.ErrorIs(t, err, tt.wantErr)
+
+			if tt.wantErr != nil {
+				assert.NoDirExists(t, r.keptNotes(7))
+
+				return
+			}
+
+			assert.Equal(t, core.NotesCopied, got.Outcome)
+		})
+	}
+
+	t.Run("interrupted", func(t *testing.T) {
+		r, runner := newTestRuntime(t)
+		r.sessionPoll = time.Hour
+		lists(r, runner, working)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		_, err := r.KeepNotes(ctx, core.KeepNotes{Issue: 7, ID: "aaaa0001"})
+
+		require.ErrorIs(t, err, context.Canceled)
+	})
 }

@@ -32,6 +32,7 @@ agents)
     n="$(cat issue)"
     dir="%CONFIG%/jobs/aaaa000$n/tmp/implement-issue/$n"
     [ -f "$dir/result.md" ] || { mkdir -p "$dir" && mv result "$dir/result.md"; }
+    sed 's/"working"/"done","pid":1/' agents.json > list && mv list agents.json
   fi
   if [ -f agents.json ]; then cat agents.json; else echo '[]'; fi ;;
 auth)
@@ -60,7 +61,7 @@ const fakeGHScript = `case "$1 $2" in
 "auth status") exit 0 ;;
 "api user") echo me ;;
 "api graphql") echo '{"data":{"repository":{"nameWithOwner":"o/repo","page":{"nodes":[{"number":8,"title":"Eight"},{"number":7,"title":"Seven"}]}}}}' ;;
-pr\ view) [ "$3" = https://github.com/o/repo/pull/40 ] && echo "${FAKE_PR_STATE:-OPEN}" ;;
+pr\ view) [ "$3 $4 $5" = "40 --repo o/repo" ] && echo '{"state":"'"${FAKE_PR_STATE:-OPEN}"'","url":"https://github.com/o/repo/pull/40"}' ;;
 *) echo "unexpected gh $*" >&2; exit 9 ;;
 esac`
 
@@ -307,7 +308,7 @@ func TestRun_CleanupFails(t *testing.T) {
 			},
 			fix: func(t *testing.T, w *world) {
 				t.Helper()
-				fakeGH(t, strings.ReplaceAll(fakeGHScript, "pull/40", "pull/41"))
+				fakeGH(t, strings.ReplaceAll(strings.ReplaceAll(fakeGHScript, "pull/40", "pull/41"), `"40 --repo`, `"41 --repo`))
 			},
 			want: func(*world) string { return "#7: pull request not checked (failed to read the pull request: " },
 		},
