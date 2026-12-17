@@ -268,7 +268,7 @@ func TestRuntime_result(t *testing.T) {
 				writeFile(t, data, r.configDir, "jobs", "aaaa0001", "tmp", filepath.FromSlash(name))
 			}
 
-			got, err := r.result(7, "aaaa0001")
+			got, err := r.result(&core.Worker{Issue: 7, ID: "aaaa0001"})
 
 			require.NoError(t, err)
 
@@ -282,6 +282,35 @@ func TestRuntime_result(t *testing.T) {
 			assert.Equal(t, core.WorkerFinished{Issue: 7, ID: "aaaa0001", Status: core.ResultFailed, Reason: tt.want}, *got)
 		})
 	}
+}
+
+// The kept notes count only once the job directory is gone, and a result in them only when this worker can have written
+// it.
+func TestRuntime_result_KeptNotes(t *testing.T) {
+	r, _ := newTestRuntime(t)
+	asked := time.Now()
+	w := &core.Worker{Issue: 7, ID: "aaaa0001", RequestedAt: asked}
+	kept := filepath.Join(r.keptNotes(7), resultFile)
+
+	writeFile(t, "status: failed kept", kept)
+	require.NoError(t, os.MkdirAll(r.jobDir("aaaa0001"), 0o750))
+
+	got, err := r.result(w)
+	require.NoError(t, err)
+	assert.Nil(t, got, "the job directory is still there")
+
+	require.NoError(t, os.RemoveAll(r.jobDir("aaaa0001")))
+
+	got, err = r.result(w)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, "kept", got.Reason)
+
+	require.NoError(t, os.Chtimes(kept, asked, asked.Add(-time.Minute)))
+
+	got, err = r.result(w)
+	require.NoError(t, err)
+	assert.Nil(t, got, "an earlier worker wrote it")
 }
 
 func TestParseResult(t *testing.T) {

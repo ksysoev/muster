@@ -124,7 +124,7 @@ func TestRuntime_APIKeySources(t *testing.T) {
 				writeFile(t, data, dir, filepath.FromSlash(name))
 			}
 
-			r := New(NewMockRunner(t), filepath.Join(dir, "repo"), filepath.Join(dir, "conf"))
+			r := New(NewMockRunner(t), filepath.Join(dir, "repo"), filepath.Join(dir, "repo", ".git"), filepath.Join(dir, "conf"))
 			r.managedSettings = filepath.Join(dir, "managed.json")
 
 			var want []string

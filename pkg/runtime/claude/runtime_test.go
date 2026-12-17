@@ -24,7 +24,7 @@ func newTestRuntime(t *testing.T) (*Runtime, *MockRunner) {
 	t.Helper()
 
 	runner := NewMockRunner(t)
-	r := New(runner, t.TempDir(), t.TempDir())
+	r := New(runner, t.TempDir(), t.TempDir(), t.TempDir())
 	r.managedSettings = ""
 	r.sessionPoll = time.Millisecond
 

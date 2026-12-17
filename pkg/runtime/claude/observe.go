@@ -32,7 +32,7 @@ func (r *Runtime) ObserveWorkers(ctx context.Context, workers []core.Worker) ([]
 	for i := range workers {
 		w := &workers[i]
 
-		result, err := r.result(w.Issue, w.ID)
+		result, err := r.result(w)
 
 		switch {
 		case err != nil:
