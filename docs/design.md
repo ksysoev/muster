@@ -58,6 +58,8 @@ Observations and command results are appended to the log. The reducer reads even
 
 Each command has a stable ID derived from the state that produced it, for example the issue number and the attempt. The executor records that a command started and that it finished. After a crash, muster replays the log and finds commands that started and did not finish. It re-runs them, so every port operation must be safe to repeat or must be able to check whether it already happened (for example, look for an existing PR before opening one). A command that cannot be checked is reported to the user and not guessed.
 
+Starting a worker works like this: `worker_starting` is recorded before `claude` is asked, and `worker_started` with the session id after it. When a run is resumed and the log ends in between, the reducer asks for the start again, marked as a recovery. The engine then first looks for a session with the worker's name, started since `worker_starting`, and starts a new one only when there is none. If the sessions cannot be listed, nothing is started. The engine tries each event of its own on the state before it appends it, because an event the reducer rejects would make the log impossible to load.
+
 ## Storage
 
 - State is an **append-only JSONL event log**, replayed into memory at startup. The `Store` port appends events and streams them back.
@@ -72,7 +74,14 @@ Each command has a stable ID derived from the state that produced it, for exampl
 - **Loading is strict.** A line in the middle that is not a valid event, an unexpected sequence number (a gap, a repeat or a step back), or an unknown or missing schema version stops loading with an error that names the line number. The only repair is for a crash during a write: a last line that is not valid JSON, whether or not its newline reached the disk, is ignored with a warning (a last line that is valid JSON but not a valid event is still an error). The writer cuts it off the file, with a warning, when it opens the log, so the next event continues the sequence; a last line that is complete but lacks its newline is kept and gets one.
 - **The lock** is a `flock` on the file `lock` in the run directory, taken without waiting. The holder writes its PID into the file, so a second writer fails at once with a message naming that process. The kernel releases the lock when the process exits, so a crash leaves no stale lock. Readers such as `muster status` never take it. Locking needs a Unix system; on other systems opening a log for writing fails.
 - `muster status [owner/repo] [--milestone]` replays the log and prints the run's repository, scope, start time and whether it is running or finished.
-- `muster plan [owner/repo] [--milestone] [--parallel]` reads the backlog through `gh` and records each read as events: one `task_observed` per open issue in scope (its raw facts, body included: labels, assignees, milestone, open sub-issues, native blockers, closing PRs) and a closing `backlog_observed` (repository, resolved milestone title, current user, every open issue number, the issues in scope). It replays them and derives each issue's status with the pure `core.BuildQueue` (rules in `core.DefaultRules`, ported from the `work-backlog` skill), then prints the queue. Plan keeps these events in an in-memory store (`store.Memory`) and writes nothing to disk; `muster run` will append the same events to its log.
+- `muster plan [owner/repo] [--milestone] [--parallel]` reads the backlog through `gh` and records each read as events: one `task_observed` per open issue in scope (its raw facts, body included: labels, assignees, milestone, open sub-issues, native blockers, closing PRs) and a closing `backlog_observed` (repository, resolved milestone title, current user, every open issue number, the issues in scope). It replays them and derives each issue's status with the pure `core.BuildQueue` (rules in `core.DefaultRules`, ported from the `work-backlog` skill), then prints the queue. Plan keeps these events in an in-memory store (`store.Memory`) and writes nothing to disk; `muster run` appends the same events to its log.
+- `muster run --no-merge [owner/repo]` adds these events. The reducer answers them with two commands, `start_worker` and `finish_run`.
+  - `run_resumed` (configuration): the run goes on in a new process. It replaces the configuration, forgets the backlog, which is read afresh, and forgets workers that never got a session, so their issues may be tried again. It is valid on a run that is not finished too, after a crash.
+  - `worker_starting`, `worker_started`, `worker_start_failed`: the start of a worker. A start fails with the kind `worktree_exists`, which makes the run take the next ready issue, or `refused`, which would hit the next issue as well and so ends the run.
+  - `worker_observed`: the worker is `working`, `idle` (its turn ended with no question and no result), `blocked` on a permission, a question or a dialog, or `ended` without a result (stopped, failed or gone). Only changes are recorded; another question is a change.
+  - `worker_finished`: the result the worker wrote, `pr_open`, `stopped` or `failed`.
+  - `run_finished` has the reason `done`, `nothing ready`, `worker not started`, `interrupted` (Ctrl-C or SIGTERM; workers keep going) or `error`.
+- An issue with a worker in the log is never started again in that run, whatever became of the worker. Until parallel workers exist, one invocation brings one worker to its end, and the next one resumes the run with the next ready issue.
 - Snapshots (to avoid replaying a long log) and other stores can be added later behind the `Store` port, without changing the core.
 
 ## Plugins
@@ -132,10 +141,11 @@ pkg/cmd/            cobra commands, configuration, logging
 pkg/core/           state, events, commands, Reduce and the ports
 pkg/core/replaytest replays event logs against golden files in tests
 pkg/store/          JSONL event log and file lock, and an in-memory event log
+pkg/engine/         the loop of a run: records events, lets core decide, executes commands
 pkg/observe/        reads through the ports and records what it reads as events
 pkg/tracker/github/ Tracker on top of gh
 pkg/forge/github/   (planned) Forge on top of gh
-pkg/runtime/claude/ (planned) Runtime for Claude Code background sessions
+pkg/runtime/claude/ Runtime for Claude Code background sessions
 pkg/api/            (planned, phase 2) HTTP handlers, OpenAPI spec and client
 pkg/plugin/         (planned, phase 3) plugin host and Go SDK
 docs/               this document

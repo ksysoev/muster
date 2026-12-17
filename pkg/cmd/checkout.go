@@ -1,0 +1,78 @@
+package cmd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"slices"
+	"strings"
+)
+
+// findCheckout returns the main checkout of the git repository the current directory belongs to, also when that is a
+// linked worktree. It returns an error unless one of the repository's remotes is repo ("owner/repo") on GitHub:
+// workers would work on the wrong code.
+func findCheckout(ctx context.Context, repo string) (string, error) {
+	hint := "run muster from a local clone of " + repo
+
+	worktrees, err := gitOutput(ctx, "worktree", "list", "--porcelain")
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", hint, err)
+	}
+
+	// The first entry is the main checkout. Entries end with an empty line.
+	main, _, _ := strings.Cut(worktrees, "\n\n")
+	lines := strings.Split(strings.TrimSpace(main), "\n")
+
+	dir, ok := strings.CutPrefix(lines[0], "worktree ")
+	if !ok {
+		return "", fmt.Errorf("%s: unexpected output of git worktree list", hint)
+	}
+
+	if slices.Contains(lines, "bare") {
+		return "", fmt.Errorf("%s: %s is a bare repository", hint, dir)
+	}
+
+	remotes, err := gitOutput(ctx, "remote", "-v")
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", hint, err)
+	}
+
+	if !hasRemote(remotes, repo) {
+		return "", fmt.Errorf("%s: no remote of %s is that repository", hint, dir)
+	}
+
+	return dir, nil
+}
+
+// hasRemote reports whether remotes, the output of git remote -v, has a URL of repo on GitHub.
+func hasRemote(remotes, repo string) bool {
+	for line := range strings.Lines(remotes) {
+		// A line is "name<tab>url (fetch)".
+		_, rest, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		url, _, _ := strings.Cut(rest, " ")
+
+		if got, err := parseRemoteURL(url); err == nil && strings.EqualFold(got, repo) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// gitOutput runs git with args in the current directory and returns its output. The error holds git's message.
+func gitOutput(ctx context.Context, args ...string) (string, error) {
+	out, err := exec.CommandContext(ctx, "git", args...).Output()
+	if err == nil {
+		return string(out), nil
+	}
+
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		if msg := strings.TrimSpace(string(exitErr.Stderr)); msg != "" {
+			err = fmt.Errorf("%w: %s", err, msg)
+		}
+	}
+
+	return "", fmt.Errorf("git %s: %w", args[0], err)
+}

@@ -27,6 +27,9 @@ var (
 // ghExitAuth is the exit status gh uses when it needs authentication.
 const ghExitAuth = 4
 
+// authTimeout limits the check of the login, which asks GitHub.
+const authTimeout = 30 * time.Second
+
 var _ core.Tracker = (*Tracker)(nil)
 
 // Tracker reads a GitHub repository's backlog through gh. It implements core.Tracker.
@@ -128,6 +131,26 @@ func (t *Tracker) MilestoneTitle(ctx context.Context, repo, milestone string) (s
 	}
 
 	return strings.TrimSpace(ms.Title), nil
+}
+
+// CheckAuth returns an error unless gh is logged in to github.com. The error wraps ErrGHNotFound when gh is not
+// installed and ErrNotLoggedIn when gh says the login does not work.
+func (t *Tracker) CheckAuth(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, authTimeout)
+	defer cancel()
+
+	_, err := t.gh.Run(ctx, "auth", "status", "--hostname", "github.com")
+
+	var cmdErr *CommandError
+
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &cmdErr):
+		return fmt.Errorf("%w (%w)", ErrNotLoggedIn, err)
+	default:
+		return fmt.Errorf("failed to check the GitHub login: %w", err)
+	}
 }
 
 // query returns a repoQuery for repo, or an error when repo is not "owner/repo".

@@ -1,0 +1,125 @@
+package cmd
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"maps"
+	"slices"
+
+	"github.com/ksysoev/muster/pkg/core"
+)
+
+// reporter tells the user what happens in a run, one line per event.
+type reporter struct {
+	w io.Writer
+}
+
+// event prints e, where s is the state after it. Events that say nothing new to the user print nothing.
+func (r *reporter) event(e core.Event, s *core.State) { //nolint:gocritic // hugeParam: the signature is engine.Config's
+	switch e.Type {
+	case core.EventRunResumed:
+		r.resumed(s)
+	case core.EventRunFinished:
+		if s.Run.FinishReason == core.ReasonInterrupted {
+			r.line("Interrupted. Workers that still run keep going; run the same command again to resume.")
+
+			return
+		}
+
+		r.line("Run finished: %s", s.Run.FinishReason)
+	case core.EventWorkerStarted, core.EventWorkerStartFailed, core.EventWorkerObserved, core.EventWorkerFinished:
+		var p struct {
+			Issue int `json:"issue"`
+		}
+
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			slog.Warn("Event not shown", slog.String("type", string(e.Type)), slog.Any("error", err))
+
+			return
+		}
+
+		w := s.Workers[p.Issue]
+		r.worker(&w)
+	default:
+	}
+}
+
+// resumed prints that an earlier run goes on and which workers it still has.
+func (r *reporter) resumed(s *core.State) {
+	r.line("Resuming the run started at %s", formatTime(s.Run.StartedAt))
+
+	for _, issue := range slices.Sorted(maps.Keys(s.Workers)) {
+		if w := s.Workers[issue]; w.Active() && w.ID != "" {
+			r.line("#%d already has session %s (%s), look in with: claude attach %s", w.Issue, w.Name, w.ID, w.ID)
+		}
+	}
+}
+
+// worker prints where w is now.
+func (r *reporter) worker(w *core.Worker) {
+	switch w.Phase {
+	case core.PhaseStarted:
+		r.line("#%d started: session %s (%s) in .claude/worktrees/%s, look in with: claude attach %s",
+			w.Issue, w.Name, w.ID, w.Worktree, w.ID)
+	case core.PhaseStartFailed:
+		if w.StartFailure == core.StartFailedWorktreeExists {
+			r.line("#%d not started: %s, left from an earlier run? muster leaves it alone", w.Issue, w.Reason)
+
+			return
+		}
+
+		r.line("#%d not started: %s", w.Issue, w.Reason)
+	case core.PhaseWorking:
+		r.line("#%d working", w.Issue)
+	case core.PhaseIdle:
+		r.line("#%d idle with no result yet, it may wait for a background job: claude attach %s", w.Issue, w.ID)
+	case core.PhaseBlocked:
+		r.line("#%d %s: claude attach %s", w.Issue, blockedText(w.BlockedOn), w.ID)
+	case core.PhaseEnded:
+		if w.EndState == core.EndGone {
+			r.line("#%d ended without a result (%s)", w.Issue, w.EndState)
+
+			return
+		}
+
+		r.line("#%d ended without a result (%s): claude attach %s", w.Issue, w.EndState, w.ID)
+	case core.PhaseFinished:
+		r.result(w)
+	default:
+	}
+}
+
+// result prints the result w reported.
+func (r *reporter) result(w *core.Worker) {
+	if w.Result.Status != core.ResultPROpen {
+		r.line("#%d %s: %s: claude attach %s", w.Issue, w.Result.Status, w.Result.Reason, w.ID)
+
+		return
+	}
+
+	ci := ""
+	if w.Result.CI != "" {
+		ci = " (ci=" + w.Result.CI + ")"
+	}
+
+	r.line("#%d → %s%s", w.Issue, w.Result.PRURL, ci)
+}
+
+// blockedText says what a blocked worker needs.
+func blockedText(on core.BlockedOn) string {
+	switch on {
+	case core.BlockedOnPermission:
+		return "needs a permission"
+	case core.BlockedOnQuestion:
+		return "asks a question"
+	default:
+		return "waits in a dialog"
+	}
+}
+
+// line prints one line. Much of it comes from the workers, so it is cleaned.
+func (r *reporter) line(format string, args ...any) {
+	_, _ = fmt.Fprintln(r.w, cleanText(fmt.Sprintf(format, args...)))
+}

@@ -1,0 +1,67 @@
+package cmd
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestFindCheckout(t *testing.T) {
+	originRepo(t, "git@gitlab.com:o/r.git")
+
+	main, err := os.Getwd()
+	require.NoError(t, err)
+
+	main, err = filepath.EvalSymlinks(main)
+	require.NoError(t, err)
+
+	git(t, main, "remote", "add", "upstream", "https://user:token@github.com/O/R.git")
+	git(t, main, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "--allow-empty", "-m", "x")
+
+	linked := filepath.Join(t.TempDir(), "linked")
+	git(t, main, "worktree", "add", "--quiet", linked)
+
+	sub := filepath.Join(main, "sub")
+	require.NoError(t, os.Mkdir(sub, 0o750))
+
+	for name, dir := range map[string]string{"main checkout": main, "subdirectory": sub, "linked worktree": linked} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(dir)
+
+			got, err := findCheckout(t.Context(), "o/r")
+
+			require.NoError(t, err)
+			assert.Equal(t, main, got)
+		})
+	}
+
+	t.Run("another repository", func(t *testing.T) {
+		_, err := findCheckout(t.Context(), "o/other")
+
+		require.ErrorContains(t, err, "run muster from a local clone of o/other")
+		assert.NotContains(t, err.Error(), "token")
+	})
+
+	t.Run("bare repository", func(t *testing.T) {
+		bare := t.TempDir()
+		git(t, bare, "init", "--quiet", "--bare")
+		t.Chdir(bare)
+
+		_, err := findCheckout(t.Context(), "o/r")
+
+		require.ErrorContains(t, err, "is a bare repository")
+	})
+
+	t.Run("no repository", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+		t.Chdir(dir)
+
+		_, err := findCheckout(t.Context(), "o/r")
+
+		require.ErrorContains(t, err, "run muster from a local clone of o/r: git worktree")
+	})
+}

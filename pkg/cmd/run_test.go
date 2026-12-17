@@ -8,8 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ksysoev/muster/pkg/tracker/github"
 )
 
 // TestMain removes the developer's own MUSTER_* variables so tests start from a clean environment.
@@ -38,6 +41,40 @@ func runCmd(t *testing.T, args ...string) (string, error) {
 	return out.String(), err
 }
 
+// runConfigCmd is runCmd without the run itself: it ends once "muster run" has loaded and printed its configuration.
+func runConfigCmd(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+
+	root := InitCommand(BuildInfo{Version: "dev", AppName: "app"})
+
+	run, _, err := root.Find([]string{"run"})
+	require.NoError(t, err)
+
+	run.RunE = func(cmd *cobra.Command, args []string) error {
+		configPath, err := cmd.Flags().GetString("config")
+		require.NoError(t, err)
+
+		cfg, err := loadRunConfig(cmd.Context(), github.New(github.ExecRunner{}), configPath, cmd.Flags(), args)
+		if err != nil {
+			return err
+		}
+
+		printRunConfig(cmd.OutOrStdout(), cfg)
+
+		return nil
+	}
+
+	var out bytes.Buffer
+
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs(append([]string{"run"}, args...))
+
+	err = root.Execute()
+
+	return out.String(), err
+}
+
 func writeConfig(t *testing.T, name, data string) string {
 	t.Helper()
 
@@ -50,7 +87,7 @@ func writeConfig(t *testing.T, name, data string) string {
 func TestRun_Defaults(t *testing.T) {
 	originRepo(t, "git@github.com:Owner/Repo.git")
 
-	out, err := runCmd(t)
+	out, err := runConfigCmd(t)
 
 	require.NoError(t, err)
 	assert.Contains(t, out, "repo: Owner/Repo\n")
@@ -65,7 +102,7 @@ func TestRun_Defaults(t *testing.T) {
 }
 
 func TestRun_AllFlags(t *testing.T) {
-	out, err := runCmd(t, "ksysoev/muster", "--milestone", "v1", "--parallel", "3", "--rounds", "2",
+	out, err := runConfigCmd(t, "ksysoev/muster", "--milestone", "v1", "--parallel", "3", "--rounds", "2",
 		"--update-every", "15", "--idle-exit", "60", "--permission-mode", "dontAsk", "--no-merge")
 
 	require.NoError(t, err)
@@ -120,14 +157,14 @@ func TestRun_Validation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := runCmd(t, tt.args...)
-
 			if tt.wantErr == "" {
+				_, err := runConfigCmd(t, tt.args...)
 				require.NoError(t, err)
 
 				return
 			}
 
+			_, err := runCmd(t, tt.args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.wantErr)
 		})
@@ -181,7 +218,7 @@ func TestRun_Precedence(t *testing.T) {
 	file := writeConfig(t, "c.yaml", "parallel: 2\nupdate_every: 20\nidle_exit: 30\nnotify_command: notify-send\n")
 
 	// default < file
-	out, err := runCmd(t, "--config", file)
+	out, err := runConfigCmd(t, "--config", file)
 	require.NoError(t, err)
 	assert.Contains(t, out, "parallel: 2\n")
 	assert.Contains(t, out, "update_every: 20\n")
@@ -192,14 +229,14 @@ func TestRun_Precedence(t *testing.T) {
 	t.Setenv("MUSTER_PARALLEL", "3")
 	t.Setenv("MUSTER_UPDATE_EVERY", "25")
 
-	out, err = runCmd(t, "--config", file)
+	out, err = runConfigCmd(t, "--config", file)
 	require.NoError(t, err)
 	assert.Contains(t, out, "parallel: 3\n")
 	assert.Contains(t, out, "update_every: 25\n")
 	assert.Contains(t, out, "idle_exit: 30\n")
 
 	// env < flag
-	out, err = runCmd(t, "--config", file, "--parallel", "4")
+	out, err = runConfigCmd(t, "--config", file, "--parallel", "4")
 	require.NoError(t, err)
 	assert.Contains(t, out, "parallel: 4\n")
 	assert.Contains(t, out, "update_every: 25\n")
@@ -212,7 +249,7 @@ func TestRun_EnvOnly(t *testing.T) {
 	t.Setenv("MUSTER_MILESTONE", "v7")
 	t.Setenv("MUSTER_NOTIFY_COMMAND", "say")
 
-	out, err := runCmd(t, "o/r")
+	out, err := runConfigCmd(t, "o/r")
 
 	require.NoError(t, err)
 	assert.Contains(t, out, "permission_mode: manual\n")
@@ -249,7 +286,7 @@ func TestRun_ValidatesEveryLayer(t *testing.T) {
 }
 
 func TestRun_JSONConfig(t *testing.T) {
-	out, err := runCmd(t, "o/r", "--config", writeConfig(t, "c.json", `{"parallel": 5, "no_merge": true, "rounds": 2}`))
+	out, err := runConfigCmd(t, "o/r", "--config", writeConfig(t, "c.json", `{"parallel": 5, "no_merge": true, "rounds": 2}`))
 
 	require.NoError(t, err)
 	assert.Contains(t, out, "parallel: 5\n")
@@ -291,7 +328,7 @@ func TestRun_HelpDocumentsOptions(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, want := range []string{
-		"--milestone", "--parallel", "--rounds", "--update-every", "--idle-exit", "--permission-mode", "--no-merge",
+		"--milestone", "--parallel", "--rounds", "--update-every", "--idle-exit", "--permission-mode", "--no-merge", "--yes",
 		"(1 to 5) (default 1)", "(5 to 30) (default 10)", "default 0)", `(default "auto")`,
 		"default: no milestone filter", "default: off", "default: the worker chooses", "auto, manual, acceptEdits, dontAsk",
 		"MUSTER_", "notify_command", "Precedence: flag, environment, config file, default",
@@ -308,7 +345,7 @@ func TestRun_PrecedenceCases(t *testing.T) {
 	file := writeConfig(t, "c.yaml", "parallel: 2\npermission_mode: manual\nno_merge: true\n")
 
 	t.Run("flag over file", func(t *testing.T) {
-		out, err := runCmd(t, "--config", file, "--parallel", "4", "--permission-mode", "dontAsk")
+		out, err := runConfigCmd(t, "--config", file, "--parallel", "4", "--permission-mode", "dontAsk")
 		require.NoError(t, err)
 		assert.Contains(t, out, "parallel: 4\n")
 		assert.Contains(t, out, "permission_mode: dontAsk\n")
@@ -317,7 +354,7 @@ func TestRun_PrecedenceCases(t *testing.T) {
 	t.Run("string setting env over file", func(t *testing.T) {
 		t.Setenv("MUSTER_PERMISSION_MODE", "acceptEdits")
 
-		out, err := runCmd(t, "--config", file)
+		out, err := runConfigCmd(t, "--config", file)
 		require.NoError(t, err)
 		assert.Contains(t, out, "permission_mode: acceptEdits\n")
 	})
@@ -325,7 +362,7 @@ func TestRun_PrecedenceCases(t *testing.T) {
 	t.Run("flag equal to default still beats env", func(t *testing.T) {
 		t.Setenv("MUSTER_PARALLEL", "3")
 
-		out, err := runCmd(t, "--parallel", "1")
+		out, err := runConfigCmd(t, "--parallel", "1")
 		require.NoError(t, err)
 		assert.Contains(t, out, "parallel: 1\n")
 	})
@@ -333,7 +370,7 @@ func TestRun_PrecedenceCases(t *testing.T) {
 	t.Run("no-merge=false beats env and file", func(t *testing.T) {
 		t.Setenv("MUSTER_NO_MERGE", "true")
 
-		out, err := runCmd(t, "--config", file, "--no-merge=false")
+		out, err := runConfigCmd(t, "--config", file, "--no-merge=false")
 		require.NoError(t, err)
 		assert.Contains(t, out, "no_merge: false\n")
 	})

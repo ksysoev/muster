@@ -26,6 +26,9 @@ func runApp() int {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
+	// After the first signal the default handling is back, so a second Ctrl-C ends muster at once.
+	context.AfterFunc(ctx, cancel)
+
 	command := cmd.InitCommand(cmd.BuildInfo{
 		Version: version,
 		AppName: name,

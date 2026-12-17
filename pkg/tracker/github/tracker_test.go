@@ -547,3 +547,40 @@ func TestTracker_ReadBacklog_StopsOnMissingCursor(t *testing.T) {
 	require.ErrorIs(t, err, ErrGraphQL)
 	assert.ErrorContains(t, err, "next page has no new cursor")
 }
+
+func TestTracker_CheckAuth(t *testing.T) {
+	args := []string{"auth", "status", "--hostname", "github.com"}
+
+	tests := []struct {
+		runErr  error
+		wantErr error
+		name    string
+		text    string
+	}{
+		{name: "logged in"},
+		{
+			name: "logged out", runErr: newCommandError(args, 1, "You are not logged into any GitHub hosts."),
+			wantErr: ErrNotLoggedIn, text: "run gh auth login (gh auth status failed (exit 1): You are not logged into any GitHub hosts.)",
+		},
+		{name: "not installed", runErr: ErrGHNotFound, wantErr: ErrGHNotFound, text: "https://cli.github.com"},
+		{name: "no answer", runErr: context.DeadlineExceeded, wantErr: context.DeadlineExceeded, text: "GitHub login"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gh := NewMockRunner(t)
+			gh.EXPECT().Run(mock.Anything, args).Return(nil, tt.runErr).Once()
+
+			err := New(gh).CheckAuth(t.Context())
+
+			if tt.wantErr == nil {
+				require.NoError(t, err)
+
+				return
+			}
+
+			require.ErrorIs(t, err, tt.wantErr)
+			assert.ErrorContains(t, err, tt.text)
+		})
+	}
+}
