@@ -151,6 +151,20 @@ func TestRunAndStatus_KeyErrors(t *testing.T) {
 	}
 }
 
+func TestStatus_NumericTitleWithoutGitHub(t *testing.T) {
+	home := stateHome(t)
+	writeRun(t, home, "o/r", "2026", core.EventRunStarted)
+	fakeGH(t, "echo 'error connecting to api.github.com' >&2; exit 1")
+
+	out, err := statusCmd(t, "o/r", "--milestone", "2026")
+	require.NoError(t, err)
+	assert.Contains(t, out, "scope: milestone \"2026\"\n")
+	assert.Contains(t, out, "status: running\n")
+
+	_, err = statusCmd(t, "o/r", "--milestone", "2027")
+	require.ErrorContains(t, err, "error connecting to api.github.com")
+}
+
 func TestRun_NoRepositoryFound(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))

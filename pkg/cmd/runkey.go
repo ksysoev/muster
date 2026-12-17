@@ -28,7 +28,8 @@ type milestoneTitler interface {
 // title or number, or empty for no milestone filter.
 //
 // titler is asked only when milestone is a number. Any other text can only be a title, so it is used as it is, and
-// whether the milestone exists is left to the read of the backlog.
+// whether the milestone exists is left to the read of the backlog. When the lookup of a number fails, the key returned
+// with the error has the milestone as given, which is the right key if the number is in fact the milestone's title.
 func resolveRunKey(ctx context.Context, titler milestoneTitler, args []string, milestone string) (runKey, error) {
 	repo, err := resolveRepo(ctx, args)
 	if err != nil {
@@ -38,9 +39,12 @@ func resolveRunKey(ctx context.Context, titler milestoneTitler, args []string, m
 	milestone = strings.TrimSpace(milestone)
 
 	if _, err := strconv.Atoi(milestone); err == nil {
-		if milestone, err = titler.MilestoneTitle(ctx, repo, milestone); err != nil {
-			return runKey{}, fmt.Errorf("failed to find the milestone: %w", err)
+		title, err := titler.MilestoneTitle(ctx, repo, milestone)
+		if err != nil {
+			return runKey{Repo: repo, Milestone: milestone}, fmt.Errorf("failed to find the milestone: %w", err)
 		}
+
+		milestone = title
 	}
 
 	return runKey{Repo: repo, Milestone: milestone}, nil

@@ -50,6 +50,7 @@ func newStatusCommand(flags *cmdFlags) *cobra.Command {
 // runStatus finds the run named by args and the milestone setting with resolveRunKey, replays its event log and writes
 // its header to w.
 // A run whose log is missing or has no run_started event is reported as no run yet, which is not an error.
+// When a milestone number cannot be looked up, a run of the milestone with that number as its title is still shown.
 func runStatus(ctx context.Context, w io.Writer, titler milestoneTitler, configPath string, flagSet *pflag.FlagSet,
 	args []string,
 ) error {
@@ -58,9 +59,9 @@ func runStatus(ctx context.Context, w io.Writer, titler milestoneTitler, configP
 		return err
 	}
 
-	key, err := resolveRunKey(ctx, titler, args, v.GetString(keyMilestone))
-	if err != nil {
-		return err
+	key, keyErr := resolveRunKey(ctx, titler, args, v.GetString(keyMilestone))
+	if keyErr != nil && key.Repo == "" {
+		return keyErr
 	}
 
 	stateHome, err := store.StateHome()
@@ -71,6 +72,11 @@ func runStatus(ctx context.Context, w io.Writer, titler milestoneTitler, configP
 	events, err := store.Load(filepath.Join(store.RunDir(stateHome, key.Repo, key.Milestone), store.LogFile))
 	if err != nil {
 		return fmt.Errorf("failed to read the run's event log: %w", err)
+	}
+
+	// Runs are only ever stored under titles, so a log found here belongs to the milestone titled like the number.
+	if keyErr != nil && len(events) == 0 {
+		return keyErr
 	}
 
 	state, err := replay(events)
