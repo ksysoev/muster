@@ -2,7 +2,8 @@
 // that only one process writes it.
 //
 // A run lives in its own directory (see RunDir) holding the log (LogFile) and the lock (LockFile). Open takes the
-// lock and returns a Log for writing; Load reads a log without the lock, for status and tests.
+// lock and returns a Log for writing; Load reads a log without the lock, for status and tests. Memory is an event
+// log that lives only in memory, for commands such as plan that record observations without a run.
 package store
 
 import (

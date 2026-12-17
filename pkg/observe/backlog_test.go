@@ -1,0 +1,116 @@
+package observe
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+
+	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/store"
+)
+
+// fixedClock always returns the same time.
+type fixedClock struct{}
+
+func (fixedClock) Now() time.Time { return time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC) }
+
+func TestBacklog(t *testing.T) {
+	read := core.BacklogRead{
+		Tasks: []core.TaskObserved{
+			{Number: 9, Title: "Nine", Labels: []string{"bug"}},
+			{Number: 2, Title: "Two", Body: "Blocked by: #9"},
+		},
+		Backlog: core.BacklogObserved{Repo: "o/r", Milestone: "v1", Viewer: "me", OpenIssues: []int{2, 5, 9}, Tasks: []int{2, 9}},
+	}
+
+	tracker := core.NewMockTracker(t)
+	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "1").Return(read, nil)
+
+	s := store.NewMemory(fixedClock{})
+
+	require.NoError(t, Backlog(context.Background(), tracker, s, "o/r", "1"))
+
+	events, err := s.ReadFrom(context.Background(), 0)
+	require.NoError(t, err)
+	require.Len(t, events, 3)
+
+	assert.Equal(t, []core.EventType{core.EventTaskObserved, core.EventTaskObserved, core.EventBacklogObserved},
+		[]core.EventType{events[0].Type, events[1].Type, events[2].Type})
+
+	var first, second core.TaskObserved
+
+	require.NoError(t, json.Unmarshal(events[0].Payload, &first))
+	require.NoError(t, json.Unmarshal(events[1].Payload, &second))
+	assert.Equal(t, read.Tasks[1], first, "tasks are recorded in ascending number")
+	assert.Equal(t, read.Tasks[0], second)
+
+	var backlog core.BacklogObserved
+
+	require.NoError(t, json.Unmarshal(events[2].Payload, &backlog))
+	assert.Equal(t, read.Backlog, backlog)
+
+	// The recorded events replay into the backlog that was read.
+	var state core.State
+
+	for _, e := range events {
+		state, _, err = core.Reduce(state, e)
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, []int{2, 9}, state.Backlog.Scope)
+	assert.Equal(t, read.Tasks[0], state.Backlog.Tasks[9])
+}
+
+func TestBacklog_Errors(t *testing.T) {
+	trackerErr := errors.New("gh is not logged in: run gh auth login")
+
+	tests := []struct {
+		readErr   error
+		name      string
+		wantErr   string
+		cancelCtx bool
+	}{
+		{
+			name: "tracker fails", readErr: trackerErr,
+			wantErr: "failed to read the backlog of o/r: gh is not logged in: run gh auth login",
+		},
+		{name: "store fails", cancelCtx: true, wantErr: "failed to record task_observed"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tracker := core.NewMockTracker(t)
+			tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "").Return(core.BacklogRead{
+				Tasks:   []core.TaskObserved{{Number: 1}},
+				Backlog: core.BacklogObserved{Repo: "o/r", Tasks: []int{1}},
+			}, tt.readErr)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			if tt.cancelCtx {
+				cancel()
+			}
+
+			defer cancel()
+
+			s := store.NewMemory(fixedClock{})
+
+			err := Backlog(ctx, tracker, s, "o/r", "")
+
+			require.ErrorContains(t, err, tt.wantErr)
+
+			if tt.readErr != nil {
+				require.ErrorIs(t, err, tt.readErr)
+			}
+
+			events, rerr := s.ReadFrom(context.Background(), 0)
+			require.NoError(t, rerr)
+			assert.Empty(t, events, "nothing is recorded")
+		})
+	}
+}
