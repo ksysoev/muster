@@ -209,6 +209,17 @@ func (r *reporter) merge(e *core.Event, s *core.State) error {
 		return nil
 	}
 
+	if w.PullRequest == core.PullRequestNone {
+		left := ""
+		if w.Cleanup != core.CleanupDone {
+			left = ", worker " + w.ID + " left in place"
+		}
+
+		r.line("#%d: %s is not the worker's pull request (%s), muster leaves it to you%s", p.Issue, w.Result.PRURL, w.Gate.Detail, left)
+
+		return nil
+	}
+
 	switch e.Type {
 	case core.EventGateObserved:
 		text := gateText(&w)
@@ -296,10 +307,6 @@ func gateText(w *core.Worker) string {
 
 		return "is closed, worker " + w.ID + " left in place"
 	case core.VerdictUnknown:
-		if w.Gate.ByUser {
-			return "is not the worker's (" + w.Gate.Detail + "), muster does not merge it: merge or close it yourself"
-		}
-
 		return "not checked (" + w.Gate.Detail + "), trying again"
 	default:
 		if !w.Merge.Wanted && !queued {

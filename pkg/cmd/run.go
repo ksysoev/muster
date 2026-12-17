@@ -101,6 +101,8 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 			"on GitHub and starts the issues that the merge unblocks. A repository with a merge queue gets the request\n" +
 			"once. A merge that fails is tried again every 10 minutes. A pull request that fails its checks, has conflicts,\n" +
 			"is behind its base branch or has changes requested is reported and left to you; once it passes it is merged.\n" +
+			"When no check is required, none is merged within 2 minutes of its last change, as more checks may come. One\n" +
+			"that cannot be the worker's own, such as one that someone else opened, is reported and never merged.\n" +
 			"With --no-merge muster merges nothing and waits for you to do it.\n\n" +
 			"The backlog is read every 5 minutes and after each merge. The run ends when no worker is active, no issue is\n" +
 			"ready and no pull request of the run waits to be merged or closed.\n" +

@@ -23,8 +23,9 @@ var (
 	ErrNotMerged = errors.New("the pull request is not merged")
 	// ErrFork means a branch is in a fork and not in the repository.
 	ErrFork = errors.New("the branch is in a fork")
-	// ErrBranchInUse means other pull requests are to be merged into a branch. Without it GitHub would close them.
-	ErrBranchInUse = errors.New("other pull requests are based on the branch")
+	// ErrBranchInUse means other open pull requests merge a branch or are merged into it. Without it GitHub would close
+	// them.
+	ErrBranchInUse = errors.New("other pull requests use the branch")
 	// ErrBranchMoved means a branch has other commits than the merged pull request.
 	ErrBranchMoved = errors.New("the branch changed after the merge")
 )
@@ -170,28 +171,37 @@ func (f *Forge) DeleteBranch(ctx context.Context, cmd core.DeleteBranch) error {
 	return nil
 }
 
-// checkUnused returns an error wrapping ErrBranchInUse when open pull requests of repo are based on branch.
+// checkUnused returns an error wrapping ErrBranchInUse when open pull requests of repo have branch as their base or head.
 func (f *Forge) checkUnused(ctx context.Context, repo, branch string) error {
-	out, err := f.gh.Run(ctx, "pr", "list", "--repo", repo, "--state", "open", "--base", branch, "--json", "number")
-	if err != nil {
-		return fmt.Errorf("failed to read the pull requests based on branch %s: %w", branch, err)
+	const head = "--head"
+
+	var refs []string
+
+	for _, end := range []string{"--base", head} {
+		out, err := f.gh.Run(ctx, "pr", "list", "--repo", repo, "--state", "open", end, branch, "--json", "number,isCrossRepository")
+		if err != nil {
+			return fmt.Errorf("failed to read the pull requests that use branch %s: %w", branch, err)
+		}
+
+		var prs []struct {
+			Number int  `json:"number"`
+			Fork   bool `json:"isCrossRepository"`
+		}
+
+		if err := json.Unmarshal(out, &prs); err != nil {
+			return fmt.Errorf("%w: %w", ErrBadResponse, err)
+		}
+
+		for _, pr := range prs {
+			// The head of one from a fork is another branch of the same name.
+			if end != head || !pr.Fork {
+				refs = append(refs, "#"+strconv.Itoa(pr.Number))
+			}
+		}
 	}
 
-	var prs []struct {
-		Number int `json:"number"`
-	}
-
-	if err := json.Unmarshal(out, &prs); err != nil {
-		return fmt.Errorf("%w: %w", ErrBadResponse, err)
-	}
-
-	if len(prs) == 0 {
+	if len(refs) == 0 {
 		return nil
-	}
-
-	refs := make([]string, 0, len(prs))
-	for _, pr := range prs {
-		refs = append(refs, "#"+strconv.Itoa(pr.Number))
 	}
 
 	return fmt.Errorf("%w %s: %s", ErrBranchInUse, branch, strings.Join(refs, ", "))

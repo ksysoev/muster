@@ -7,13 +7,16 @@ import (
 	"time"
 )
 
-// How long the merge gate waits for the first check of a pull request that has none, counted from the last push.
+// How long the merge gate waits for more checks of a pull request, counted from its last change.
 const (
-	// checksGrace is for a pull request whose base branch has checks, so that its own are likely to come.
+	// checksGrace is for a pull request without checks whose base branch has some, so that its own are likely to come.
 	checksGrace = 15 * time.Minute
-	// noChecksGrace is for one whose base branch has none either.
+	// noChecksGrace is for any other one of which no check is required: more checks may be on their way.
 	noChecksGrace = 2 * time.Minute
 )
+
+// ownGrace is how much older than its worker a pull request may be, as the clocks of GitHub and muster differ.
+const ownGrace = 5 * time.Minute
 
 // CheckState is how a check of a pull request went.
 type CheckState string
@@ -89,6 +92,8 @@ type GateObserved struct {
 	HeadAt time.Time `json:"head_at,omitzero"`
 	// UpdatedAt is when the pull request changed last. A push changes it.
 	UpdatedAt time.Time `json:"updated_at,omitzero"`
+	// CreatedAt is when the pull request was opened.
+	CreatedAt time.Time `json:"created_at,omitzero"`
 	// URL is the pull request.
 	URL string `json:"url"`
 	// Reason says why the pull request could not be read. The other facts are not known then.
@@ -143,7 +148,7 @@ const (
 	VerdictDraft            VerdictKind = "draft"
 	VerdictMerged           VerdictKind = "merged"
 	VerdictClosed           VerdictKind = "closed"
-	// VerdictUnknown is one that could not be read or that muster does not merge, for the reason in Detail.
+	// VerdictUnknown is one that could not be read or that is not the worker's, for the reason in Detail.
 	VerdictUnknown VerdictKind = "unknown"
 )
 
@@ -170,8 +175,6 @@ type Verdict struct {
 	Wait Wait `json:"wait,omitempty"`
 	// Detail is the commit, the checks separated by commas, the base branch or the reason, by kind.
 	Detail string `json:"detail,omitempty"`
-	// ByUser is true for a pull request that is not the worker's, as far as can be told, so muster never merges it.
-	ByUser bool `json:"by_user,omitempty"`
 }
 
 // String returns the verdict in one line, such as "pass <sha>", "pending ci a,b" or "draft".
@@ -182,10 +185,10 @@ func (v *Verdict) String() string {
 }
 
 // same reports whether o says nothing new compared with v. Of a pull request that waits only what it waits for counts,
-// and of one that cannot be read only that and whether muster would merge it.
+// and of one that cannot be read only that.
 func (v *Verdict) same(o *Verdict) bool {
 	if v.Kind == VerdictPending || v.Kind == VerdictUnknown {
-		return v.Kind == o.Kind && v.Wait == o.Wait && v.ByUser == o.ByUser
+		return v.Kind == o.Kind && v.Wait == o.Wait
 	}
 
 	return *v == *o
@@ -196,9 +199,6 @@ func (v *Verdict) same(o *Verdict) bool {
 //
 // The checks that the base branch requires count, and when none of them is required all do. A request for changes counts
 // until something is pushed; then the pull request waits for another review.
-//
-// A worker writes the URL of its pull request itself, so one that is open and that cannot be the worker's is unknown: it
-// was opened by someone else, or closes issues but not the worker's.
 func Gate(o *GateObserved, now time.Time) Verdict {
 	failed, pending := countedChecks(o.Checks)
 	requestedAt, requested := changesRequested(o)
@@ -210,10 +210,6 @@ func Gate(o *GateObserved, now time.Time) Verdict {
 		return Verdict{Kind: VerdictMerged}
 	case o.State == PullRequestClosed:
 		return Verdict{Kind: VerdictClosed}
-	case o.OtherAuthor:
-		return Verdict{Kind: VerdictUnknown, Detail: "someone else opened it", ByUser: true}
-	case len(o.Closes) > 0 && !slices.Contains(o.Closes, o.Issue):
-		return Verdict{Kind: VerdictUnknown, Detail: fmt.Sprintf("it closes #%d and not #%d", o.Closes[0], o.Issue), ByUser: true}
 	case o.Draft:
 		return Verdict{Kind: VerdictDraft}
 	case o.Mergeable == MergeableConflicting || o.MergeStatus == MergeStatusDirty:
@@ -224,7 +220,7 @@ func Gate(o *GateObserved, now time.Time) Verdict {
 		return Verdict{Kind: VerdictRed, Detail: failed}
 	case pending != "":
 		return Verdict{Kind: VerdictPending, Wait: WaitChecks, Detail: pending}
-	case len(o.Checks) == 0 && awaitsChecks(o, now):
+	case awaitsChecks(o, now):
 		return Verdict{Kind: VerdictPending, Wait: WaitChecks}
 	case o.MergeStatus == MergeStatusBehind:
 		return Verdict{Kind: VerdictBehind, Detail: o.Base}
@@ -281,27 +277,47 @@ func changesRequested(o *GateObserved) (at time.Time, requested bool) {
 	return at, requested
 }
 
-// awaitsChecks reports whether the first check of a pull request that has none may still come.
+// notOwn says why the pull request with the facts o cannot be the one of w, or is empty. A worker writes the URL of its
+// pull request itself, so it may be wrong.
+func (w *Worker) notOwn(o *GateObserved) string {
+	switch {
+	case o.OtherAuthor:
+		return "someone else opened it"
+	case len(o.Closes) > 0 && !slices.Contains(o.Closes, w.Issue):
+		return fmt.Sprintf("it closes #%d and not #%d", o.Closes[0], w.Issue)
+	case !o.CreatedAt.IsZero() && o.CreatedAt.Before(w.RequestedAt.Add(-ownGrace)):
+		return "it is older than the worker"
+	default:
+		return ""
+	}
+}
+
+// awaitsChecks reports whether more checks of a pull request may still come. With a required one GitHub blocks the
+// merge itself until all required ones are there.
 func awaitsChecks(o *GateObserved, now time.Time) bool {
+	if slices.ContainsFunc(o.Checks, func(c Check) bool { return c.Required }) {
+		return false
+	}
+
 	pushed := o.HeadAt
 	if o.UpdatedAt.After(pushed) {
 		pushed = o.UpdatedAt
 	}
 
-	if o.BaseHasChecks {
+	if o.BaseHasChecks && len(o.Checks) == 0 {
 		return now.Sub(pushed) < checksGrace
 	}
 
 	return now.Sub(pushed) < noChecksGrace
 }
 
-// GateNews reports whether o, seen at the time now, is worth an event: the verdict is another one, something about a
-// merge that was asked for changed, or it is time to ask for one.
+// GateNews reports whether o, seen at the time now, is worth an event: the verdict is another one, the pull request is
+// not the worker's, something about a merge that was asked for changed, or it is time to ask for one.
 func GateNews(s *State, o *GateObserved, now time.Time) bool {
 	w := s.Workers[o.Issue]
 	next := w.gated(o, s.Run.Config.NoMerge, now)
 
-	return !next.Gate.same(&w.Gate) || next.Merge != w.Merge
+	return !next.Gate.same(&w.Gate) || next.Merge != w.Merge || next.PullRequest != w.PullRequest
 }
 
 // applyGateObserved records what the merge gate says about a pull request that waits to be merged.
@@ -320,6 +336,8 @@ func applyGateObserved(s *State, e *Event) error {
 
 	switch {
 	case p.Reason != "":
+	case next.PullRequest == PullRequestNone:
+		s.Backlog.Stale = true
 	case p.State == PullRequestOpen:
 		next.PullRequest = PullRequestOpen
 	case p.State == PullRequestMerged:

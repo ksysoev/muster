@@ -19,12 +19,15 @@ const (
 	testHead = "abc"
 )
 
-var pushedAt = time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+var (
+	createdAt = time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+	pushedAt  = time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+)
 
 // checkRun is a check run in GitHub's answer, in check suite number suite of a workflow that a pull request started.
 func checkRun(name, status, conclusion string, suite int, required bool) string {
 	return fmt.Sprintf(`{"name":%q,"status":%q,"conclusion":%q,"isRequired":%t,"checkSuite":{"databaseId":%d,
-		"app":{"slug":"github-actions"},"workflowRun":{"event":"pull_request","workflow":{"name":"CI"}}}}`,
+		"app":{"slug":"github-actions"},"workflowRun":{"event":"pull_request","workflow":{"databaseId":5,"name":"CI"}}}}`,
 		name, status, conclusion, required, suite)
 }
 
@@ -39,7 +42,7 @@ func page(fields, head, next string, checks ...string) string {
 		fields = `"state":"OPEN","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":null`
 	}
 
-	return fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"url":%q,"viewerDidAuthor":true,"updatedAt":"2026-12-17T10:00:00Z","headRefOid":"abc",
+	return fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"url":%q,"viewerDidAuthor":true,"createdAt":"2026-12-17T09:00:00Z","updatedAt":"2026-12-17T10:00:00Z","headRefOid":"abc",
 		"baseRefName":"main","baseRef":{"target":{"statusCheckRollup":{"state":"SUCCESS"}}},%s,
 		"commits":{"nodes":[{"commit":{"oid":%q,"committedDate":"2026-12-17T10:00:00Z","statusCheckRollup":%s}}]}}}}}`,
 		testPR, fields, head, rollup)
@@ -50,7 +53,7 @@ func TestForge_ReadGate(t *testing.T) {
 	open := func(change func(o *core.GateObserved)) core.GateObserved {
 		o := core.GateObserved{
 			State: core.PullRequestOpen, Mergeable: core.MergeableYes, MergeStatus: "clean", Base: "main", Head: testHead,
-			HeadAt: pushedAt, UpdatedAt: pushedAt, BaseHasChecks: true,
+			HeadAt: pushedAt, CreatedAt: createdAt, UpdatedAt: pushedAt, BaseHasChecks: true,
 		}
 		change(&o)
 
@@ -78,13 +81,6 @@ func TestForge_ReadGate(t *testing.T) {
 				`{"context":"status","state":"SUCCESS","isRequired":true}`, `{"context":"waits","state":"EXPECTED"}`, `{"context":"broken","state":"ERROR"}`),
 		},
 		{
-			name: "a workflow that was triggered again, and two jobs of one name", want: open(func(o *core.GateObserved) {
-				o.Checks = []core.Check{{Name: "a", State: core.CheckPassed}, {Name: "b", State: core.CheckPassed}, {Name: "b", State: core.CheckFailed}}
-			}),
-			out: page("", testHead, "", checkRun("a", "COMPLETED", "CANCELLED", 1, false), checkRun("a", "COMPLETED", "SUCCESS", 2, false),
-				checkRun("a", "COMPLETED", "FAILURE", 0, false), checkRun("b", "COMPLETED", "SUCCESS", 1, false), checkRun("b", "COMPLETED", "FAILURE", 1, false)),
-		},
-		{
 			name: "no checks, with reviews", want: open(func(o *core.GateObserved) {
 				o.Draft, o.BaseHasChecks, o.Mergeable, o.MergeStatus = true, false, core.MergeableConflicting, core.MergeStatusDirty
 				o.ReviewDecision = core.ReviewChangesRequested
@@ -102,14 +98,6 @@ func TestForge_ReadGate(t *testing.T) {
 				{"number":7,"repository":{"nameWithOwner":"o/other"}}]}`, testHead, ""),
 		},
 		{
-			name: "a workflow without jobs yet", want: open(func(o *core.GateObserved) {
-				o.Checks = []core.Check{{Name: "lint", State: core.CheckPassed}, {Name: "Tests", State: core.CheckPending}}
-			}),
-			out: strings.Replace(page("", testHead, "", checkRun("lint", "COMPLETED", "SUCCESS", 1, false)), `"statusCheckRollup":{"contexts"`,
-				`"checkSuites":{"nodes":[{"status":"QUEUED","workflowRun":null},{"status":"COMPLETED","workflowRun":{"workflow":{"name":"Lint"}}},
-				{"status":"QUEUED","workflowRun":{"workflow":{"name":"Tests"}}}]},"statusCheckRollup":{"contexts"`, 1),
-		},
-		{
 			name: "in a merge queue", want: open(func(o *core.GateObserved) { o.Queued, o.MergeStatus = true, core.MergeStatusBlocked }),
 			out: page(`"state":"OPEN","mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","isInMergeQueue":true`, testHead, ""),
 		},
@@ -122,7 +110,7 @@ func TestForge_ReadGate(t *testing.T) {
 			name: "merged, with another last commit", out: page(`"state":"MERGED","mergeable":"UNKNOWN","mergeStateStatus":"UNKNOWN"`, "def", ""),
 			want: core.GateObserved{
 				State: core.PullRequestMerged, Mergeable: core.MergeableUnknown, MergeStatus: "unknown", Base: "main", Head: testHead,
-				UpdatedAt: pushedAt, BaseHasChecks: true,
+				CreatedAt: createdAt, UpdatedAt: pushedAt, BaseHasChecks: true,
 			},
 		},
 	}
@@ -138,6 +126,99 @@ func TestForge_ReadGate(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// suite is a check suite in GitHub's answer, number id, of a run of the workflow number workflow on a pull request.
+func suite(id, workflow int, name, status, conclusion string) string {
+	return fmt.Sprintf(`{"databaseId":%d,"status":%q,"conclusion":%q,"app":{"slug":"github-actions"},
+		"workflowRun":{"event":"pull_request","workflow":{"databaseId":%d,"name":%q}}}`, id, status, conclusion, workflow, name)
+}
+
+// Workflow 5 is the one that the checks belong to.
+func TestForge_ReadGate_Suites(t *testing.T) {
+	const done = "COMPLETED"
+
+	passed := func(name string, suite int) string { return checkRun(name, done, "SUCCESS", suite, false) }
+	failed := func(name string, suite int) string { return checkRun(name, done, "FAILURE", suite, false) }
+
+	tests := []struct {
+		name   string
+		suites []string
+		checks []string
+		want   []core.Check
+	}{
+		{
+			name: "a canceled run and a later one", checks: []string{checkRun("a", done, "CANCELLED", 1, false), passed("a", 2)},
+			want: []core.Check{{Name: "a", State: core.CheckPassed}},
+		},
+		{
+			name: "a canceled job that the later run does not have yet", suites: []string{suite(2, 5, "CI", "QUEUED", "")},
+			checks: []string{checkRun("a", done, "CANCELLED", 1, false)}, want: []core.Check{{Name: "CI", State: core.CheckPending}},
+		},
+		{
+			name: "canceled for good", suites: []string{suite(1, 5, "CI", done, "CANCELLED")},
+			checks: []string{checkRun("a", done, "CANCELLED", 1, false)}, want: []core.Check{{Name: "a", State: core.CheckFailed}},
+		},
+		{
+			name: "a failure and a later success, listed in any order", checks: []string{passed("a", 2), failed("a", 1)},
+			want: []core.Check{{Name: "a", State: core.CheckPassed}},
+		},
+		{
+			name: "a later run that skips a failed job", checks: []string{failed("a", 1), checkRun("a", done, "SKIPPED", 2, false)},
+			want: []core.Check{{Name: "a", State: core.CheckFailed}, {Name: "a", State: core.CheckPassed}},
+		},
+		{
+			name: "a later run without the failed job", checks: []string{failed("a", 1), passed("b", 2)},
+			want: []core.Check{{Name: "a", State: core.CheckFailed}, {Name: "b", State: core.CheckPassed}},
+		},
+		{
+			name: "two jobs of one name", checks: []string{passed("a", 1), failed("a", 1)},
+			want: []core.Check{{Name: "a", State: core.CheckPassed}, {Name: "a", State: core.CheckFailed}},
+		},
+		{
+			name: "two workflows of one name", suites: []string{suite(2, 6, "CI", "QUEUED", ""), suite(1, 5, "CI", done, "FAILURE")},
+			checks: []string{failed("a", 1), strings.Replace(passed("a", 3), `"databaseId":5`, `"databaseId":6`, 1)},
+			want:   []core.Check{{Name: "a", State: core.CheckFailed}, {Name: "a", State: core.CheckPassed}},
+		},
+		{
+			name: "workflows without jobs yet", checks: []string{passed("a", 1)},
+			suites: []string{
+				`{"databaseId":9,"status":"QUEUED","app":{"slug":"other"},"workflowRun":null}`, suite(1, 5, "CI", done, "SUCCESS"),
+				suite(2, 6, "Tests", "QUEUED", ""),
+			},
+			want: []core.Check{{Name: "a", State: core.CheckPassed}, {Name: "Tests", State: core.CheckPending}},
+		},
+		{
+			name: "only the latest run of a workflow", suites: []string{suite(1, 5, "CI", "QUEUED", ""), suite(2, 5, "CI", done, "SUCCESS")},
+			checks: []string{passed("a", 2)}, want: []core.Check{{Name: "a", State: core.CheckPassed}},
+		},
+		{
+			name: "workflows that did not start", suites: []string{
+				suite(1, 5, "CI", done, "STARTUP_FAILURE"), suite(2, 6, "Tests", done, "ACTION_REQUIRED"),
+				suite(3, 7, "Docs", done, "STARTUP_FAILURE"), suite(4, 7, "Docs", done, "SUCCESS"),
+			},
+			checks: []string{passed("a", 1)},
+			want: []core.Check{
+				{Name: "a", State: core.CheckPassed}, {Name: "CI", State: core.CheckFailed}, {Name: "Tests", State: core.CheckFailed},
+			},
+		},
+		{
+			name: "a failure that a job shows", suites: []string{suite(1, 5, "CI", done, "ACTION_REQUIRED")},
+			checks: []string{checkRun("a", done, "ACTION_REQUIRED", 1, false)}, want: []core.Check{{Name: "a", State: core.CheckFailed}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out := strings.Replace(page("", testHead, "", tt.checks...), `"statusCheckRollup":{"contexts"`,
+				`"checkSuites":{"nodes":[`+strings.Join(tt.suites, ",")+`]},"statusCheckRollup":{"contexts"`, 1)
+
+			got, err := New(pages(t, out)).ReadGate(t.Context(), "o/r", testPR)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got.Checks)
 		})
 	}
 }

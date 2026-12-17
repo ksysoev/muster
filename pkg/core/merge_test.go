@@ -143,16 +143,54 @@ func TestMerge_Closed(t *testing.T) {
 	assert.True(t, s.state.Backlog.Stale)
 }
 
-// A pull request that is not the worker's is never merged, also when it could not be read before.
+// What a worker reported is wrong when the pull request cannot be its own, whatever its state.
 func TestMerge_NotTheWorkers(t *testing.T) {
-	s := merging(t)
+	tests := []struct {
+		change func(o *GateObserved)
+		name   string
+		want   string
+	}{
+		{name: "of someone else", want: "someone else opened it", change: func(o *GateObserved) { o.OtherAuthor = true }},
+		{name: "for another issue", want: "it closes #2 and not #1", change: func(o *GateObserved) { o.Closes = []int{2} }},
+		{
+			name: "older than the worker", want: "it is older than the worker",
+			change: func(o *GateObserved) { o.CreatedAt = startTime.Add(-ownGrace - time.Second) },
+		},
+		{name: "for this issue as well", change: func(o *GateObserved) { o.Closes = []int{2, 1} }},
+		{name: "as old as the worker", change: func(o *GateObserved) { o.CreatedAt = startTime.Add(-ownGrace) }},
+	}
 
-	s.sees(0, func(o *GateObserved) { o.Reason = "no network" })
-	assert.False(t, WaitingPRs(&s.state)[0].ByUser)
+	for _, tt := range tests {
+		for _, state := range []PullRequestState{PullRequestOpen, PullRequestMerged, PullRequestClosed} {
+			t.Run(tt.name+", "+string(state), func(t *testing.T) {
+				s := merging(t)
+				w := s.state.Workers[1]
+				w.RequestedAt = startTime
+				s.state.Workers[1] = w
 
-	assert.Empty(t, s.sees(time.Minute, func(o *GateObserved) { o.OtherAuthor = true }))
-	assert.True(t, s.state.Workers[1].Gate.ByUser)
-	assert.True(t, WaitingPRs(&s.state)[0].ByUser)
+				s.sees(0, func(o *GateObserved) { o.Reason = "no network" })
+
+				cmds := s.sees(time.Minute, func(o *GateObserved) {
+					o.State = state
+					tt.change(o)
+				})
+				w = s.state.Workers[1]
+
+				if tt.want == "" {
+					assert.Equal(t, state, w.PullRequest)
+
+					return
+				}
+
+				assert.Empty(t, cmds, "neither merged nor put away")
+				assert.Equal(t, Verdict{Kind: VerdictUnknown, Detail: tt.want}, w.Gate)
+				assert.Equal(t, PullRequestNone, w.PullRequest)
+				assert.Empty(t, w.Cleanup)
+				assert.Empty(t, WaitingPRs(&s.state), "not waited for")
+				assert.True(t, s.state.Backlog.Stale)
+			})
+		}
+	}
 }
 
 // After a refused start the run still merges the pull requests that it has.
@@ -160,16 +198,52 @@ func TestMerge_AfterRefusedStart(t *testing.T) {
 	s := merging(t)
 	s.state.Workers[2] = Worker{Issue: 2, Phase: PhaseStartFailed, StartFailure: StartFailedRefused}
 
-	assert.Empty(t, s.sees(0, red), "the run goes on")
+	assert.Empty(t, s.sees(0, func(o *GateObserved) { o.Checks[0].State = CheckPending }), "the run goes on")
 	assert.Equal(t, merge, s.sees(time.Minute, nil))
 	s.do(time.Minute, EventMergeStarted, MergeStarted{Issue: 1, Head: "abc"})
 	s.do(time.Minute, EventMergeFinished, MergeFinished{Issue: 1, State: MergeDone})
 	s.do(time.Minute, EventNotesKept, NotesKept{Issue: 1, ID: "aaaa", Outcome: NotesNone})
 	assert.Equal(t, []string{"finish_run"}, s.do(time.Minute, EventWorkerRemoved, WorkerRemoved{Issue: 1, ID: "aaaa"}))
+}
 
-	s = merging(t)
-	s.state.Workers[2] = Worker{Issue: 2, Phase: PhaseStartFailed, StartFailure: StartFailedRefused}
-	assert.Equal(t, []string{"finish_run"}, s.sees(0, func(o *GateObserved) { o.OtherAuthor = true }), "nothing to wait for")
+// It waits for none that needs the user.
+func TestDecide_RefusedStart(t *testing.T) {
+	tests := []struct {
+		name     string
+		gate     Verdict
+		merge    MergeState
+		finishes bool
+	}{
+		{name: "not looked at yet"},
+		{name: "pass", gate: Verdict{Kind: VerdictPass}},
+		{name: "unknown", gate: Verdict{Kind: VerdictUnknown}},
+		{name: "pending ci", gate: Verdict{Kind: VerdictPending, Wait: WaitChecks}},
+		{name: "pending mergeable", gate: Verdict{Kind: VerdictPending, Wait: WaitMergeable}},
+		{name: "queued", gate: Verdict{Kind: VerdictPending, Wait: WaitBlocked}, merge: MergeQueued},
+		{name: "red in the queue", gate: Verdict{Kind: VerdictRed}, merge: MergeQueued},
+		{name: "dropped", gate: Verdict{Kind: VerdictPass}, merge: MergeDropped, finishes: true},
+		{name: "pending review", gate: Verdict{Kind: VerdictPending, Wait: WaitReview}, finishes: true},
+		{name: "pending blocked", gate: Verdict{Kind: VerdictPending, Wait: WaitBlocked}, finishes: true},
+		{name: "red", gate: Verdict{Kind: VerdictRed}, finishes: true},
+		{name: "conflict", gate: Verdict{Kind: VerdictConflict}, finishes: true},
+		{name: "behind", gate: Verdict{Kind: VerdictBehind}, finishes: true},
+		{name: "changes requested", gate: Verdict{Kind: VerdictChangesRequested}, finishes: true},
+		{name: "draft", gate: Verdict{Kind: VerdictDraft}, finishes: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := merging(t).state
+			w := s.Workers[1]
+			w.Gate, w.Merge.State = tt.gate, tt.merge
+			s.Workers = map[int]Worker{1: w, 2: {Issue: 2, Phase: PhaseStartFailed, StartFailure: StartFailedRefused}}
+
+			cmds, err := decide(&s)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.finishes, len(cmds) == 1, "finishes the run")
+		})
+	}
 }
 
 func TestMerge_Failed(t *testing.T) {

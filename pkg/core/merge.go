@@ -86,12 +86,19 @@ type BranchDeleteFailed struct {
 }
 
 // gated returns w after its pull request was seen with the facts o at the time now. Merge.Wanted of the result says
-// whether muster is to merge it.
+// whether muster is to merge it. One that is not the worker's is PullRequestNone, whatever its state: what the worker
+// reported is wrong.
 func (w *Worker) gated(o *GateObserved, noMerge bool, now time.Time) Worker {
 	next := *w
 	next.Gate = Gate(o, now)
 	m := &next.Merge
 	m.Wanted = false
+
+	if reason := w.notOwn(o); reason != "" {
+		next.Gate, next.PullRequest = Verdict{Kind: VerdictUnknown, Detail: reason}, PullRequestNone
+
+		return next
+	}
 
 	switch next.Gate.Kind {
 	case VerdictUnknown, VerdictMerged, VerdictClosed:
@@ -123,6 +130,19 @@ func (w *Worker) gated(o *GateObserved, noMerge bool, now time.Time) Worker {
 	}
 
 	return next
+}
+
+// passesAlone reports whether the pull request of w, which muster merges, may pass or be merged without the user doing
+// anything about it, as far as the last look tells.
+func (w *Worker) passesAlone() bool {
+	switch w.Gate.Kind {
+	case "", VerdictPass, VerdictUnknown:
+		return true
+	case VerdictPending:
+		return w.Gate.Wait == WaitChecks || w.Gate.Wait == WaitMergeable || w.Merge.State == MergeQueued
+	default:
+		return w.Merge.State == MergeQueued
+	}
 }
 
 // settleMerged records in w that its pull request was seen merged at the time at. The worker is put away then.

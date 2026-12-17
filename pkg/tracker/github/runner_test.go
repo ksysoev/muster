@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -75,6 +76,17 @@ func TestExecRunner_OwnProcessGroup(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, strings.TrimSpace(string(out)))
 	assert.NotEqual(t, strings.TrimSpace(string(own)), strings.TrimSpace(string(out)))
+}
+
+// A program that gh leaves behind may keep the pipes open; that is neither a hang nor a failure.
+func TestExecRunner_PipeKeptOpen(t *testing.T) {
+	start := time.Now()
+
+	out, err := ExecRunner{Path: "/bin/sh"}.Run(t.Context(), "-c", "sleep 20 & echo started")
+
+	require.NoError(t, err)
+	assert.Equal(t, "started\n", string(out))
+	assert.Less(t, time.Since(start), 15*time.Second)
 }
 
 func TestCommandError_Error(t *testing.T) {

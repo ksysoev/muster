@@ -98,8 +98,12 @@ func decide(s *State) ([]Command, error) {
 
 	if refused {
 		// No other issue could be started either. The workers that run are still brought to their end, and their pull requests
-		// merged.
-		merging := slices.ContainsFunc(WaitingPRs(s), func(pr WaitingPR) bool { return !pr.ByUser })
+		// merged, as long as they need nothing from the user.
+		merging := slices.ContainsFunc(WaitingPRs(s), func(pr WaitingPR) bool {
+			w := s.Workers[pr.Issue]
+
+			return !pr.ByUser && w.passesAlone()
+		})
 		if active > 0 || cleaning || merging {
 			return nil, nil
 		}

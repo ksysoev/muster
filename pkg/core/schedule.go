@@ -63,8 +63,8 @@ type WaitingPR struct {
 	PullRequest string
 	// Issue is the issue number.
 	Issue int
-	// ByUser is true when only the user merges it: muster does not merge, did not get the pull request from a worker, does
-	// not take it for the worker's or saw GitHub drop it from its merge queue.
+	// ByUser is true when only the user merges it: muster does not merge, did not get the pull request from a worker or
+	// saw GitHub drop it from its merge queue.
 	ByUser bool
 }
 
@@ -84,7 +84,7 @@ func WaitingPRs(s *State) []WaitingPR {
 
 		if w.WaitsForMerge() {
 			pr.PullRequest = w.Result.PRURL
-			pr.ByUser = s.Run.Config.NoMerge || w.Gate.ByUser || w.Merge.State == MergeDropped
+			pr.ByUser = s.Run.Config.NoMerge || w.Merge.State == MergeDropped
 		} else if item, ok := sc.items[issue]; ok {
 			pr.PullRequest = item.Detail
 		}

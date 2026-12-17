@@ -22,20 +22,22 @@ const gateTimeout = 30 * time.Second
 const gateQuery = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      url viewerDidAuthor state isDraft mergeable mergeStateStatus reviewDecision updatedAt headRefOid baseRefName isInMergeQueue
+      url viewerDidAuthor state isDraft mergeable mergeStateStatus reviewDecision createdAt updatedAt headRefOid baseRefName isInMergeQueue
       autoMergeRequest { enabledAt }
       baseRef { target { ... on Commit { statusCheckRollup { state } } } }
       latestOpinionatedReviews(first: 100) { nodes { author { login } state submittedAt } }
       closingIssuesReferences(first: 50) { nodes { number repository { nameWithOwner } } }
       commits(last: 1) { nodes { commit {
         oid committedDate
-        checkSuites(first: 100) { nodes { status workflowRun { workflow { name } } } }
+        checkSuites(first: 100) { nodes {
+          databaseId status conclusion app { slug } workflowRun { event workflow { databaseId name } }
+        } }
         statusCheckRollup { contexts(first: 100, after: $after) {
           pageInfo { hasNextPage endCursor }
           nodes {
             ... on CheckRun {
               name status conclusion isRequired(pullRequestNumber: $number)
-              checkSuite { databaseId app { slug } workflowRun { event workflow { name } } }
+              checkSuite { databaseId app { slug } workflowRun { event workflow { databaseId name } } }
             }
             ... on StatusContext { context state isRequired(pullRequestNumber: $number) }
           }
@@ -56,6 +58,7 @@ type gateResponse struct {
 
 // gatePullRequest is the pull request in GitHub's answer to gateQuery.
 type gatePullRequest struct {
+	CreatedAt        time.Time `json:"createdAt"`
 	UpdatedAt        time.Time `json:"updatedAt"`
 	AutoMergeRequest *struct{} `json:"autoMergeRequest"`
 	BaseRef          *struct {
@@ -114,36 +117,49 @@ type gateCommit struct {
 	} `json:"statusCheckRollup"`
 	OID         string `json:"oid"`
 	CheckSuites struct {
-		Nodes []struct {
-			WorkflowRun *workflowRun `json:"workflowRun"`
-			Status      string       `json:"status"`
-		} `json:"nodes"`
+		Nodes []checkSuite `json:"nodes"`
 	} `json:"checkSuites"`
 }
 
-// workflowRun is the GitHub Actions workflow that a check suite belongs to.
-type workflowRun struct {
-	Event    string `json:"event"`
-	Workflow struct {
-		Name string `json:"name"`
-	} `json:"workflow"`
+// checkSuite holds the checks that one app, or one run of a GitHub Actions workflow, made for a commit. A later one has a
+// higher id.
+type checkSuite struct {
+	App struct {
+		Slug string `json:"slug"`
+	} `json:"app"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	// WorkflowRun is empty for other apps than GitHub Actions.
+	WorkflowRun struct {
+		Event    string `json:"event"`
+		Workflow struct {
+			Name       string `json:"name"`
+			DatabaseID int64  `json:"databaseId"`
+		} `json:"workflow"`
+	} `json:"workflowRun"`
+	DatabaseID int64 `json:"databaseId"`
+}
+
+// suiteSource is what makes check suites. A later suite of the same source takes the place of an earlier one.
+type suiteSource struct {
+	app, event string
+	workflow   int64
+}
+
+// source returns what made the suite.
+func (s *checkSuite) source() suiteSource {
+	return suiteSource{app: s.App.Slug, event: s.WorkflowRun.Event, workflow: s.WorkflowRun.Workflow.DatabaseID}
 }
 
 // gateCheck is a check run, which has a name, or a commit status, which has a context.
 type gateCheck struct {
-	Name       string `json:"name"`
-	Status     string `json:"status"`
-	Conclusion string `json:"conclusion"`
-	Context    string `json:"context"`
-	State      string `json:"state"`
-	CheckSuite struct {
-		App struct {
-			Slug string `json:"slug"`
-		} `json:"app"`
-		WorkflowRun workflowRun `json:"workflowRun"`
-		DatabaseID  int64       `json:"databaseId"`
-	} `json:"checkSuite"`
-	IsRequired bool `json:"isRequired"`
+	Name       string     `json:"name"`
+	Status     string     `json:"status"`
+	Conclusion string     `json:"conclusion"`
+	Context    string     `json:"context"`
+	State      string     `json:"state"`
+	CheckSuite checkSuite `json:"checkSuite"`
+	IsRequired bool       `json:"isRequired"`
 }
 
 // ReadGate reads what the merge gate needs to know about the pull request at url. It returns the errors of
@@ -170,7 +186,7 @@ func (f *Forge) ReadGate(ctx context.Context, repo, url string) (core.GateObserv
 		Draft: pr.IsDraft, Mergeable: core.Mergeable(strings.ToLower(pr.Mergeable)),
 		MergeStatus:    core.MergeStatus(strings.ToLower(pr.MergeStateStatus)),
 		ReviewDecision: core.ReviewDecision(strings.ToLower(pr.ReviewDecision)),
-		Base:           pr.BaseRefName, Head: pr.HeadRefOid, UpdatedAt: pr.UpdatedAt,
+		Base:           pr.BaseRefName, Head: pr.HeadRefOid, CreatedAt: pr.CreatedAt, UpdatedAt: pr.UpdatedAt,
 		BaseHasChecks: pr.BaseRef != nil && pr.BaseRef.Target.StatusCheckRollup != nil,
 		Queued:        pr.IsInMergeQueue || pr.AutoMergeRequest != nil,
 		OtherAuthor:   !pr.ViewerDidAuthor,
@@ -202,7 +218,7 @@ func (f *Forge) ReadGate(ctx context.Context, repo, url string) (core.GateObserv
 		return core.GateObserved{}, err
 	}
 
-	facts.HeadAt, facts.Checks = commit.CommittedDate, append(latestRuns(checks), commit.runningWorkflows()...)
+	facts.HeadAt, facts.Checks = commit.CommittedDate, countedChecks(commit.CheckSuites.Nodes, checks)
 
 	return facts, nil
 }
@@ -264,49 +280,67 @@ func (f *Forge) readGatePage(ctx context.Context, repo, number, after string) (*
 	return res.Data.Repository.PullRequest, nil
 }
 
-// runningWorkflows returns a pending check for every workflow that runs on the commit. A workflow that was just created
-// has no checks of its own yet. Suites of other apps are left out, as some never report anything.
-func (c *gateCommit) runningWorkflows() []core.Check {
-	var out []core.Check
-
-	for _, suite := range c.CheckSuites.Nodes {
-		if suite.WorkflowRun != nil && suite.Status != "COMPLETED" {
-			out = append(out, core.Check{Name: suite.WorkflowRun.Workflow.Name, State: core.CheckPending})
-		}
+// countedChecks returns the checks of a commit with the check suites suites that tell how it is now.
+//
+// Those of a suite that a later one took the place of, because the workflow was triggered again, are left out when they
+// were canceled or when a later suite has a check of the same name that was not skipped. GitHub lists a job that was run
+// again only once, so checks of one name in one suite are different jobs, and all of them count.
+//
+// The latest run of a workflow is a check of its own, named after the workflow, while it is unfinished, as it may have no
+// jobs yet, and when it failed without a job that says so. Suites of other apps are not, as some never report anything.
+func countedChecks(suites []checkSuite, checks []gateCheck) []core.Check {
+	type job struct {
+		name   string
+		source suiteSource
 	}
 
-	return out
-}
+	var (
+		latest    = make(map[suiteSource]int64)
+		latestJob = make(map[job]int64)
+		failed    = make(map[int64]bool)
+		out       []core.Check
+	)
 
-// latestRuns returns the checks without those that a later suite of the same workflow took the place of, such as one that
-// was canceled because the workflow was triggered again. GitHub lists a job that was run again only once, so checks of
-// one name in one suite are different jobs, and all of them count.
-func latestRuns(checks []gateCheck) []core.Check {
-	type key struct{ name, app, workflow, event string }
-
-	keyOf := func(c *gateCheck) key {
-		run := &c.CheckSuite.WorkflowRun
-
-		return key{name: c.Name, app: c.CheckSuite.App.Slug, workflow: run.Workflow.Name, event: run.Event}
+	for i := range suites {
+		source := suites[i].source()
+		latest[source] = max(latest[source], suites[i].DatabaseID)
 	}
-
-	latest := make(map[key]int64)
-
-	for i := range checks {
-		k := keyOf(&checks[i])
-		latest[k] = max(latest[k], checks[i].CheckSuite.DatabaseID)
-	}
-
-	var out []core.Check
 
 	for i := range checks {
 		c := &checks[i]
+		id, source := c.CheckSuite.DatabaseID, c.CheckSuite.source()
+		latest[source] = max(latest[source], id)
+		failed[id] = failed[id] || c.state() == core.CheckFailed
+
+		if c.Conclusion != "SKIPPED" {
+			j := job{name: c.Name, source: source}
+			latestJob[j] = max(latestJob[j], id)
+		}
+	}
+
+	for i := range checks {
+		c := &checks[i]
+		id, source := c.CheckSuite.DatabaseID, c.CheckSuite.source()
 
 		switch {
 		case c.Context != "":
 			out = append(out, core.Check{Name: c.Context, State: c.state(), Required: c.IsRequired})
-		case c.CheckSuite.DatabaseID == latest[keyOf(c)]:
+		case id < latest[source] && c.Conclusion == "CANCELLED", id < latestJob[job{name: c.Name, source: source}]:
+		default:
 			out = append(out, core.Check{Name: c.Name, State: c.state(), Required: c.IsRequired})
+		}
+	}
+
+	for i := range suites {
+		suite := &suites[i]
+		workflow := &suite.WorkflowRun.Workflow
+
+		switch {
+		case workflow.Name == "" || suite.DatabaseID < latest[suite.source()]:
+		case suite.Status != "COMPLETED":
+			out = append(out, core.Check{Name: workflow.Name, State: core.CheckPending})
+		case (suite.Conclusion == "STARTUP_FAILURE" || suite.Conclusion == "ACTION_REQUIRED") && !failed[suite.DatabaseID]:
+			out = append(out, core.Check{Name: workflow.Name, State: core.CheckFailed})
 		}
 	}
 

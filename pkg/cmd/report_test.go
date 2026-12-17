@@ -273,8 +273,18 @@ func TestReporter_Merge(t *testing.T) {
 			want: "#7: pull request not checked (no network, try it), trying again\n",
 		},
 		{
-			name: "not the worker's", worker: core.Worker{Gate: core.Verdict{Kind: core.VerdictUnknown, Detail: "someone else opened it", ByUser: true}},
-			want: "#7: pull request is not the worker's (someone else opened it), muster does not merge it: merge or close it yourself\n",
+			name: "not the worker's", worker: core.Worker{
+				Gate: core.Verdict{Kind: core.VerdictUnknown, Detail: "someone else opened it"}, PullRequest: core.PullRequestNone,
+				Result: &core.WorkerFinished{PRURL: "https://x/1"},
+			},
+			want: "#7: https://x/1 is not the worker's pull request (someone else opened it), muster leaves it to you, worker aaaa0007 left in place\n",
+		},
+		{
+			name: "not the worker's, which was put away before", worker: core.Worker{
+				Gate: core.Verdict{Kind: core.VerdictUnknown, Detail: "it is older than the worker"}, PullRequest: core.PullRequestNone,
+				Cleanup: core.CleanupDone, Result: &core.WorkerFinished{PRURL: "https://x/1"},
+			},
+			want: "#7: https://x/1 is not the worker's pull request (it is older than the worker), muster leaves it to you\n",
 		},
 		{name: "passed", worker: wanted},
 		{name: "passed with auto-merge", worker: passed, want: "#7: pull request passed, GitHub merges it by itself\n"},

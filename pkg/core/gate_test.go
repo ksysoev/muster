@@ -12,11 +12,14 @@ type clock struct{ now time.Time }
 
 func (c *clock) Now() time.Time { return c.now }
 
-// passing are the facts about a pull request of issue 1 that passes, pushed at startTime.
+// pushTime is when the pull request of passing was pushed.
+var pushTime = startTime.Add(-time.Hour)
+
+// passing are the facts about a pull request of issue 1 that passes, pushed at pushTime.
 func passing(change func(o *GateObserved)) GateObserved {
 	o := GateObserved{
 		Issue: 1, URL: "https://x/1", State: PullRequestOpen, Mergeable: MergeableYes, MergeStatus: "clean", Base: "main",
-		Head: "abc", HeadAt: startTime, UpdatedAt: startTime, BaseHasChecks: true, Checks: []Check{{Name: "test", State: CheckPassed}},
+		Head: "abc", HeadAt: pushTime, UpdatedAt: pushTime, BaseHasChecks: true, Checks: []Check{{Name: "test", State: CheckPassed}},
 	}
 
 	if change != nil {
@@ -27,7 +30,7 @@ func passing(change func(o *GateObserved)) GateObserved {
 }
 
 func TestGate(t *testing.T) {
-	before, after := startTime.Add(-time.Hour), startTime.Add(time.Hour)
+	before, after := pushTime.Add(-time.Minute), pushTime.Add(time.Minute)
 
 	checks := func(checks ...Check) func(o *GateObserved) {
 		return func(o *GateObserved) { o.Checks = checks }
@@ -63,7 +66,7 @@ func TestGate(t *testing.T) {
 			name: "changes requested by the rules", want: "changes-requested",
 			change: func(o *GateObserved) {
 				o.ReviewDecision = ReviewChangesRequested
-				o.Reviews = []Review{{ChangesRequested: true, At: startTime}}
+				o.Reviews = []Review{{ChangesRequested: true, At: pushTime}}
 			},
 		},
 		{
@@ -109,10 +112,6 @@ func TestGate(t *testing.T) {
 		},
 		{name: "mergeable not known yet", want: "pending mergeable", change: func(o *GateObserved) { o.Mergeable = MergeableUnknown }},
 		{name: "merge status not known yet", want: "pending mergeable", change: func(o *GateObserved) { o.MergeStatus = MergeStatusUnknown }},
-		{name: "of someone else", want: "unknown someone else opened it", change: func(o *GateObserved) { o.OtherAuthor = true }},
-		{name: "for another issue", want: "unknown it closes #2 and not #1", change: func(o *GateObserved) { o.Closes = []int{2} }},
-		{name: "for this issue as well", want: "pass abc", change: func(o *GateObserved) { o.Closes = []int{2, 1} }},
-		{name: "merged by someone else", want: "merged", change: func(o *GateObserved) { o.State, o.OtherAuthor = PullRequestMerged, true }},
 		{name: "blocked", want: "pending blocked", change: func(o *GateObserved) { o.MergeStatus = MergeStatusBlocked }},
 		{name: "unstable", want: "pass abc", change: func(o *GateObserved) { o.MergeStatus = "unstable" }},
 	}
@@ -127,11 +126,14 @@ func TestGate(t *testing.T) {
 	}
 }
 
-// A pull request without checks waits for them, longer while its base branch has some.
-func TestGate_NoChecksYet(t *testing.T) {
+// More checks may come after the last change of a pull request, for longer when it has none while its base branch has.
+func TestGate_AwaitsChecks(t *testing.T) {
+	passed, required := []Check{{Name: "a", State: CheckPassed}}, []Check{{Name: "a", State: CheckPassed, Required: true}}
+
 	tests := []struct {
 		name          string
 		want          string
+		checks        []Check
 		after         time.Duration
 		updated       time.Duration
 		baseHasChecks bool
@@ -142,13 +144,16 @@ func TestGate_NoChecksYet(t *testing.T) {
 		{name: "an old commit pushed late", baseHasChecks: true, after: 20 * time.Minute, updated: 10 * time.Minute, want: "pending ci"},
 		{name: "no checks in the repository, just pushed", after: 119 * time.Second, want: "pending ci"},
 		{name: "no checks in the repository", after: 2 * time.Minute, want: "pass abc"},
+		{name: "a check passed, just pushed", checks: passed, baseHasChecks: true, after: 119 * time.Second, want: "pending ci"},
+		{name: "a check passed", checks: passed, baseHasChecks: true, after: 2 * time.Minute, want: "pass abc"},
+		{name: "a required check passed, just pushed", checks: required, baseHasChecks: true, want: "pass abc"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c := clock{now: startTime}
+			c := clock{now: pushTime}
 			o := passing(func(o *GateObserved) {
-				o.Checks, o.BaseHasChecks, o.UpdatedAt = nil, tt.baseHasChecks, startTime.Add(tt.updated)
+				o.Checks, o.BaseHasChecks, o.UpdatedAt = tt.checks, tt.baseHasChecks, pushTime.Add(tt.updated)
 			})
 
 			c.now = c.now.Add(tt.after)

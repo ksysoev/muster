@@ -48,7 +48,8 @@ const (
 	PullRequestMerged PullRequestState = "merged"
 	// PullRequestUnknown is a pull request that cannot be read.
 	PullRequestUnknown PullRequestState = "unknown"
-	// PullRequestNone is a pull request that the run's repository does not have, so what the worker reported is wrong.
+	// PullRequestNone is a pull request that the run's repository does not have or that is not the worker's, so what the
+	// worker reported is wrong.
 	PullRequestNone PullRequestState = "none"
 )
 
