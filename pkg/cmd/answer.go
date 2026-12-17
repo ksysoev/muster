@@ -1,0 +1,374 @@
+package cmd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/engine"
+	"github.com/ksysoev/muster/pkg/runtime/claude"
+	"github.com/ksysoev/muster/pkg/store"
+	"github.com/ksysoev/muster/pkg/tracker/github"
+)
+
+// maxAnswer is the most bytes of an answer. It becomes an argument of claude, which an operating system limits.
+const maxAnswer = 100_000
+
+// The times of waiting for a running muster run to send an answer. They are variables for tests only.
+var (
+	// answerPoll is the time between two looks at the log.
+	answerPoll = 250 * time.Millisecond
+	// answerPatience is how long to wait. A run that is starting a worker takes no answer for up to two minutes.
+	answerPatience = 5 * time.Minute
+)
+
+// newAnswerCommand creates the "answer" subcommand.
+func newAnswerCommand(flags *cmdFlags) *cobra.Command {
+	var repo string
+
+	cmd := &cobra.Command{
+		Use:   "answer <issue> [text]",
+		Short: "Answer the question of a worker",
+		Long: "Answer the question that the worker of an issue asks. \"muster status\" lists the open questions.\n\n" +
+			"The text is the second argument; without it, or when it is \"-\", it is read from standard input.\n\n" +
+			"Only a question in plain text can be answered, and only once. muster never answers a permission prompt or\n" +
+			"a dialog: open the session with claude attach <id> for those.\n\n" +
+			"While \"muster run\" is working on the run, it is handed the answer and sends it. Otherwise this command sends\n" +
+			"it and must be started in a local clone of the repository. An answer that cannot be delivered is recorded,\n" +
+			"and the text to paste after claude attach <id> is printed; the exit status is not 0 then.\n\n" +
+			"The run is identified by its repository and milestone, like in \"muster status\": --repo, or else the origin\n" +
+			"remote of the current directory, and --milestone, MUSTER_MILESTONE or the config file.",
+		Example: "  muster answer 12 \"Use option A\"\n  muster answer 12 < answer.md",
+		Args:    cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cmd.SilenceUsage = true
+
+			if err := setup(flags); err != nil {
+				return err
+			}
+
+			return runAnswer(cmd, flags.ConfigPath, repo, args)
+		},
+	}
+
+	cmd.Flags().StringVar(&repo, "repo", "", "the repository, owner/repo or a GitHub URL (default: the origin remote of the current directory)")
+	cmd.Flags().String(flagName(keyMilestone), "", "the milestone of the run, title or number (default: the run without a milestone filter)")
+
+	return cmd
+}
+
+// runAnswer gives the answer in args, or on standard input, to the worker of the issue in args and prints how that went.
+func runAnswer(cmd *cobra.Command, configPath, repo string, args []string) error {
+	ctx := cmd.Context()
+
+	issue, err := strconv.Atoi(strings.TrimPrefix(args[0], "#"))
+	if err != nil || issue <= 0 {
+		return fmt.Errorf("invalid issue %q: must be an issue number", args[0])
+	}
+
+	v, err := loadSettings(configPath, cmd.Flags())
+	if err != nil {
+		return err
+	}
+
+	var repoArgs []string
+	if repo != "" {
+		repoArgs = []string{repo}
+	}
+
+	key, err := resolveRunKey(ctx, github.New(github.ExecRunner{}), repoArgs, v.GetString(keyMilestone))
+	if err != nil {
+		return err
+	}
+
+	stateHome, err := store.StateHome()
+	if err != nil {
+		return err
+	}
+
+	a := newAnswerer(key, store.RunDir(stateHome, key.Repo, key.Milestone), cmd.ErrOrStderr())
+
+	// What the user saw when they wrote the answer, so it is read before they type one.
+	state, err := a.question(issue)
+	if err != nil {
+		return err
+	}
+
+	text, err := answerText(ctx, cmd.InOrStdin(), cmd.ErrOrStderr(), args[1:])
+	if err != nil {
+		return err
+	}
+
+	r := core.AnswerRequest{ID: store.NewRequestID(time.Now()), Issue: issue, Text: text}
+	if item, ok := core.OpenQuestion(&state, issue); ok {
+		r.Item = item.ID
+	}
+
+	w := state.Workers[issue]
+	err = a.give(ctx, &r)
+
+	var failed *engine.NotDeliveredError
+
+	switch {
+	case errors.As(err, &failed):
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "The answer to #%d is recorded but was not delivered. Open the worker and paste it:\n\n"+
+			"  claude attach %s\n\n%s\n", issue, w.ID, text)
+
+		return err
+	case err != nil:
+		return err
+	default:
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "#%d: answer sent to worker %s\n", issue, w.ID)
+
+		return nil
+	}
+}
+
+// answerText returns the answer: the argument in args or, when there is none or it is "-", what in holds. The user is
+// told on out when they have to type it. Canceling ctx ends the wait for in.
+func answerText(ctx context.Context, in io.Reader, out io.Writer, args []string) (string, error) {
+	var text string
+
+	if len(args) > 0 && args[0] != "-" {
+		text = args[0]
+	} else {
+		if f, ok := in.(*os.File); ok {
+			if info, err := f.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
+				_, _ = fmt.Fprintln(out, "Type the answer and end it with Ctrl-D on a line of its own:")
+			}
+		}
+
+		type input struct {
+			err  error
+			data []byte
+		}
+
+		read := make(chan input, 1)
+
+		go func() {
+			data, err := io.ReadAll(io.LimitReader(in, maxAnswer+1))
+			read <- input{data: data, err: err}
+		}()
+
+		select {
+		case <-ctx.Done():
+			return "", errors.New("interrupted, no answer was sent")
+		case r := <-read:
+			if r.err != nil {
+				return "", fmt.Errorf("failed to read the answer: %w", r.err)
+			}
+
+			text = string(r.data)
+		}
+	}
+
+	if len(text) > maxAnswer {
+		return "", fmt.Errorf("the answer is too long: at most %d bytes", maxAnswer)
+	}
+
+	if strings.ContainsRune(text, 0) {
+		return "", errors.New("the answer is not text: it has a zero byte")
+	}
+
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return "", errors.New("the answer is empty")
+	}
+
+	return text, nil
+}
+
+// answerer gives answers to the workers of one run.
+type answerer struct {
+	out io.Writer
+	box *store.AnswerBox
+	// direct gives the answer in this process. It returns a *store.LockedError when another one has the log open.
+	direct func(ctx context.Context, r *core.AnswerRequest) error
+	// inUse reports whether a process has the log open.
+	inUse func(dir string) (bool, error)
+	dir   string
+	key   runKey
+}
+
+// newAnswerer returns the answerer of the run key in the run directory dir. It says on out when it has to wait.
+func newAnswerer(key runKey, dir string, out io.Writer) *answerer {
+	a := &answerer{key: key, dir: dir, out: out, box: store.NewAnswerBox(dir), inUse: store.InUse}
+	a.direct = a.send
+
+	return a
+}
+
+// question returns the state of the run as the log has it. It returns an error when the run or the worker of issue is
+// not there, or when the worker has reached its end.
+func (a *answerer) question(issue int) (core.State, error) {
+	events, err := store.Load(filepath.Join(a.dir, store.LogFile))
+	if err != nil {
+		return core.State{}, fmt.Errorf("failed to read the run's event log: %w", err)
+	}
+
+	state, err := replay(events)
+	if err != nil {
+		return core.State{}, fmt.Errorf("failed to replay the run's event log: %w", err)
+	}
+
+	if !state.Run.Started {
+		return core.State{}, fmt.Errorf("no run yet for %s, milestone %s: use --repo and --milestone to name another run",
+			a.key.Repo, orNone(a.key.Milestone))
+	}
+
+	if w := state.Workers[issue]; !w.Active() {
+		return core.State{}, core.CheckAnswer(&state, &core.AnswerRequest{Issue: issue})
+	}
+
+	return state, nil
+}
+
+// give gives r to its worker: in this process when no other one works on the run, or else through that one.
+func (a *answerer) give(ctx context.Context, r *core.AnswerRequest) error {
+	for {
+		err := a.direct(ctx, r)
+
+		var locked *store.LockedError
+		if !errors.As(err, &locked) {
+			return err
+		}
+
+		if settled, err := a.handOver(ctx, r); settled || err != nil {
+			return err
+		}
+		// The other process is gone and has not taken the answer.
+	}
+}
+
+// send opens the log, which keeps every other process from it, and gives r to its worker.
+func (a *answerer) send(ctx context.Context, r *core.AnswerRequest) (err error) {
+	log, err := store.Open(a.dir, systemClock{})
+	if err != nil {
+		return fmt.Errorf("failed to open the run's event log: %w", err)
+	}
+
+	defer func() { err = errors.Join(err, log.Close()) }()
+
+	dir, err := findCheckout(ctx, a.key.Repo)
+	if err != nil {
+		return err
+	}
+
+	gitDir, err := gitCommonDir(ctx, dir)
+	if err != nil {
+		return err
+	}
+
+	configDir, err := claude.ConfigDir()
+	if err != nil {
+		return err
+	}
+
+	return engine.New(engine.Config{
+		Store: log, Runtime: claude.New(claude.ExecRunner{}, dir, gitDir, configDir),
+	}).Answer(ctx, *r)
+}
+
+// handOver hands r to the process that has the log open and waits until the log says what became of it. It returns
+// false when that process ended without taking r.
+func (a *answerer) handOver(ctx context.Context, r *core.AnswerRequest) (settled bool, err error) {
+	if err := a.box.Put(*r); err != nil {
+		return false, err
+	}
+
+	_, _ = fmt.Fprintln(a.out, "Handed the answer to the running muster, waiting until it is sent...")
+
+	timeout := time.NewTimer(answerPatience)
+	defer timeout.Stop()
+
+	for {
+		// Asked first: what a process that is gone has recorded is in the log by now.
+		alive, aliveErr := a.inUse(a.dir)
+
+		done, given, err := a.outcome(r)
+		if done || err != nil {
+			return true, err
+		}
+
+		if !alive && aliveErr == nil {
+			mine, err := a.box.Withdraw(r.ID)
+
+			switch {
+			case err != nil:
+				return true, err
+			case mine:
+				return false, nil
+			case given != "":
+				return true, engine.NewNotDeliveredError(given, "muster ended while it was sending the answer, so it may have arrived")
+			default:
+				return true, errors.New("the running muster ended before it sent the answer: try again")
+			}
+		}
+
+		select {
+		case <-time.After(answerPoll):
+			continue
+		case <-ctx.Done():
+			err = errors.New("interrupted")
+		case <-timeout.C:
+			err = fmt.Errorf("the running muster did not send the answer within %s", answerPatience)
+		}
+
+		if mine, werr := a.box.Withdraw(r.ID); werr != nil || !mine {
+			return true, errors.Join(fmt.Errorf("%w, but it has the answer and may still send it: look at muster status", err), werr)
+		}
+
+		return true, fmt.Errorf("%w, the answer was not sent", err)
+	}
+}
+
+// outcome looks in the log for what became of r. done is true when it is settled; err is nil then if the worker got the
+// answer. given is the session id of the worker once the answer was recorded.
+func (a *answerer) outcome(r *core.AnswerRequest) (done bool, given string, err error) {
+	events, err := store.Load(filepath.Join(a.dir, store.LogFile))
+	if err != nil {
+		return false, "", fmt.Errorf("failed to read the run's event log: %w", err)
+	}
+
+	for i := range events {
+		var p struct {
+			Request string `json:"request"`
+			ID      string `json:"id"`
+			Reason  string `json:"reason"`
+			Issue   int    `json:"issue"`
+		}
+
+		switch events[i].Type {
+		case core.EventAnswerGiven, core.EventAnswerDelivered, core.EventAnswerFailed, core.EventAnswerRefused:
+			if err := json.Unmarshal(events[i].Payload, &p); err != nil {
+				return false, "", fmt.Errorf("failed to read the run's event log: %w", err)
+			}
+		default:
+			continue
+		}
+
+		// A question is answered once and one answer is sent at a time, so the next outcome for the issue is that of r.
+		switch {
+		case p.Request == r.ID && events[i].Type == core.EventAnswerRefused:
+			return true, "", core.NewAnswerRefusedError(p.Reason)
+		case p.Request == r.ID:
+			given = p.ID
+		case given != "" && p.Issue == r.Issue && events[i].Type == core.EventAnswerDelivered:
+			return true, given, nil
+		case given != "" && p.Issue == r.Issue && events[i].Type == core.EventAnswerFailed:
+			return true, given, engine.NewNotDeliveredError(p.ID, p.Reason)
+		}
+	}
+
+	return false, given, nil
+}

@@ -3,6 +3,7 @@ package claude
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 
@@ -25,6 +26,10 @@ var permissionPrompts = []string{"permission prompt", "sandbox request", "worker
 // cannot be read, only the workers with a result are reported, next to the error.
 func (r *Runtime) ObserveWorkers(ctx context.Context, workers []core.Worker) ([]core.Observation, error) {
 	agents, listErr := r.agents(ctx)
+	if listErr != nil {
+		listErr = fmt.Errorf("%w: %w", core.ErrWorkersUnreadable, listErr)
+	}
+
 	errs := []error{listErr}
 
 	var obs []core.Observation
@@ -69,6 +74,12 @@ func (r *Runtime) observe(w *core.Worker, agents []agent) (core.WorkerObserved, 
 
 	switch row.State {
 	case stateStopped:
+		// A worker is stopped to send it an answer. When that went wrong afterwards, it still has its question and goes on
+		// once the user attaches to it.
+		if last, err := r.lastMessage(row.SessionID); w.Answer.Undelivered() && err == nil && last.isQuestion() {
+			return ask(&o, core.BlockedOnQuestion, &last, last.question()), nil
+		}
+
 		o.State, o.EndState = core.WorkerEnded, core.EndStopped
 
 		return o, nil
@@ -92,14 +103,17 @@ func (r *Runtime) observe(w *core.Worker, agents []agent) (core.WorkerObserved, 
 			slog.Debug("Time of the prompt not known", slog.Any("error", err))
 		}
 
-		o.BlockedOn = core.BlockedOnDialog
-		if slices.Contains(permissionPrompts, row.WaitingFor) {
-			o.BlockedOn = core.BlockedOnPermission
+		if !slices.Contains(permissionPrompts, row.WaitingFor) {
+			return ask(&o, core.BlockedOnDialog, &last, r.prompt(w.ID, &last)), nil
 		}
+
+		o.Why = r.why(w)
+
+		return ask(&o, core.BlockedOnPermission, &last, r.prompt(w.ID, &last)), nil
 	case err != nil:
 		return o, err
 	case last.isQuestion():
-		o.BlockedOn = core.BlockedOnQuestion
+		return ask(&o, core.BlockedOnQuestion, &last, last.question()), nil
 	case row.State == stateDone && row.PID == 0:
 		// An idle session that is stopped stays done and only loses its process.
 		o.State, o.EndState = core.WorkerEnded, core.EndStopped
@@ -110,8 +124,12 @@ func (r *Runtime) observe(w *core.Worker, agents []agent) (core.WorkerObserved, 
 
 		return o, nil
 	}
+}
 
-	o.State, o.AskedAt = core.WorkerBlocked, last.Time
+// ask returns a copy of o as the observation of a worker that is blocked on what it asks in text, with last as its last message.
+func ask(o *core.WorkerObserved, on core.BlockedOn, last *message, text string) core.WorkerObserved {
+	asked := *o
+	asked.State, asked.BlockedOn, asked.AskedAt, asked.Ask = core.WorkerBlocked, on, last.Time, shorten(text, maxAsk)
 
-	return o, nil
+	return asked
 }

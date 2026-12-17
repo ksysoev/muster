@@ -250,6 +250,53 @@ func (_c *MockRuntime_RemoveWorker_Call) RunAndReturn(run func(context.Context, 
 	return _c
 }
 
+// SendMessage provides a mock function with given fields: ctx, cmd
+func (_m *MockRuntime) SendMessage(ctx context.Context, cmd SendMessage) error {
+	ret := _m.Called(ctx, cmd)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SendMessage")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, SendMessage) error); ok {
+		r0 = rf(ctx, cmd)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// MockRuntime_SendMessage_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SendMessage'
+type MockRuntime_SendMessage_Call struct {
+	*mock.Call
+}
+
+// SendMessage is a helper method to define mock.On call
+//   - ctx context.Context
+//   - cmd SendMessage
+func (_e *MockRuntime_Expecter) SendMessage(ctx interface{}, cmd interface{}) *MockRuntime_SendMessage_Call {
+	return &MockRuntime_SendMessage_Call{Call: _e.mock.On("SendMessage", ctx, cmd)}
+}
+
+func (_c *MockRuntime_SendMessage_Call) Run(run func(ctx context.Context, cmd SendMessage)) *MockRuntime_SendMessage_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(SendMessage))
+	})
+	return _c
+}
+
+func (_c *MockRuntime_SendMessage_Call) Return(_a0 error) *MockRuntime_SendMessage_Call {
+	_c.Call.Return(_a0)
+	return _c
+}
+
+func (_c *MockRuntime_SendMessage_Call) RunAndReturn(run func(context.Context, SendMessage) error) *MockRuntime_SendMessage_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // StartWorker provides a mock function with given fields: ctx, cmd
 func (_m *MockRuntime) StartWorker(ctx context.Context, cmd StartWorker) (WorkerRef, error) {
 	ret := _m.Called(ctx, cmd)

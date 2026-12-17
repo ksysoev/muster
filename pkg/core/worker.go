@@ -129,6 +129,11 @@ type WorkerObserved struct {
 	AskedAt time.Time `json:"asked_at,omitzero"`
 	// ID is the short id of the worker's session.
 	ID string `json:"id"`
+	// Ask is what a blocked worker asks, empty when unknown. Like AskedAt it tells one prompt from the next: those of
+	// subagents all have the same AskedAt.
+	Ask string `json:"ask,omitempty"`
+	// Why says what a worker that waits for a permission is doing, from its notes. It may be empty.
+	Why string `json:"why,omitempty"`
 	// State is the worker's state.
 	State WorkerState `json:"state"`
 	// BlockedOn is set if and only if State is WorkerBlocked.
@@ -166,8 +171,12 @@ type Worker struct {
 	// MergedAt is when the pull request was seen merged, or when the open pull request of a worker that did not report
 	// one was seen gone, zero before.
 	MergedAt time.Time `json:"merged_at,omitzero"`
+	// Since is when the worker was seen to be as it is now, zero until it was observed.
+	Since time.Time `json:"since,omitzero"`
 	// Result is the reported result, or nil.
 	Result *WorkerFinished `json:"result,omitempty"`
+	// Answer is the user's answer to the last question the worker asked, or nil.
+	Answer *Answer `json:"answer,omitempty"`
 	// ID is the short id of the worker's session, empty until it is known.
 	ID string `json:"id,omitempty"`
 	// Name is the name of the worker's session.
@@ -178,6 +187,10 @@ type Worker struct {
 	Phase WorkerPhase `json:"phase"`
 	// BlockedOn is set while Phase is PhaseBlocked.
 	BlockedOn BlockedOn `json:"blocked_on,omitempty"`
+	// Ask is what a blocked worker asks, empty when unknown or not blocked.
+	Ask string `json:"ask,omitempty"`
+	// Why says what a worker that waits for a permission is doing, from its notes. It may be empty.
+	Why string `json:"why,omitempty"`
 	// EndState is set when Phase is PhaseEnded.
 	EndState EndState `json:"end_state,omitempty"`
 	// PullRequest is the state of the reported pull request as last observed, empty before.
@@ -213,13 +226,18 @@ func (w *Worker) WaitsForMerge() bool {
 }
 
 // Changed reports whether o tells something new about the worker, so that it is worth an event. Another question, or
-// another prompt of the same kind, is new as well.
+// another prompt of the same kind, is new as well: one with another time or, as prompts of subagents share their time, with
+// another content. A time or a content that is not known says nothing.
 func (w *Worker) Changed(o *WorkerObserved) bool {
 	if phaseOf(o.State) != w.Phase || o.BlockedOn != w.BlockedOn {
 		return true
 	}
 
-	return o.State == WorkerBlocked && !o.AskedAt.IsZero() && !o.AskedAt.Equal(w.AskedAt)
+	if o.State != WorkerBlocked {
+		return false
+	}
+
+	return (!o.AskedAt.IsZero() && !o.AskedAt.Equal(w.AskedAt)) || (o.Ask != "" && o.Ask != w.Ask)
 }
 
 // phaseOf returns the phase of a worker observed in state s, or "" when s is not a known state.
@@ -349,7 +367,15 @@ func applyWorkerObserved(s *State, e *Event) error {
 	w.Phase = phaseOf(p.State)
 	w.BlockedOn = p.BlockedOn
 	w.AskedAt = p.AskedAt
+	w.Ask, w.Why = p.Ask, p.Why
 	w.EndState = p.EndState
+	w.Since = e.Time
+
+	// The answer is kept while the worker goes on, so that the same question cannot be answered again if it comes back.
+	if p.State == WorkerBlocked && !w.answered() {
+		w.Answer = nil
+	}
+
 	s.setWorker(&w)
 
 	if p.State == WorkerEnded {
@@ -413,6 +439,7 @@ func applyWorkerFinished(s *State, e *Event) error {
 	w.Phase = PhaseFinished
 	w.BlockedOn = ""
 	w.AskedAt = time.Time{}
+	w.Ask, w.Why, w.Answer = "", "", nil
 	w.Result = &p
 	w.startCleanup(&s.Run.Config)
 	s.setWorker(&w)

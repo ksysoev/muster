@@ -1,0 +1,166 @@
+package cmd
+
+import (
+	"bytes"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+
+	"github.com/ksysoev/muster/pkg/core"
+)
+
+// itemOf returns an open item of kind about issue 7 and its worker.
+func itemOf(kind core.AttentionKind, text, why string) core.Attention {
+	return core.Attention{ID: 9, AttentionOpened: core.AttentionOpened{Kind: kind, Issue: 7, Worker: "aaaa0007", Text: text, Why: why}}
+}
+
+func TestAttentionText(t *testing.T) {
+	answered := core.State{Workers: map[int]core.Worker{7: {Answer: &core.Answer{Text: "Use\nA"}}}}
+	milestone := core.State{Run: core.Run{Config: core.RunConfig{Milestone: "It's 1"}}}
+
+	tests := []struct {
+		name  string
+		want  string
+		item  core.Attention
+		state core.State
+	}{
+		{
+			name: "permission", item: itemOf(core.AttentionPermission, "approve Bash: git push", "PR: opening it"),
+			want: "#7 needs permission: approve Bash: git push (PR: opening it) — claude attach aaaa0007",
+		},
+		{
+			name: "permission, nothing known", item: itemOf(core.AttentionPermission, "", ""),
+			want: "#7 needs permission — claude attach aaaa0007",
+		},
+		{
+			name: "question", item: itemOf(core.AttentionQuestion, "A or B?\n\n1. A\x1b[2J", ""),
+			want: `#7 asks: A or B?  1. A[2J — muster answer 7 "<your answer>", or claude attach aaaa0007`,
+		},
+		{
+			name: "question in a milestone", item: itemOf(core.AttentionQuestion, "A or B?", ""), state: milestone,
+			want: `#7 asks: A or B? — muster answer 7 --milestone 'It'\''s 1' "<your answer>", or claude attach aaaa0007`,
+		},
+		{
+			name: "question whose answer was not delivered", item: itemOf(core.AttentionQuestion, "A or B?", ""), state: answered,
+			want: "#7 asks: A or B? — claude attach aaaa0007 and paste your answer: Use A",
+		},
+		{
+			name: "dialog", item: itemOf(core.AttentionDialog, "A or B?", ""),
+			want: "#7 waits in a dialog: A or B? — claude attach aaaa0007",
+		},
+		{
+			name: "still blocked", item: itemOf(core.AttentionStillBlocked, "A or B?", ""),
+			want: `#7 still stuck on "A or B?" 10 minutes after your answer — claude attach aaaa0007`,
+		},
+		{
+			name: "stalled", item: itemOf(core.AttentionStalled, "", ""),
+			want: "#7 idle for 20 minutes with no result — claude attach aaaa0007",
+		},
+		{
+			name: "no result", item: itemOf(core.AttentionNoResult, "#9", ""),
+			want: "#7 idle without result.md while its pull request is open (#9) — claude attach aaaa0007",
+		},
+		{
+			name: "needs triage", item: itemOf(core.AttentionNeedsTriage, "Title", ""),
+			want: "#7 needs triage: Title — triage it, with /review-issues or by hand, and remove the label needs-triage; " +
+				"it is not started before",
+		},
+		{
+			name: "needs review", item: itemOf(core.AttentionNeedsReview, "Title", ""),
+			want: "#7 needs review: Title — review it, with /review-issues 7 or by hand, and remove the label needs-review; " +
+				"it is not started before",
+		},
+		{
+			name: "workers unreadable", item: itemOf(core.AttentionUnreadable, "no login", ""),
+			want: "cannot read the workers' states for 5 minutes: no login — check claude agents --json",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, attentionText(&tt.item, &tt.state))
+		})
+	}
+}
+
+func TestAgeText(t *testing.T) {
+	tests := map[time.Duration]string{
+		-time.Minute: "0m", 59 * time.Second: "0m", 12 * time.Minute: "12m", 3*time.Hour + 5*time.Minute: "3h05m", 52 * time.Hour: "2d4h",
+	}
+
+	for d, want := range tests {
+		assert.Equal(t, want, ageText(d), d)
+	}
+}
+
+func TestReporter_Attention(t *testing.T) {
+	s := core.State{
+		Run:       core.Run{Started: true},
+		Workers:   map[int]core.Worker{7: {Issue: 7, ID: "aaaa0007", Name: "r-7", Phase: core.PhaseBlocked, BlockedOn: core.BlockedOnDialog}},
+		Attention: []core.Attention{{ID: 3, AttentionOpened: core.AttentionOpened{Kind: core.AttentionStalled, Issue: 1}}, itemOf(core.AttentionDialog, "", "")},
+	}
+	line := "#7 waits in a dialog — claude attach aaaa0007\n"
+
+	tests := []struct {
+		name    string
+		typ     core.EventType
+		payload string
+		want    string
+	}{
+		{name: "opened", typ: core.EventAttentionOpened, payload: `{"issue":7}`, want: line},
+		{name: "resolved", typ: core.EventAttentionResolved, payload: `{"id":9}`},
+		{
+			name: "resumed", typ: core.EventRunResumed, payload: `{}`,
+			want: "Resuming the run started at 0001-01-01T00:00:00Z\n" +
+				"#7 already has session r-7 (aaaa0007), look in with: claude attach aaaa0007\n" +
+				"#1 idle for 20 minutes with no result — claude attach \n" + line,
+		},
+		{
+			name: "answer given", typ: core.EventAnswerGiven, payload: `{"issue":7,"id":"aaaa0007","text":"A"}`,
+			want: "#7: sending your answer to worker aaaa0007\n",
+		},
+		{
+			name: "answer delivered", typ: core.EventAnswerDelivered, payload: `{"issue":7,"id":"aaaa0007"}`,
+			want: "#7: your answer reached worker aaaa0007\n",
+		},
+		{
+			name: "answer failed", typ: core.EventAnswerFailed, payload: `{"issue":7,"id":"aaaa0007","reason":"why"}`,
+			want: "#7: your answer was not delivered (why), paste it yourself: claude attach aaaa0007\n",
+		},
+		{
+			name: "answer refused", typ: core.EventAnswerRefused, payload: `{"issue":7,"request":"r","reason":"why"}`,
+			want: "#7: answer refused: why\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+
+			r := reporter{w: &out}
+			r.event(core.Event{Type: tt.typ, Seq: 9, Payload: json.RawMessage(tt.payload)}, &s)
+
+			assert.Equal(t, tt.want, out.String())
+		})
+	}
+}
+
+func TestPrintStatus_Attention(t *testing.T) {
+	opened := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	triage := itemOf(core.AttentionNeedsTriage, "Title", "")
+	dialog := itemOf(core.AttentionDialog, "", "")
+	triage.OpenedAt, dialog.OpenedAt = opened, opened.Add(48*time.Minute)
+
+	var out bytes.Buffer
+
+	printStatus(&out, "o/r", "", &runView{
+		writer: writerAlive,
+		state:  core.State{Run: core.Run{Started: true, StartedAt: opened}, Attention: []core.Attention{triage, dialog}},
+	}, opened.Add(time.Hour))
+
+	assert.Equal(t, "repo: o/r\nscope: all open issues\nstarted: 2026-12-17T10:00:00Z\nstatus: running\nattention: 2\n"+
+		"  1h00m  #7 needs triage: Title — triage it, with /review-issues or by hand, and remove the label needs-triage; it is not started before\n"+
+		"  12m  #7 waits in a dialog — claude attach aaaa0007\n", out.String())
+}

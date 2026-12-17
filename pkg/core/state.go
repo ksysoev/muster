@@ -7,6 +7,10 @@ import "time"
 type State struct {
 	// Workers holds the workers of the run by issue number. An issue with a worker here is never started again.
 	Workers map[int]Worker `json:"workers,omitempty"`
+	// Unreadable is set while the workers' states cannot be read.
+	Unreadable *Unreadable `json:"unreadable,omitempty"`
+	// Attention holds what needs the user now, in the order it came up.
+	Attention []Attention `json:"attention,omitempty"`
 	// Backlog is the backlog as last observed.
 	Backlog Backlog `json:"backlog"`
 	// Run is the lifecycle of the run.

@@ -57,11 +57,13 @@ var knownKeys = []string{
 	keyMilestone, keyParallel, keyRounds, keyUpdateEvery, keyIdleExit, keyPermissionMode, keyNoMerge, keyNotifyCommand,
 }
 
-// The times between two looks at the workers, the pull requests and the backlog. They are variables for tests only.
+// The times between two looks at the workers, the pull requests, the backlog and the answers of "muster answer". They
+// are variables for tests only.
 var (
 	pollInterval        = engine.DefaultPollInterval
 	pullRequestInterval = engine.DefaultPullRequestInterval
 	backlogInterval     = engine.DefaultBacklogInterval
+	answerInterval      = engine.DefaultAnswerInterval
 )
 
 var repoNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
@@ -105,14 +107,19 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 			"would bill instead, muster asks first (--yes answers for you).\n\n" +
 			"Ctrl-C stops muster only, the workers keep going. Running the same command again picks them up from the\n" +
 			"run's event log. An issue that had a worker is never started again. A worktree left from an earlier run is\n" +
-			"reported and not touched. Permission prompts and questions are yours to answer: claude attach <id>.\n\n" +
+			"reported and not touched.\n\n" +
+			"What needs you is printed once, and \"muster status\" lists it until it is settled: a worker that waits for a\n" +
+			"permission, asks a question, waits in a dialog or is idle with no result, an issue labelled needs-triage or\n" +
+			"needs-review, and claude agents failing for 5 minutes. Answer a question with \"muster answer <issue> <text>\".\n" +
+			"muster never answers a permission prompt: claude attach <id>.\n\n" +
 			"The repository is given as owner/repo or a GitHub URL. Without one, the origin remote of the current\n" +
 			"directory is used. A run is identified by its repository and milestone; a milestone given by number is looked\n" +
 			"up on GitHub through gh, so its number and its title name the same run.\n\n" +
 			"Every option can also be set in the config file (--config, keys in snake_case such as update_every)\n" +
 			"and in the environment (MUSTER_ plus the upper-cased key, such as MUSTER_UPDATE_EVERY).\n" +
-			"Precedence: flag, environment, config file, default. The config file also holds notify_command,\n" +
-			"a command run with a message when something needs you.",
+			"Precedence: flag, environment, config file, default. The config file also holds notify_command, a program\n" +
+			"and its arguments separated by spaces. It is run once, without a shell, for everything that needs you, with\n" +
+			"the message as its last argument.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true
@@ -189,7 +196,9 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 	}
 
 	// The log is opened before the checks, so that a second muster on the same run fails at once.
-	log, err := store.Open(store.RunDir(stateHome, cfg.Repo, cfg.Milestone), systemClock{})
+	runDir := store.RunDir(stateHome, cfg.Repo, cfg.Milestone)
+
+	log, err := store.Open(runDir, systemClock{})
 	if err != nil {
 		return fmt.Errorf("failed to open the run's event log: %w", err)
 	}
@@ -220,10 +229,14 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 		return notStarted(ctx, err)
 	}
 
-	report := &reporter{w: cmd.OutOrStdout()}
+	notify := newNotifier(cfg.NotifyCommand)
+	defer notify.close()
+
+	report := &reporter{w: cmd.OutOrStdout(), notifier: notify}
 
 	return engine.New(engine.Config{
 		Store: log, Tracker: tracker, Forge: forge.New(github.ExecRunner{}), Runtime: runtime, OnEvent: report.event,
+		Answers: store.NewAnswerBox(runDir), AnswerInterval: answerInterval,
 		PollInterval: pollInterval, PullRequestInterval: pullRequestInterval, BacklogInterval: backlogInterval,
 	}).Run(ctx, cfg.core())
 }

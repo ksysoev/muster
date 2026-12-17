@@ -24,6 +24,8 @@ import (
 // fakeClaudeScript is a claude that "runs" workers. Its files are in the directory of the script: calls gets one line
 // per call, session-<n> is the session for issue n, and result-<n>, once a test writes it, is what that worker reports.
 // rm removes a worker, unless the file refuse-rm says why not. %CONFIG% is Claude Code's configuration directory.
+// While ask-<n> is there the worker has asked what it says, and while perm-<n> is there it waits for a permission. stop
+// stops a worker, and resuming a stopped one writes the message to answered-<n>, unless the file refuse-resume is there.
 const fakeClaudeScript = `#!/bin/sh
 cd "$(dirname "$0")" || exit 1
 repo="$OLDPWD"
@@ -38,7 +40,17 @@ agents)
     dir="%CONFIG%/jobs/aaaa000$n/tmp/implement-issue/$n"
     if [ -f "result-$n" ]; then mkdir -p "$dir" && mv "result-$n" "$dir/result.md"; fi
     if [ -f "$dir/result.md" ]; then state='"state":"done","pid":1'; fi
-    printf '%s{"id":"aaaa000%s","name":"repo-%s","kind":"background",%s}' "$sep" "$n" "$n" "$state"
+    if [ -f "perm-$n" ]; then state='"state":"blocked","waitingFor":"permission prompt","pid":1'; fi
+    if [ -f "ask-$n" ]; then
+      state='"state":"done","pid":1'
+      if [ -f "stopped-$n" ]; then state='"state":"done"'; fi
+      mkdir -p "%CONFIG%/projects/p"
+      printf '{"type":"assistant","timestamp":"2026-12-17T10:00:00Z","message":{"content":[{"type":"text","text":"QUESTION: %s"}]}}\n' \
+        "$(cat "ask-$n")" > "%CONFIG%/projects/p/sid-$n.jsonl"
+    fi
+    if [ -f "answered-$n" ] && [ ! -f "ask-$n" ]; then state='"state":"working","pid":1'; fi
+    printf '%s{"id":"aaaa000%s","sessionId":"sid-%s","cwd":"%s","name":"repo-%s","kind":"background",%s}' \
+      "$sep" "$n" "$n" "$repo/.claude/worktrees/issue-$n" "$n" "$state"
     sep=","
   done
   echo ']' ;;
@@ -46,12 +58,24 @@ auth)
   echo auth >> calls
   echo '{"loggedIn":true,"authMethod":"claude.ai"}' ;;
 --bg)
+  if [ "$2" = --resume ]; then
+    n="${3#sid-}"
+    echo "resume $3" >> calls
+    if [ -f refuse-resume ]; then cat refuse-resume >&2; exit 1; fi
+    if [ ! -f "stopped-$n" ]; then echo "note: started a copy as bbbb0001"; exit; fi
+    rm "stopped-$n" "ask-$n"
+    printf '%s' "$4" > "answered-$n"
+    echo "note: woke session aaaa000$n"; exit
+  fi
   echo "start $*" >> calls
   if [ -f refuse ]; then cat refuse >&2; exit 1; fi
   name="$5"; n="${name##*-}"
   : > "session-$n"
   mkdir -p "$repo/.claude/worktrees/$3"
   echo "backgrounded · aaaa000$n · $name" ;;
+stop)
+  echo "stop $2" >> calls
+  : > "stopped-${2#aaaa000}" ;;
 rm)
   echo "rm $2" >> calls
   if [ -f refuse-rm ]; then cat refuse-rm >&2; exit 1; fi
@@ -130,10 +154,14 @@ func newWorld(t *testing.T) *world {
 
 	w.write(t, "x", w.config, "skills", "implement-issue", "SKILL.md")
 
-	prev := []time.Duration{pollInterval, pullRequestInterval, backlogInterval}
+	prev := []time.Duration{pollInterval, pullRequestInterval, backlogInterval, answerInterval, answerPoll}
 	pollInterval, pullRequestInterval, backlogInterval = 10*time.Millisecond, time.Millisecond, time.Millisecond
+	answerInterval, answerPoll = 5*time.Millisecond, 5*time.Millisecond
 
-	t.Cleanup(func() { pollInterval, pullRequestInterval, backlogInterval = prev[0], prev[1], prev[2] })
+	t.Cleanup(func() {
+		pollInterval, pullRequestInterval, backlogInterval = prev[0], prev[1], prev[2]
+		answerInterval, answerPoll = prev[3], prev[4]
+	})
 
 	return w
 }

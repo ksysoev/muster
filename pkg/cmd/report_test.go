@@ -63,16 +63,13 @@ func TestReporter(t *testing.T) {
 			want: "#7 idle with no result yet, it may wait for a background job or for you: claude attach aaaa0007\n",
 		},
 		{
-			name: "permission", typ: core.EventWorkerObserved, state: blocked(core.BlockedOnPermission),
-			want: "#7 needs a permission: claude attach aaaa0007\n",
+			name: "permission, which is an item of its own", typ: core.EventWorkerObserved, state: blocked(core.BlockedOnPermission),
 		},
 		{
 			name: "question", typ: core.EventWorkerObserved, state: blocked(core.BlockedOnQuestion),
-			want: "#7 asks a question: claude attach aaaa0007\n",
 		},
 		{
 			name: "dialog", typ: core.EventWorkerObserved, state: blocked(core.BlockedOnDialog),
-			want: "#7 waits in a dialog: claude attach aaaa0007\n",
 		},
 		{
 			name: "ended", typ: core.EventWorkerObserved,
@@ -118,7 +115,7 @@ func TestReporter(t *testing.T) {
 				8: {Issue: 8, ID: "b", Name: "r-8", Phase: core.PhaseWorking},
 			}},
 			want: "Resuming the run started at 0001-01-01T00:00:00Z\n" +
-				"#7 already has session r-7 (a), look in with: claude attach a\n#7 needs a permission: claude attach a\n" +
+				"#7 already has session r-7 (a), look in with: claude attach a\n" +
 				"#8 already has session r-8 (b), look in with: claude attach b\n",
 		},
 		{

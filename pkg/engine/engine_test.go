@@ -125,6 +125,7 @@ var merged = append(slices.Clone(cleaned), core.EventPullRequestObserved)
 func (f *fixture) run(ctx context.Context) error {
 	return New(Config{
 		Store: f.store, Tracker: f.tracker, Forge: f.forge, Runtime: f.runtime, PollInterval: time.Millisecond, PullRequestInterval: time.Nanosecond,
+		Clock: fixedClock{},
 		OnEvent: func(e core.Event, s *core.State) {
 			f.events = append(f.events, e)
 			f.state = *s
@@ -236,8 +237,8 @@ func TestEngine_Run_OneWorker(t *testing.T) {
 				f.cleansUp(7)
 			},
 			want: append([]core.EventType{
-				core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerObserved, core.EventWorkerObserved,
-				core.EventWorkerFinished,
+				core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerObserved, core.EventAttentionOpened,
+				core.EventWorkerObserved, core.EventAttentionResolved, core.EventWorkerFinished,
 			}, merged...),
 			reason: core.ReasonDone, phase: core.PhaseFinished,
 		},

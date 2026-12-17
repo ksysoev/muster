@@ -54,6 +54,21 @@ func Reduce(s State, e Event) (State, []Command, error) {
 		err = applyWorkerRemoval(&next, &e, CleanupDone)
 	case EventWorkerRemoveFailed:
 		err = applyWorkerRemoval(&next, &e, CleanupFailed)
+	case EventWorkersUnreadable:
+		err = applyWorkersUnreadable(&next, &e)
+	case EventWorkersReadable:
+		err = applyWorkersReadable(&next, &e)
+	case EventAttentionOpened:
+		err = applyAttentionOpened(&next, &e)
+	case EventAttentionResolved:
+		err = applyAttentionResolved(&next, &e)
+	case EventAnswerGiven:
+		err = applyAnswerGiven(&next, &e)
+	case EventAnswerDelivered, EventAnswerFailed:
+		err = applyAnswerSettled(&next, &e)
+	case EventAnswerRefused:
+		// It is there for the one who waits for the outcome.
+		err = decodePayload(&e, &AnswerRefused{})
 	default:
 		err = invalidEvent(&e, fmt.Sprintf("unknown event type %q", e.Type))
 	}

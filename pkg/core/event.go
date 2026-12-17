@@ -45,6 +45,25 @@ const (
 	EventWorkerRemoved EventType = "worker_removed"
 	// EventWorkerRemoveFailed records that a worker could not be removed. Its payload is WorkerRemoveFailed.
 	EventWorkerRemoveFailed EventType = "worker_remove_failed"
+	// EventWorkersUnreadable records that the workers' states cannot be read any more. Its payload is
+	// WorkersUnreadable.
+	EventWorkersUnreadable EventType = "workers_unreadable"
+	// EventWorkersReadable records that the workers' states can be read again, or that there is no worker left to read.
+	// It has no payload.
+	EventWorkersReadable EventType = "workers_readable"
+	// EventAttentionOpened records that something needs the user. Its payload is AttentionOpened.
+	EventAttentionOpened EventType = "attention_opened"
+	// EventAttentionResolved records that something does not need the user any more. Its payload is AttentionResolved.
+	EventAttentionResolved EventType = "attention_resolved"
+	// EventAnswerGiven records the user's answer to a worker's question, before it is sent. Its payload is AnswerGiven.
+	EventAnswerGiven EventType = "answer_given"
+	// EventAnswerDelivered records that an answer surely reached the worker. Its payload is AnswerDelivered.
+	EventAnswerDelivered EventType = "answer_delivered"
+	// EventAnswerFailed records that an answer may not have reached the worker. Its payload is AnswerFailed.
+	EventAnswerFailed EventType = "answer_failed"
+	// EventAnswerRefused records why an answer handed to a run was not taken. It changes nothing. Its payload is
+	// AnswerRefused.
+	EventAnswerRefused EventType = "answer_refused"
 )
 
 // Event is one entry of a run's event log.

@@ -25,7 +25,8 @@ func newStatusCommand(flags *cmdFlags) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "status [owner/repo|URL]",
 		Short: "Show the state of a run",
-		Long: "Show the state of a run: its repository, its scope, when it started and whether it is still running.\n\n" +
+		Long: "Show the state of a run: its repository, its scope, when it started, whether it is still running and what\n" +
+			"needs you, each with its age and what to do.\n\n" +
 			"The repository is given as owner/repo or a GitHub URL. Without one, the origin remote of the current\n" +
 			"directory is used. A run is identified by its repository and milestone; the milestone is read like\n" +
 			"\"muster run\" reads it: --milestone, then MUSTER_MILESTONE, then the config file.\n" +
@@ -87,7 +88,7 @@ func runStatus(ctx context.Context, w io.Writer, titler milestoneTitler, configP
 			slog.String("milestone", key.Milestone), slog.Any("error", keyErr))
 	}
 
-	printStatus(w, key.Repo, key.Milestone, &view)
+	printStatus(w, key.Repo, key.Milestone, &view, systemClock{}.Now())
 
 	return nil
 }
@@ -109,7 +110,8 @@ const (
 type runView struct {
 	// lastEvent is the time of the last event, zero for an empty log.
 	lastEvent time.Time
-	run       core.Run
+	// state is the state after the last event.
+	state core.State
 	// writer is only set for a run that is started and not finished.
 	writer writerState
 }
@@ -130,12 +132,12 @@ func readRun(dir string, inUse func(dir string) (bool, error)) (runView, error) 
 			return runView{}, fmt.Errorf("failed to replay the run's event log: %w", err)
 		}
 
-		view := runView{run: state.Run}
+		view := runView{state: state}
 		if len(events) > 0 {
 			view.lastEvent = events[len(events)-1].Time
 		}
 
-		if !view.run.Started || view.run.Finished {
+		if !view.state.Run.Started || view.state.Run.Finished {
 			return view, nil
 		}
 
@@ -271,9 +273,10 @@ func replay(events []core.Event) (core.State, error) {
 }
 
 // printStatus writes the header of view, the run of repo and milestone, to w, or says there is no run yet.
-// A started run shows the repository as recorded in its configuration, falling back to repo.
-func printStatus(w io.Writer, repo, milestone string, view *runView) {
-	run := &view.run
+// A started run shows the repository as recorded in its configuration, falling back to repo, and below the header what
+// needs the user, with its age at the time now.
+func printStatus(w io.Writer, repo, milestone string, view *runView, now time.Time) {
+	run := &view.state.Run
 
 	scope := "all open issues"
 	if milestone != "" {
@@ -299,14 +302,27 @@ func printStatus(w io.Writer, repo, milestone string, view *runView) {
 	_, _ = fmt.Fprintf(w, "scope: %s\n", scope)
 	_, _ = fmt.Fprintf(w, "started: %s\n", formatTime(run.StartedAt))
 	_, _ = fmt.Fprintf(w, "status: %s\n", statusText(view))
+
+	items := view.state.Attention
+	if len(items) == 0 {
+		_, _ = fmt.Fprintln(w, "attention: none")
+
+		return
+	}
+
+	_, _ = fmt.Fprintf(w, "attention: %d\n", len(items))
+
+	for i := range items {
+		_, _ = fmt.Fprintf(w, "  %s  %s\n", ageText(now.Sub(items[i].OpenedAt)), attentionText(&items[i], &view.state))
+	}
 }
 
 // statusText says whether the started run of view is running, finished, or left behind by a process that died.
 func statusText(view *runView) string {
-	if view.run.Finished {
-		status := "finished at " + formatTime(view.run.FinishedAt)
-		if view.run.FinishReason != "" {
-			status += " (" + view.run.FinishReason + ")"
+	if view.state.Run.Finished {
+		status := "finished at " + formatTime(view.state.Run.FinishedAt)
+		if view.state.Run.FinishReason != "" {
+			status += " (" + view.state.Run.FinishReason + ")"
 		}
 
 		return status

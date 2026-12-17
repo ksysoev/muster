@@ -468,6 +468,21 @@ func TestWorker_Changed(t *testing.T) {
 			observed: WorkerObserved{State: WorkerBlocked, BlockedOn: BlockedOnQuestion, AskedAt: finishTime},
 		},
 		{
+			name: "another prompt of a subagent at the same time", want: true,
+			worker:   Worker{Phase: PhaseBlocked, BlockedOn: BlockedOnPermission, AskedAt: askedTime, Ask: "approve Bash: ls"},
+			observed: WorkerObserved{State: WorkerBlocked, BlockedOn: BlockedOnPermission, AskedAt: askedTime, Ask: "approve Bash: rm x"},
+		},
+		{
+			name:     "same prompt, its content not known",
+			worker:   Worker{Phase: PhaseBlocked, BlockedOn: BlockedOnPermission, AskedAt: askedTime, Ask: "approve Bash: ls"},
+			observed: WorkerObserved{State: WorkerBlocked, BlockedOn: BlockedOnPermission, AskedAt: askedTime},
+		},
+		{
+			name:     "same prompt, another reason",
+			worker:   Worker{Phase: PhaseBlocked, BlockedOn: BlockedOnPermission, AskedAt: askedTime, Ask: "approve Bash: ls", Why: "a"},
+			observed: WorkerObserved{State: WorkerBlocked, BlockedOn: BlockedOnPermission, AskedAt: askedTime, Ask: "approve Bash: ls", Why: "b"},
+		},
+		{
 			name: "permission after question", worker: blocked, want: true,
 			observed: WorkerObserved{State: WorkerBlocked, BlockedOn: BlockedOnPermission, AskedAt: askedTime},
 		},
