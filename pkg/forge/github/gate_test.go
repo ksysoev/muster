@@ -253,6 +253,7 @@ func TestForge_ReadGate_ManyChecks(t *testing.T) {
 
 func TestForge_ReadGate_Errors(t *testing.T) {
 	broken := errors.New("gh broke")
+	limited := &core.RateLimitError{Err: broken}
 
 	tests := []struct {
 		ghErr   error
@@ -262,6 +263,7 @@ func TestForge_ReadGate_Errors(t *testing.T) {
 		out     string
 	}{
 		{name: "not read", url: testPR, ghErr: broken, wantErr: broken},
+		{name: "rate limited", url: testPR, ghErr: limited, wantErr: limited},
 		{name: "not found", url: testPR, ghErr: errors.New("gh: Could not resolve to a PullRequest with the number of 40."), wantErr: core.ErrNoPullRequest},
 		{name: "not JSON", url: testPR, out: "", wantErr: ErrBadResponse},
 		{name: "no pull request", url: testPR, out: `{"data":{}}`, wantErr: ErrBadResponse},

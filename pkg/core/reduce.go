@@ -62,6 +62,10 @@ func Reduce(s State, e Event) (State, []Command, error) {
 		err = applyWorkerRemoval(&next, &e, CleanupDone)
 	case EventWorkerRemoveFailed:
 		err = applyWorkerRemoval(&next, &e, CleanupFailed)
+	case EventProviderDegraded:
+		err = applyProviderDegraded(&next, &e)
+	case EventProviderRecovered:
+		err = applyProviderRecovered(&next, &e)
 	case EventWorkersUnreadable:
 		err = applyWorkersUnreadable(&next, &e)
 	case EventWorkersReadable:
@@ -154,9 +158,7 @@ func applyRunResumed(s *State, e *Event) error {
 		s.Workers[issue] = w
 	}
 
-	if !s.hasItem("", AttentionUnreadable) {
-		s.Unreadable = nil
-	}
+	s.forgetDegraded()
 
 	return nil
 }

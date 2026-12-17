@@ -285,7 +285,7 @@ func TestReduce_RunResumed_Attention(t *testing.T) {
 	const id = "aaaa0001"
 
 	in := changeWorker(workerState(PhaseIdle), func(w *Worker) { w.Since = askedTime })
-	in.Unreadable = &Unreadable{Since: askedTime, Reason: "no login"}
+	in = failing(in, CallAgents, askedTime)
 
 	tests := []struct {
 		wantSince      time.Time
@@ -315,7 +315,8 @@ func TestReduce_RunResumed_Attention(t *testing.T) {
 			got, _, err := Reduce(s, event(9, EventRunResumed, finishTime, `{"config":{"repo":"o/r"}}`))
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantSince, got.Workers[1].Since)
-			assert.Equal(t, tt.wantUnreadable, got.Unreadable != nil)
+			_, unreadable := got.Degraded[CallAgents]
+			assert.Equal(t, tt.wantUnreadable, unreadable)
 		})
 	}
 }

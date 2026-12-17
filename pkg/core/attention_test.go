@@ -55,8 +55,7 @@ func TestAttentionChanges(t *testing.T) {
 		3: {Number: 3, Title: "Three", Labels: []string{"Needs-Review"}},
 	}
 
-	unreadable := workerState(PhaseWorking)
-	unreadable.Unreadable = &Unreadable{Since: askedTime, Reason: "no login"}
+	unreadable := failing(workerState(PhaseWorking), CallAgents, askedTime)
 
 	permission := AttentionOpened{Kind: AttentionPermission, Issue: 1, Worker: id, Since: askedTime, Text: "ls", Why: "why"}
 	question := AttentionOpened{Kind: AttentionQuestion, Issue: 1, Worker: id, Since: askedTime, Text: "A?"}
@@ -75,11 +74,7 @@ func TestAttentionChanges(t *testing.T) {
 
 		return s
 	}
-	blind := func(s State) State {
-		s.Unreadable = &Unreadable{Since: finishTime, Reason: "no login"}
-
-		return s
-	}
+	blind := func(s State) State { return failing(s, CallAgents, finishTime) }
 
 	tests := []struct {
 		now      time.Time // askedTime when zero
@@ -213,8 +208,7 @@ func TestAttentionChanges(t *testing.T) {
 
 func TestReduce_AttentionEvents(t *testing.T) {
 	open := withItem(workerState(PhaseWorking), AttentionOpened{Kind: AttentionNeedsTriage, Issue: 2})
-	unreadable := open
-	unreadable.Unreadable = &Unreadable{Since: startTime, Reason: "why"}
+	unreadable := failing(open, CallAgents, startTime)
 
 	tests := []struct {
 		check   func(t *testing.T, s State)
@@ -247,16 +241,25 @@ func TestReduce_AttentionEvents(t *testing.T) {
 			name: "unreadable", in: open, typ: EventWorkersUnreadable, payload: `{"reason":"why"}`,
 			check: func(t *testing.T, s State) {
 				t.Helper()
-				assert.Equal(t, &Unreadable{Since: finishTime, Reason: "why"}, s.Unreadable)
+				assert.Equal(t, map[string]Degradation{
+					CallAgents: {Since: finishTime, Provider: ProviderClaude, Call: CallAgents, Error: "why", Failures: 1},
+				}, s.Degraded)
 			},
 		},
-		{name: "unreadable twice", in: unreadable, typ: EventWorkersUnreadable, payload: `{}`, wantErr: "already unreadable"},
+		{
+			name: "unreadable twice", in: unreadable, typ: EventWorkersUnreadable, payload: `{"reason":"other"}`,
+			check: func(t *testing.T, s State) {
+				t.Helper()
+				assert.Equal(t, Degradation{Since: startTime, Provider: ProviderClaude, Call: CallAgents, Error: "other", Failures: 2},
+					s.Degraded[CallAgents])
+			},
+		},
 		{name: "bad reason", in: open, typ: EventWorkersUnreadable, payload: `{"reason":1}`, wantErr: "bad payload"},
 		{
 			name: "readable", in: unreadable, typ: EventWorkersReadable, payload: `{}`,
-			check: func(t *testing.T, s State) { t.Helper(); assert.Nil(t, s.Unreadable) },
+			check: func(t *testing.T, s State) { t.Helper(); assert.Nil(t, s.Degraded) },
 		},
-		{name: "readable already", in: open, typ: EventWorkersReadable, payload: `{}`, wantErr: "not unreadable"},
+		{name: "readable already", in: open, typ: EventWorkersReadable, payload: `{}`, wantErr: `"claude agents" is not failing`},
 	}
 
 	for _, tt := range tests {

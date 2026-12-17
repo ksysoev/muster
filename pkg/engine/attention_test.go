@@ -173,7 +173,7 @@ func marks(t *testing.T, s core.Store) []string {
 		case core.EventAttentionResolved:
 			out = append(out, "-"+p.Kind)
 		case core.EventAnswerGiven, core.EventAnswerDelivered, core.EventAnswerFailed, core.EventAnswerRefused,
-			core.EventWorkersUnreadable, core.EventWorkersReadable:
+			core.EventProviderDegraded, core.EventProviderRecovered:
 			out = append(out, string(e.Type))
 		default:
 		}
@@ -309,16 +309,16 @@ func TestEngine_Run_Attention(t *testing.T) {
 		},
 		{
 			name: "workers unreadable for a moment", looks: join(sees(1, working), fails(4), sees(1, working)),
-			want: []string{"workers_unreadable", "workers_readable"},
+			want: []string{"provider_degraded", "provider_recovered"},
 		},
 		{
 			name: "workers unreadable", looks: join(sees(1, working), fails(8), sees(1, working)),
-			want: []string{"workers_unreadable", "+workers_unreadable", "workers_readable", "-workers_unreadable"},
+			want: []string{"provider_degraded", "+workers_unreadable", "provider_recovered", "-workers_unreadable"},
 		},
 		{
 			name: "a prompt stays open while nothing can be read", looks: join(sees(1, asks(core.BlockedOnPermission, "x")), fails(2),
 				sees(1, asks(core.BlockedOnPermission, "x"))),
-			want: []string{"+permission", "workers_unreadable", "workers_readable", "-permission"},
+			want: []string{"+permission", "provider_degraded", "provider_recovered", "-permission"},
 		},
 	}
 
@@ -380,11 +380,11 @@ func TestEngine_Run_AttentionPause(t *testing.T) {
 		{name: "stalled before", before: sees(25, idle), after: join(sees(25, idle), sees(1, working)), want: []string{"+stalled", "-stalled"}},
 		{
 			name: "unreadable", before: unreadable, after: join(fails(2), sees(1, working)),
-			want: []string{"workers_unreadable", "workers_unreadable", "workers_readable"},
+			want: []string{"provider_degraded", "provider_degraded", "provider_recovered"},
 		},
 		{
 			name: "unreadable for long before", before: join(sees(1, working), fails(8)), after: join(fails(2), sees(1, working)),
-			want: []string{"workers_unreadable", "+workers_unreadable", "workers_readable", "-workers_unreadable"},
+			want: []string{"provider_degraded", "+workers_unreadable", "provider_recovered", "-workers_unreadable"},
 		},
 	}
 

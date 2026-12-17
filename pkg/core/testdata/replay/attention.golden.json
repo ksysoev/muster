@@ -38,9 +38,14 @@
       "7": "ready",
       "8": "ready"
     },
-    "unreadable": {
-      "since": "2026-12-17T10:13:00Z",
-      "reason": "no login"
+    "degraded": {
+      "claude agents": {
+        "since": "2026-12-17T10:13:00Z",
+        "provider": "claude",
+        "call": "claude agents",
+        "error": "no login",
+        "failures": 1
+      }
     },
     "attention": [
       {

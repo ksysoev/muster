@@ -48,6 +48,25 @@ func TestExecRunner_Run(t *testing.T) {
 
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 	})
+
+	t.Run("hangs without a deadline", func(t *testing.T) {
+		start := time.Now()
+
+		_, err := ExecRunner{Path: "/bin/sh", Timeout: 50 * time.Millisecond}.Run(context.Background(), dir, "-c", "exec sleep 30")
+
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Less(t, time.Since(start), 10*time.Second)
+	})
+
+	t.Run("the caller's deadline is kept", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+
+		out, err := ExecRunner{Path: "/bin/sh", Timeout: 50 * time.Millisecond}.Run(ctx, dir, "-c", "sleep 0.3; echo done")
+
+		require.NoError(t, err)
+		assert.Equal(t, "done\n", string(out.Stdout))
+	})
 }
 
 // Ctrl-C in a terminal goes to muster's process group, which claude must not be part of.

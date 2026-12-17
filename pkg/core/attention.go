@@ -14,7 +14,7 @@ const (
 	AnswerWait = 10 * time.Minute
 	// StallAfter is how long a worker without a result may be idle.
 	StallAfter = 20 * time.Minute
-	// UnreadableAfter is how long the workers' states may be unreadable.
+	// UnreadableAfter is how long the workers' states, or GitHub, may be unreadable.
 	UnreadableAfter = 5 * time.Minute
 )
 
@@ -45,11 +45,13 @@ const (
 	AttentionMergeDropped AttentionKind = "merge_dropped"
 	// AttentionUnreadable is a run that has not been able to read its workers' states for UnreadableAfter.
 	AttentionUnreadable AttentionKind = "workers_unreadable"
+	// AttentionGitHubUnreadable is a run whose calls of GitHub have been failing for UnreadableAfter.
+	AttentionGitHubUnreadable AttentionKind = "github_unreadable"
 )
 
 // known reports whether k is one of the attention kinds.
 func (k AttentionKind) known() bool {
-	return k.ofIssue() || k.ofWorker() || k == AttentionUnreadable || k == AttentionNotClosed || k == AttentionMergeDropped
+	return k.ofIssue() || k.ofWorker() || k == AttentionUnreadable || k == AttentionGitHubUnreadable || k == AttentionNotClosed || k == AttentionMergeDropped
 }
 
 // ofWorker reports whether an item of kind k is about a worker.
@@ -110,15 +112,7 @@ type Attention struct {
 	ID uint64 `json:"id"`
 }
 
-// Unreadable says that the workers' states cannot be read.
-type Unreadable struct {
-	// Since is when the first look failed.
-	Since time.Time `json:"since"`
-	// Reason is the runtime's message at that time.
-	Reason string `json:"reason"`
-}
-
-// WorkersUnreadable is the payload of EventWorkersUnreadable.
+// WorkersUnreadable is the payload of EventWorkersUnreadable, which older versions recorded.
 type WorkersUnreadable struct {
 	// Reason is the runtime's message.
 	Reason string `json:"reason"`
@@ -128,7 +122,7 @@ type WorkersUnreadable struct {
 // and those to resolve. Recording both as events makes the open items right again.
 //
 // What cannot be judged stays as it is: the items of issues before the backlog is read, and those of workers while their
-// states cannot be read.
+// states cannot be read (CallAgents is degraded).
 func AttentionChanges(s *State, now time.Time) (opened []AttentionOpened, resolved []AttentionResolved) {
 	wanted := wantedAttention(s, now)
 
@@ -171,11 +165,12 @@ func wantedAttention(s *State, now time.Time) []AttentionOpened {
 		return w.Active() && w.ID != ""
 	})
 
-	if s.Unreadable != nil && watched && now.Sub(s.Unreadable.Since) >= UnreadableAfter {
-		wanted = append(wanted, AttentionOpened{
-			Kind: AttentionUnreadable, Since: s.Unreadable.Since, Text: s.Unreadable.Reason,
-		})
+	agents, blind := s.degraded(CallAgents)
+	if blind && watched && now.Sub(agents.Since) >= UnreadableAfter {
+		wanted = append(wanted, AttentionOpened{Kind: AttentionUnreadable, Since: agents.Since, Text: agents.Error})
 	}
+
+	wanted = append(wanted, gitHubAttention(s, now)...)
 
 	for _, issue := range issues {
 		w := s.Workers[issue]
@@ -185,7 +180,7 @@ func wantedAttention(s *State, now time.Time) []AttentionOpened {
 			if item, ok := mergeAttention(s, &w); ok {
 				wanted = append(wanted, item)
 			}
-		case s.Unreadable != nil:
+		case blind:
 			wanted = append(wanted, s.openItems(func(a *Attention) bool { return a.Kind.ofWorker() && a.Worker == w.ID })...)
 		default:
 			if item, ok := workerAttention(s, &w, now); ok {
@@ -195,6 +190,25 @@ func wantedAttention(s *State, now time.Time) []AttentionOpened {
 	}
 
 	return append(wanted, issueAttention(s)...)
+}
+
+// gitHubAttention returns the item about calls of GitHub that have been failing for UnreadableAfter at the time now. The
+// item stays open while any call of GitHub fails, so that a streak makes only one.
+func gitHubAttention(s *State, now time.Time) []AttentionOpened {
+	first, ok := s.gitHubDegraded()
+	if !ok || s.Run.Finished {
+		return nil
+	}
+
+	if open := s.openItems(func(a *Attention) bool { return a.Kind == AttentionGitHubUnreadable }); len(open) > 0 {
+		return open
+	}
+
+	if now.Sub(first.Since) < UnreadableAfter {
+		return nil
+	}
+
+	return []AttentionOpened{{Kind: AttentionGitHubUnreadable, Since: first.Since, Text: first.Call + ": " + first.Error}}
 }
 
 // openItems returns the open items of s that match.
@@ -387,33 +401,6 @@ func applyAttentionResolved(s *State, e *Event) error {
 	if len(s.Attention) == 0 {
 		s.Attention = nil
 	}
-
-	return nil
-}
-
-// applyWorkersUnreadable records that the workers' states cannot be read any more.
-func applyWorkersUnreadable(s *State, e *Event) error {
-	var p WorkersUnreadable
-	if err := decodePayload(e, &p); err != nil {
-		return err
-	}
-
-	if s.Unreadable != nil {
-		return invalidEvent(e, "the workers are already unreadable")
-	}
-
-	s.Unreadable = &Unreadable{Since: e.Time, Reason: p.Reason}
-
-	return nil
-}
-
-// applyWorkersReadable records that the workers' states can be read again.
-func applyWorkersReadable(s *State, e *Event) error {
-	if s.Unreadable == nil {
-		return invalidEvent(e, "the workers are not unreadable")
-	}
-
-	s.Unreadable = nil
 
 	return nil
 }

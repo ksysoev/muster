@@ -64,11 +64,16 @@ const (
 	EventWorkerRemoved EventType = "worker_removed"
 	// EventWorkerRemoveFailed records that a worker could not be removed. Its payload is WorkerRemoveFailed.
 	EventWorkerRemoveFailed EventType = "worker_remove_failed"
-	// EventWorkersUnreadable records that the workers' states cannot be read any more. Its payload is
-	// WorkersUnreadable.
+	// EventProviderDegraded records that a call of a provider failed or timed out. What muster knew stays as it was.
+	// Its payload is ProviderDegraded.
+	EventProviderDegraded EventType = "provider_degraded"
+	// EventProviderRecovered records that a call that failed works again. Its payload is ProviderRecovered.
+	EventProviderRecovered EventType = "provider_recovered"
+	// EventWorkersUnreadable records that the workers' states cannot be read any more. It was recorded by older
+	// versions and is reduced as a provider_degraded event of CallAgents. Its payload is WorkersUnreadable.
 	EventWorkersUnreadable EventType = "workers_unreadable"
 	// EventWorkersReadable records that the workers' states can be read again, or that there is no worker left to read.
-	// It has no payload.
+	// It was recorded by older versions and is reduced as a provider_recovered event of CallAgents. It has no payload.
 	EventWorkersReadable EventType = "workers_readable"
 	// EventAttentionOpened records that something needs the user. Its payload is AttentionOpened.
 	EventAttentionOpened EventType = "attention_opened"

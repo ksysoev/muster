@@ -12,8 +12,8 @@ type State struct {
 	Seen map[int]Status `json:"seen,omitzero"`
 	// Idle is the wait for new work, or nil when the run does not wait. A finished run keeps it.
 	Idle *Idle `json:"idle,omitempty"`
-	// Unreadable is set while the workers' states cannot be read.
-	Unreadable *Unreadable `json:"unreadable,omitempty"`
+	// Degraded holds the calls of providers that fail, by call name (one of the Call constants), until they work again.
+	Degraded map[string]Degradation `json:"degraded,omitempty"`
 	// Attention holds what needs the user now, in the order it came up.
 	Attention []Attention `json:"attention,omitempty"`
 	// Backlog is the backlog as last observed.
