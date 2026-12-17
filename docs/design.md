@@ -71,6 +71,7 @@ Each command has a stable ID derived from the state that produced it, for exampl
 - **Loading is strict.** A line in the middle that is not a valid event, an unexpected sequence number (a gap, a repeat or a step back), or an unknown or missing schema version stops loading with an error that names the line number. The only repair is for a crash during a write: a last line that is not valid JSON, whether or not its newline reached the disk, is ignored with a warning (a last line that is valid JSON but not a valid event is still an error). The writer cuts it off the file, with a warning, when it opens the log, so the next event continues the sequence; a last line that is complete but lacks its newline is kept and gets one.
 - **The lock** is a `flock` on the file `lock` in the run directory, taken without waiting. The holder writes its PID into the file, so a second writer fails at once with a message naming that process. The kernel releases the lock when the process exits, so a crash leaves no stale lock. Readers such as `muster status` never take it. Locking needs a Unix system; on other systems opening a log for writing fails.
 - `muster status [owner/repo] [--milestone]` replays the log and prints the run's repository, scope, start time and whether it is running or finished.
+- `muster plan [owner/repo] [--milestone] [--parallel]` reads the backlog through `gh` and records each read as events: one `task_observed` per open issue in scope (its raw facts, body included: labels, assignees, milestone, open sub-issues, native blockers, closing PRs) and a closing `backlog_observed` (repository, resolved milestone title, current user, every open issue number, the issues in scope). It replays them and derives each issue's status with the pure `core.BuildQueue` (rules in `core.DefaultRules`, ported from the `work-backlog` skill), then prints the queue. Plan keeps these events in an in-memory store (`store.Memory`) and writes nothing to disk; `muster run` will append the same events to its log.
 - Snapshots (to avoid replaying a long log) and other stores can be added later behind the `Store` port, without changing the core.
 
 ## Plugins
@@ -129,8 +130,9 @@ cmd/muster/         entry point
 pkg/cmd/            cobra commands, configuration, logging
 pkg/core/           state, events, commands, Reduce and the ports
 pkg/core/replaytest replays event logs against golden files in tests
-pkg/store/          JSONL event log and file lock
-pkg/tracker/github/ (planned) Tracker on top of gh
+pkg/store/          JSONL event log and file lock, and an in-memory event log
+pkg/observe/        reads through the ports and records what it reads as events
+pkg/tracker/github/ Tracker on top of gh
 pkg/forge/github/   (planned) Forge on top of gh
 pkg/runtime/claude/ (planned) Runtime for Claude Code background sessions
 pkg/api/            (planned, phase 2) HTTP handlers, OpenAPI spec and client
