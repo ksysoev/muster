@@ -262,6 +262,19 @@ func TestEngine_Run_IdleExit(t *testing.T) {
 			},
 			want: []string{"5: idle until 105", "95: new #1 needs-triage", "105: expired", "110: nothing ready"},
 		},
+		{
+			name: "GitHub comes back after the time ran out", idle: 100,
+			setup: func(w *watched) {
+				w.onBacklog = func(read int) error {
+					if read > 1 && read < 25 {
+						return errors.New("no network")
+					}
+
+					return nil
+				}
+			},
+			want: []string{"5: idle until 105", "105: expired", "125: done"},
+		},
 	}
 
 	for _, tt := range tests {

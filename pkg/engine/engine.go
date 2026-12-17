@@ -497,11 +497,14 @@ func (e *Engine) waitForWork(ctx context.Context, cmd *core.Command) error {
 	return e.record(ctx, core.EventIdleStarted, core.IdleStarted{Until: until})
 }
 
-// observeIdle records when the time to wait for new work has run out.
+// observeIdle records when the time to wait for new work has run out. The last read of the backlog gets its own tries:
+// the failures that were put up with during the wait do not count.
 func (e *Engine) observeIdle(ctx context.Context) error {
 	if !core.IdleOver(&e.state, e.cfg.Clock.Now()) {
 		return nil
 	}
+
+	e.backlogFailures = 0
 
 	return e.record(ctx, core.EventIdleExpired, struct{}{})
 }
