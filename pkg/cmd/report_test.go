@@ -374,7 +374,7 @@ func TestReporter_Waiting(t *testing.T) {
 
 	out.Reset()
 	r.event(observed, &s)
-	assert.Equal(t, "Waiting for you to merge or close #6 → https://x/6 and for #8 → https://x/8 to pass "+
+	assert.Equal(t, "Waiting for you to merge or close #6 → https://x/6 and for #8 → https://x/8 to be merged "+
 		"(Ctrl-C ends the wait, the same command resumes it)\n", out.String())
 }
 

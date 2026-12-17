@@ -404,7 +404,7 @@ func TestRun_Merges(t *testing.T) {
 	var out output
 
 	out.when(t, func() { _ = os.WriteFile(filepath.Join(w.github, "checks-40"), []byte("SUCCESS"), 0o600) },
-		"#7: pull request failed its checks: tests — ", "Waiting for #7 → https://github.com/o/repo/pull/40 to pass (")
+		"#7: pull request failed its checks: tests — ", "Waiting for #7 → https://github.com/o/repo/pull/40 to be merged (")
 	out.when(t, func() { _ = os.WriteFile(filepath.Join(w.github, "queue"), nil, 0o600) }, "#7 merged → ")
 	require.NoError(t, w.muster(t.Context(), &out, "--no-merge=false"))
 

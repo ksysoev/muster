@@ -369,6 +369,28 @@ func TestMerge_Resumed(t *testing.T) {
 		assert.Equal(t, []string{"keep_notes/1"}, s.sees(2*time.Hour, mergedByUser), "the branch is the user's")
 	})
 
+	t.Run("the request may still be under way", func(t *testing.T) {
+		s := merging(t)
+		s.sees(0, nil)
+		s.do(0, EventMergeStarted, MergeStarted{Issue: 1, Head: "abc"})
+		s.do(time.Minute, EventRunResumed, RunResumed{Config: s.state.Run.Config})
+
+		assert.Empty(t, s.sees(time.Minute, nil))
+		assert.Equal(t, MergeAsking, s.state.Workers[1].Merge.State)
+		assert.Equal(t, merge, s.sees(5*time.Minute, nil))
+	})
+
+	t.Run("failed before", func(t *testing.T) {
+		s := merging(t)
+		s.sees(0, nil)
+		s.do(0, EventMergeStarted, MergeStarted{Issue: 1, Head: "abc"})
+		s.do(0, EventMergeFinished, MergeFinished{Issue: 1, State: MergeFailed, Reason: "refused"})
+		s.do(time.Minute, EventRunResumed, RunResumed{Config: s.state.Run.Config})
+
+		assert.Empty(t, s.sees(time.Minute, nil))
+		assert.Equal(t, merge, s.sees(10*time.Minute, nil), "10 minutes after the last request")
+	})
+
 	t.Run("without merging", func(t *testing.T) {
 		s := merging(t)
 		s.sees(0, nil)

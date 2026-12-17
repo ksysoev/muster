@@ -15,6 +15,8 @@ const (
 	// queueGrace is how long a pull request may be missing from GitHub's merge queue before muster takes it that it was
 	// dropped. One that is being merged is missing for a moment.
 	queueGrace = 2 * time.Minute
+	// askLimit is how long a request of a process that ended may still be under way: longer than a merge may take.
+	askLimit = 5 * time.Minute
 )
 
 // MergeState is what became of muster's request to merge a pull request.
@@ -108,9 +110,10 @@ func (w *Worker) gated(o *GateObserved, noMerge bool, now time.Time) Worker {
 
 	switch {
 	case m.State == "" || m.State == MergeDone:
-	case m.State == MergeAsking && !o.Queued:
-		// The process that asked died, and GitHub did not take the request.
+	case m.State == MergeAsking && !o.Queued && now.Sub(m.AskedAt) >= askLimit:
+		// The process that asked died, and GitHub did not take the request. Its gh may still be at it for a while.
 		*m = Merge{}
+	case m.State == MergeAsking && !o.Queued:
 	case o.Queued:
 		// Also a request that seemed to fail, or whose outcome nobody saw.
 		m.State, m.Reason, m.UnqueuedAt = MergeQueued, "", time.Time{}
@@ -124,7 +127,9 @@ func (w *Worker) gated(o *GateObserved, noMerge bool, now time.Time) Worker {
 	switch {
 	case noMerge || o.Queued || next.Gate.Kind != VerdictPass:
 	case m.State == MergeQueued || m.State == MergeDropped:
-	case m.State == MergeFailed && next.Gate.same(&w.Gate) && now.Sub(m.AskedAt) < mergeRetry:
+	case m.State == MergeAsking:
+	case m.State == MergeFailed && (w.Gate.Kind == "" || next.Gate.same(&w.Gate)) && now.Sub(m.AskedAt) < mergeRetry:
+		// A verdict that is the same, also the first one of a run that was resumed, waits.
 	default:
 		m.Wanted = true
 	}

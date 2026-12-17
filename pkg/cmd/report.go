@@ -180,7 +180,7 @@ func (r *reporter) waits(s *core.State) {
 	}
 
 	if len(byMuster) > 0 {
-		parts = append(parts, "for "+strings.Join(byMuster, ", ")+" to pass")
+		parts = append(parts, "for "+strings.Join(byMuster, ", ")+" to be merged")
 	}
 
 	waiting := strings.Join(parts, " and ")
