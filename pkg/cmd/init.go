@@ -43,6 +43,7 @@ func InitCommand(build BuildInfo) *cobra.Command {
 
 	cmd.AddCommand(newVersionCommand(&flags))
 	cmd.AddCommand(newRunCommand(&flags))
+	cmd.AddCommand(newStatusCommand(&flags))
 
 	cmd.PersistentFlags().StringVar(&flags.LogLevel, "log-level", "info", "log level (debug, info, warn, error)")
 	cmd.PersistentFlags().BoolVar(&flags.TextFormat, "log-text", true, "log in text format, otherwise JSON")

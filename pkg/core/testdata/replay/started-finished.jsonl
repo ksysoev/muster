@@ -1,0 +1,2 @@
+{"v":1,"seq":1,"time":"2026-12-17T10:00:00Z","type":"run_started","payload":{"config":{"repo":"ksysoev/muster","parallel":1,"rounds":2,"update_every":15,"idle_exit":30,"permission_mode":"manual","no_merge":true}}}
+{"v":1,"seq":2,"time":"2026-12-17T12:34:56.789Z","type":"run_finished","payload":{"reason":"done"}}

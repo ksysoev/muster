@@ -124,6 +124,19 @@ func flagName(key string) string {
 // Unknown keys in the config file are logged as warnings.
 // It returns an error if the file cannot be read or a setting is invalid.
 func loadRunConfig(configPath string, flagSet *pflag.FlagSet, args []string) (*runConfig, error) {
+	v, err := loadSettings(configPath, flagSet)
+	if err != nil {
+		return nil, err
+	}
+
+	return buildRunConfig(v, args)
+}
+
+// loadSettings returns the settings of the config file at configPath (skipped when empty), overridden by the
+// environment and then by the flags of flagSet that are set. Settings without a flag in flagSet come from the
+// environment and the file only. Unknown keys in the config file are logged as warnings.
+// It returns an error if the file cannot be read.
+func loadSettings(configPath string, flagSet *pflag.FlagSet) (*viper.Viper, error) {
 	v := viper.New()
 
 	if configPath != "" {
@@ -147,7 +160,7 @@ func loadRunConfig(configPath string, flagSet *pflag.FlagSet, args []string) (*r
 		}
 	}
 
-	return buildRunConfig(v, args)
+	return v, nil
 }
 
 // warnUnknownKeys logs a warning for every key that is not a setting of "muster run".

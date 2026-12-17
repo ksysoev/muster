@@ -63,7 +63,14 @@ Each command has a stable ID derived from the state that produced it, for exampl
 - State is an **append-only JSONL event log**, replayed into memory at startup. The `Store` port appends events and streams them back.
 - **One writer** at a time, guarded by a file lock next to the log. A second process fails at startup instead of interleaving writes.
 - **No database and no cgo.** The binary builds with `CGO_ENABLED=0`.
-- Phase 1 keeps the log at `$XDG_STATE_HOME/muster/<repo-slug>[-<milestone-slug>]/events.jsonl`. Running `muster run` again resumes from it.
+- Phase 1 keeps the log at `$XDG_STATE_HOME/muster/<repo-slug>[-<milestone-slug>]-<hash8>/events.jsonl`, with `~/.local/state` when `XDG_STATE_HOME` is unset or not an absolute path. Running `muster run` again resumes from it.
+  - A slug lower-cases the text and turns every run of characters other than `a-z` and `0-9` into one `-`, and is cut to its first 64 bytes (without a trailing `-`) so that long milestone titles still give a valid file name. The repo slug is of `owner/repo`, so `ksysoev/muster` becomes `ksysoev-muster`.
+  - `hash8` is the first 8 hex digits of the SHA-256 of the lower-cased `owner/repo`, a zero byte and the full milestone. Slugs alone collide (`a-b/c` and `a/b-c`, milestones that differ only in punctuation, or long ones that differ only after the cut); the hash keeps every run in its own directory while the name stays readable.
+  - The same repository and milestone always give the same directory. The repository is compared ignoring case, as GitHub does; the milestone is compared exactly, after trimming spaces.
+- **Each line is one event**, a JSON object: `v` (schema version, 1), `seq` (1, 2, 3… without gaps), `time` (RFC 3339 in UTC, from the injected clock), `type` (for example `run_started`) and `payload` (an object whose shape depends on the type). An append writes the whole line in one write and syncs the file before it returns.
+- **Loading is strict.** A line in the middle that is not a valid event, an unexpected sequence number (a gap, a repeat or a step back), or an unknown or missing schema version stops loading with an error that names the line number. The only repair is for a crash during a write: a last line that is not valid JSON, whether or not its newline reached the disk, is ignored with a warning (a last line that is valid JSON but not a valid event is still an error). The writer cuts it off the file, with a warning, when it opens the log, so the next event continues the sequence; a last line that is complete but lacks its newline is kept and gets one.
+- **The lock** is a `flock` on the file `lock` in the run directory, taken without waiting. The holder writes its PID into the file, so a second writer fails at once with a message naming that process. The kernel releases the lock when the process exits, so a crash leaves no stale lock. Readers such as `muster status` never take it. Locking needs a Unix system; on other systems opening a log for writing fails.
+- `muster status [owner/repo] [--milestone]` replays the log and prints the run's repository, scope, start time and whether it is running or finished.
 - Snapshots (to avoid replaying a long log) and other stores can be added later behind the `Store` port, without changing the core.
 
 ## Plugins
@@ -120,8 +127,9 @@ The layout follows the author's Go template (`ksysoev/go-templ`, `http_api`): co
 ```
 cmd/muster/         entry point
 pkg/cmd/            cobra commands, configuration, logging
-pkg/core/           (planned) state, events, commands, Reduce and the ports
-pkg/store/          (planned) JSONL event log and file lock
+pkg/core/           state, events, commands, Reduce and the ports
+pkg/core/replaytest replays event logs against golden files in tests
+pkg/store/          JSONL event log and file lock
 pkg/tracker/github/ (planned) Tracker on top of gh
 pkg/forge/github/   (planned) Forge on top of gh
 pkg/runtime/claude/ (planned) Runtime for Claude Code background sessions
