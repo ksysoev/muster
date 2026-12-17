@@ -113,8 +113,12 @@ type rateLimits struct {
 	} `json:"resources"`
 }
 
-// rateLimitReset returns when the rate limits that are used up are reset, the latest of them, or the zero time when none
-// is used up or it cannot be found out. Its own failure is not looked at again.
+// usedResources are the rate limits of GitHub that the calls of gh in muster count against. The others, such as that of
+// search, do not keep these calls from working.
+var usedResources = []string{"core", "graphql"}
+
+// rateLimitReset returns when the rate limits of usedResources that are used up are reset, the latest of them, or the
+// zero time when none is used up or it cannot be found out. Its own failure is not looked at again.
 func (r ExecRunner) rateLimitReset(ctx context.Context) time.Time {
 	ctx, cancel := context.WithTimeout(ctx, rateLimitTimeout)
 	defer cancel()
@@ -131,8 +135,9 @@ func (r ExecRunner) rateLimitReset(ctx context.Context) time.Time {
 
 	var reset time.Time
 
-	for _, l := range limits.Resources {
-		if at := time.Unix(l.Reset, 0); l.Remaining == 0 && l.Reset > 0 && at.After(reset) {
+	for _, name := range usedResources {
+		l, ok := limits.Resources[name]
+		if at := time.Unix(l.Reset, 0); ok && l.Remaining == 0 && l.Reset > 0 && at.After(reset) {
 			reset = at
 		}
 	}

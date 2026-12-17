@@ -50,6 +50,10 @@ type Runtime interface {
 	// returned next to the observations that could be made. The error wraps ErrWorkersUnreadable when no worker's state
 	// could be read, and not only that of some.
 	ObserveWorkers(ctx context.Context, workers []Worker) ([]Observation, error)
+	// ReadResults reports the result of each worker that wrote one, without listing the sessions, so that a result is
+	// not held back while the list cannot be read. Workers whose result cannot be read are left out, and then an error
+	// is returned next to the results that could be read.
+	ReadResults(ctx context.Context, workers []Worker) ([]WorkerFinished, error)
 	// KeepNotes copies the notes of a finished worker to a place that outlives the worker and reports what became of
 	// them. It returns an error when the notes are not safe there, also because the worker still works and may write
 	// more; the worker must not be removed then. Canceling ctx ends the wait for the worker. It is safe to repeat, also once the worker is gone, and never deletes notes of an earlier worker for the same issue.

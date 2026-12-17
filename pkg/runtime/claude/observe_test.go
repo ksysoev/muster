@@ -249,6 +249,24 @@ func TestRuntime_ObserveWorkers_Result(t *testing.T) {
 	}
 }
 
+// ReadResults reads the notes alone: it never lists the sessions, so it works while claude agents does not.
+func TestRuntime_ReadResults(t *testing.T) {
+	workers := []core.Worker{
+		{Issue: 7, ID: "aaaa0001", Phase: core.PhaseWorking}, {Issue: 8, ID: "aaaa0008", Phase: core.PhaseWorking},
+	}
+
+	r, _ := newTestRuntime(t)
+	writeFile(t, "status: pr-open https://github.com/o/r/pull/9 ci=green\nfollow-ups: -\n",
+		r.configDir, "jobs", "aaaa0001", "tmp", "implement-issue", "7", "result.md")
+
+	results, err := r.ReadResults(t.Context(), workers)
+
+	require.NoError(t, err)
+	assert.Equal(t, []core.WorkerFinished{
+		{Issue: 7, ID: "aaaa0001", Status: core.ResultPROpen, PRURL: "https://github.com/o/r/pull/9", CI: "green"},
+	}, results)
+}
+
 func TestRuntime_result(t *testing.T) {
 	tests := []struct {
 		files map[string]string

@@ -27,6 +27,8 @@ type scene struct {
 	looks []look
 	// backlogErr, when set, is what the read of the backlog with this number, from 1, fails with, nil for none.
 	backlogErr func(read int) error
+	// results, when set, are the results that a read of the notes alone finds.
+	results func() []core.WorkerFinished
 	// backlogs are the reads of the backlog; the last one stays.
 	backlogs [][]core.TaskObserved
 	// readAt are the times of the reads of the backlog.
@@ -118,6 +120,15 @@ func (s *scene) ObserveWorkers(context.Context, []core.Worker) ([]core.Observati
 	l.seen.Issue, l.seen.ID = 7, testID
 
 	return []core.Observation{{Observed: l.seen}}, nil
+}
+
+// ReadResults reads the result that results tells, none when it is nil.
+func (s *scene) ReadResults(context.Context, []core.Worker) ([]core.WorkerFinished, error) {
+	if s.results == nil {
+		return nil, nil
+	}
+
+	return s.results(), nil
 }
 
 func (*scene) KeepNotes(context.Context, core.KeepNotes) (core.NotesKept, error) {

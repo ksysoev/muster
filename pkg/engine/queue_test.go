@@ -137,6 +137,11 @@ func (w *world) FindWorker(_ context.Context, cmd core.FindWorker) (core.WorkerR
 	return core.WorkerRef{ID: "id-" + strconv.Itoa(cmd.Issue)}, ok, err
 }
 
+// ReadResults finds no result: in the world a result is found by a look at the workers.
+func (*world) ReadResults(context.Context, []core.Worker) ([]core.WorkerFinished, error) {
+	return nil, nil
+}
+
 func (w *world) ObserveWorkers(_ context.Context, workers []core.Worker) ([]core.Observation, error) {
 	w.observedAt = append(w.observedAt, time.Now())
 

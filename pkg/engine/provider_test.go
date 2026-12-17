@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
@@ -592,4 +595,108 @@ func TestListFailure(t *testing.T) {
 			assert.Equal(t, tt.want, listFailure(tt.err))
 		})
 	}
+}
+
+// engineWith returns an engine on runtime and forge whose run has workers, at startTime on a clock that does not move.
+func engineWith(t *testing.T, runtime core.Runtime, forge core.Forge, workers ...core.Worker) (*Engine, core.Store) {
+	t.Helper()
+
+	clock := &manualClock{now: startTime}
+	log := store.NewMemory(clock)
+	e := New(Config{Store: log, Clock: clock, Runtime: runtime, Forge: forge, PollInterval: 30 * time.Second})
+	e.state.Run.Config = testConfig()
+	e.state.Workers = make(map[int]core.Worker)
+
+	for i := range workers {
+		e.state.Workers[workers[i].Issue] = workers[i]
+	}
+
+	return e, log
+}
+
+// A streak of a call that is no longer made ends: claude agents is called once to find out whether it works again, and
+// gh pull requests, when no pull request waits any more, has nothing to fail.
+func TestEngine_StreakWithoutCall(t *testing.T) {
+	done := core.Worker{Issue: 7, ID: testID, Phase: core.PhaseFinished, Result: &core.WorkerFinished{Issue: 7, Status: core.ResultStopped}}
+
+	tests := []struct {
+		look     func(e *Engine, ctx context.Context) error
+		setup    func(r *core.MockRuntime)
+		name     string
+		call     string
+		provider core.Provider
+	}{
+		{
+			name: "claude agents", provider: core.ProviderClaude, call: core.CallAgents,
+			setup: func(r *core.MockRuntime) {
+				r.EXPECT().ObserveWorkers(mock.Anything, []core.Worker(nil)).Return(nil, nil).Once()
+			},
+			look: (*Engine).observeAgents,
+		},
+		{
+			name: "gh pull requests", provider: core.ProviderGitHub, call: core.CallPullRequests,
+			setup: func(*core.MockRuntime) {},
+			look:  (*Engine).observePullRequests,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			runtime := core.NewMockRuntime(t)
+			tt.setup(runtime)
+
+			e, log := engineWith(t, runtime, core.NewMockForge(t), done)
+			require.NoError(t, e.degraded(t.Context(), tt.provider, tt.call, startTime.Add(-time.Hour), errors.New("no network")))
+
+			require.NoError(t, tt.look(e, t.Context()))
+			assert.Equal(t, []core.EventType{core.EventProviderDegraded, core.EventProviderRecovered}, types(t, log))
+			assert.Empty(t, e.state.Degraded)
+		})
+	}
+}
+
+// While claude agents is not made again yet, the results that workers wrote are still read and recorded.
+func TestEngine_ResultsWhileAgentsDegraded(t *testing.T) {
+	working := core.Worker{Issue: 7, ID: testID, Name: "issue-7", Worktree: "issue-7", Phase: core.PhaseWorking, RequestedAt: startTime}
+	result := core.WorkerFinished{Issue: 7, ID: testID, Status: core.ResultStopped, Reason: "enough"}
+
+	runtime := core.NewMockRuntime(t)
+	runtime.EXPECT().ReadResults(mock.Anything, []core.Worker{working}).Return([]core.WorkerFinished{result}, nil).Once()
+
+	e, log := engineWith(t, runtime, nil, working)
+	require.NoError(t, e.degraded(t.Context(), core.ProviderClaude, core.CallAgents, startTime, errors.New("no login")))
+	require.False(t, e.due(core.CallAgents, startTime))
+
+	require.NoError(t, e.observeAgents(t.Context()))
+	assert.Equal(t, []core.EventType{core.EventProviderDegraded, core.EventWorkerFinished}, types(t, log))
+	assert.Equal(t, core.PhaseFinished, e.state.Workers[7].Phase)
+	assert.Contains(t, e.state.Degraded, core.CallAgents, "the list is not read, so the call is still failing")
+}
+
+// A start look that keeps failing while the sessions can be listed for the other workers is logged once.
+func TestEngine_StartLookFailsWhileListWorks(t *testing.T) {
+	var logs bytes.Buffer
+
+	prev := slog.Default()
+
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+
+	starting := core.Worker{Issue: 7, Name: "issue-7", Worktree: "issue-7", Phase: core.PhaseStarting, RequestedAt: startTime}
+	working := core.Worker{Issue: 8, ID: testID, Name: "issue-8", Worktree: "issue-8", Phase: core.PhaseWorking, RequestedAt: startTime}
+
+	runtime := core.NewMockRuntime(t)
+	runtime.EXPECT().FindWorker(mock.Anything, mock.Anything).Return(core.WorkerRef{}, false, errors.New("no transcript")).Times(2)
+	runtime.EXPECT().ObserveWorkers(mock.Anything, []core.Worker{working}).Return(nil, nil).Times(2)
+
+	e, log := engineWith(t, runtime, nil, starting, working)
+
+	for range 2 {
+		require.NoError(t, e.observeAgents(t.Context()))
+	}
+
+	assert.Equal(t, core.PhaseStarting, e.state.Workers[7].Phase)
+	assert.Empty(t, types(t, log), "the list worked")
+	assert.Equal(t, 1, strings.Count(logs.String(), "Looking for a session again later"), logs.String())
+	assert.Contains(t, logs.String(), "issue=7")
 }

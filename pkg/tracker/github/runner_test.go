@@ -152,6 +152,16 @@ func TestExecRunner_RateLimited(t *testing.T) {
 			name: "nothing used up", stderr: "API rate limit exceeded", limits: `{"resources":{"core":{"remaining":3,"reset":1800000000}}}`,
 			limited: true, wantCalls: 2,
 		},
+		{
+			name: "only other limits used up", stderr: "API rate limit exceeded",
+			limits:  `{"resources":{"core":{"remaining":3,"reset":1800000000},"search":{"remaining":0,"reset":1900000000}}}`,
+			limited: true, wantCalls: 2,
+		},
+		{
+			name: "a later reset of another limit", stderr: "API rate limit exceeded",
+			limits:  `{"resources":{"core":{"remaining":0,"reset":1800000000},"code_search":{"remaining":0,"reset":1900000000}}}`,
+			limited: true, wantReset: time.Unix(1800000000, 0), wantCalls: 2,
+		},
 		{name: "reset not readable", stderr: "API rate limit exceeded", limits: "not json", limited: true, wantCalls: 2},
 		// The lookup fails as the call did, and is not looked at again.
 		{name: "lookup rate limited too", stderr: "API rate limit exceeded", limited: true, wantCalls: 2},

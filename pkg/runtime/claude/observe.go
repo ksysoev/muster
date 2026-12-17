@@ -59,6 +59,27 @@ func (r *Runtime) ObserveWorkers(ctx context.Context, workers []core.Worker) ([]
 	return obs, errors.Join(errs...)
 }
 
+// ReadResults reports the result of every worker that wrote one. It reads only the notes, never the list of sessions.
+func (r *Runtime) ReadResults(_ context.Context, workers []core.Worker) ([]core.WorkerFinished, error) {
+	var (
+		results []core.WorkerFinished
+		errs    []error
+	)
+
+	for i := range workers {
+		result, err := r.result(&workers[i])
+
+		switch {
+		case err != nil:
+			errs = append(errs, err)
+		case result != nil:
+			results = append(results, *result)
+		}
+	}
+
+	return results, errors.Join(errs...)
+}
+
 // observe returns the state of w, which has no result, from its row in agents and its last message.
 func (r *Runtime) observe(w *core.Worker, agents []agent) (core.WorkerObserved, error) {
 	o := core.WorkerObserved{Issue: w.Issue, ID: w.ID}
