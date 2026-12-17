@@ -27,7 +27,7 @@ type billingSource interface {
 type billingCheck struct {
 	now    time.Time
 	source billingSource
-	// in is where the answer is read from.
+	// in is where the answer is read from, nil when the user cannot be asked.
 	in io.Reader
 	// out gets the warnings and the question.
 	out io.Writer
@@ -85,6 +85,10 @@ func (b *billingCheck) warn(format string, args ...any) {
 func (b *billingCheck) confirm(ctx context.Context) error {
 	if b.yes {
 		return nil
+	}
+
+	if b.in == nil {
+		return errors.New("a worker would bill an API key, and you cannot be asked as standard input is in use: pass --yes to accept that")
 	}
 
 	_, _ = fmt.Fprint(b.out, "Continue? [y/N] ")

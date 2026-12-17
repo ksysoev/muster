@@ -220,6 +220,7 @@
       "3": {
         "requested_at": "2026-12-17T10:12:00Z",
         "started_at": "2026-12-17T10:13:00Z",
+        "since": "2026-12-17T10:17:00Z",
         "id": "aaaa0003",
         "name": "muster-3",
         "worktree": "issue-3",

@@ -21,7 +21,7 @@ func TestInitCommand(t *testing.T) {
 		names = append(names, c.Name())
 	}
 
-	assert.ElementsMatch(t, []string{"version", "run", "status", "plan"}, names)
+	assert.ElementsMatch(t, []string{"version", "run", "status", "plan", "answer"}, names)
 
 	assert.Equal(t, "info", cmd.PersistentFlags().Lookup("log-level").DefValue)
 	assert.Equal(t, "true", cmd.PersistentFlags().Lookup("log-text").DefValue)

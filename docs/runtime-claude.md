@@ -21,7 +21,7 @@ Findings that follow from this:
 - A session that finished its turn is not "idle and free". Its process stays alive and its row keeps a `pid` (observed for more than 20 minutes: pid 2638 was still the `claude bg-spare` process). While the row has a `pid`, `--resume` makes a copy. Sessions that finished days ago (rows with no `pid`) are the ones that resume under their own id. What clears the `pid` by itself was not found; `claude stop <id>` clears it at once.
 - `claude stop <id>` keeps the conversation and the worktree (`worktree kept at ...`) and prints `stopped <id>`. A `done` row stays `done`; a blocked or working row becomes `state: stopped`.
 - The copy is harmful: it works in the main checkout, not the worktree, and the original keeps its own transcript. muster must never `--resume` a row that still has a `pid`.
-- The woken session keeps its saved options (`--name`, `--permission-mode`, `--model`). Options given on the resume command were not needed.
+- The woken session keeps its saved options (`--name`, `--permission-mode`, `--model`). Options given on the resume command were not needed. `--append-system-prompt` is saved too, though claude does not name it: `respawnFlags` in the `state.json` of a real job (2.1.348) holds `--name`, `--permission-mode`, `--append-system-prompt` and `--model`.
 - `claude --bg --resume <id>` takes the `sessionId` (full UUID). Output ends with `backgrounded · <id> · <name>`; `claude agents --json` lists the session under the same short `id` as before.
 - Not tried, to save plan quota: resuming a session that was stopped while it was blocked on a permission prompt, or while it was working. In both cases the transcript ends with a tool call that has no result. A runtime that sends a message to a stopped, blocked worker has to verify that on first use.
 
@@ -36,6 +36,12 @@ Rules for the runtime:
 3. After the resume, read `claude agents --json --all` and confirm that the same `id` is back with the same `cwd` (the worktree). Record the delivery as an event only then.
 
 **Fallback** (the delivery is refused, the copy was started, or the CLI behaves differently from 2.1.337): an attention item with the message text and the command `claude attach <id>`, as the issue says. The user pastes the text there.
+
+### What the runtime does
+
+`SendMessage` (`pkg/runtime/claude/send.go`) follows these rules. It refuses a session whose `cwd` is neither the checkout nor the worktree of the worker, before it stops anything. It also checks that the last message is still the question that the user answered, resumes a row only once it has no `pid`, and waits up to 30 seconds for the row to be back with a `pid` in the worktree or a directory below it. Up to a failed `claude stop` nothing is sent, and the error says so (`core.ErrNotSent`): the question can be answered again. From the resume on, the answer may have arrived. That confirmation decides, not the text claude printed, also when claude did not answer in time. Only when claude exits with an error must its output say `woke session <id>` as well, since the user may have attached to the session. The message begins with `The user's answer to your question:`, so that an answer is never read as a flag or a slash command.
+
+A delivery that fails during or after `claude stop` leaves a session that may be `stopped`. While its question has an answer that did not arrive or was not sent, the runtime still reports it as blocked on the question and not as ended: `claude attach <id>` wakes it. A session that the user stops by hand then looks the same, so the worker keeps its slot until its session is removed: `claude rm <id>` gives it up.
 
 ## 2. What `claude agents --json --all` reports
 
@@ -82,7 +88,7 @@ Each background session has `~/.claude/jobs/<id>/state.json` (and `timeline.json
 - **Pending permission prompt.** The transcript ends with an assistant `tool_use` entry (`name`, `input.command`) that has no matching `tool_result` yet. The prompt itself (the options "Yes / Yes, and don't ask again / ... / No") is not in the transcript. The command is enough for an attention item; the agents row's `waitingFor: permission prompt` says that it is a permission and not an ordinary running tool. Fixture: `transcript/permission.jsonl`.
 - **`claude logs <id>`.** The tail of the session's terminal output as a raw redraw stream (cursor moves and colors, not clean text). For a permission prompt it shows the prompt text. It is only available for sessions that are not removed or stopped. `pending.sh` strips the escape sequences with a perl filter; the runtime has to do the same if it shows this text. Fixtures: `logs/permission.txt`, `logs/question-done.txt`.
 
-The order the runtime uses for the text of an attention item: the last assistant text of the transcript for a question; the `tool_use` command of the transcript (or `needs` of `state.json`) for a permission; the cleaned `claude logs` tail only when neither has text.
+What the runtime uses for the text of an attention item: the last assistant text of the transcript, from `QUESTION:` on, for a question. For a permission or a dialog it is `needs` of `state.json`, as that also names the prompt of a subagent, which the main transcript does not have; without that file, the pending `tool_use` of the transcript in the same words (`approve Bash: <command>`), unless that call runs a subagent. While the file is there and has no `needs` yet, only a pending `Bash` call is described, as the words are the same then. When neither says anything the item says only that the worker waits. `claude logs` is not used: it is a redraw stream, and what can be cleaned from it changes from one look to the next, while the text is what tells one prompt from another.
 
 ## 4. Where a worker may write notes
 

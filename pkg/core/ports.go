@@ -47,7 +47,8 @@ type Runtime interface {
 	// none and none will come, and an error when that is not known. It never starts anything.
 	FindWorker(ctx context.Context, cmd FindWorker) (WorkerRef, bool, error)
 	// ObserveWorkers reports on each worker. Workers whose state cannot be read are left out, and then an error is
-	// returned next to the observations that could be made.
+	// returned next to the observations that could be made. The error wraps ErrWorkersUnreadable when no worker's state
+	// could be read, and not only that of some.
 	ObserveWorkers(ctx context.Context, workers []Worker) ([]Observation, error)
 	// KeepNotes copies the notes of a finished worker to a place that outlives the worker and reports what became of
 	// them. It returns an error when the notes are not safe there, also because the worker still works and may write
@@ -56,6 +57,17 @@ type Runtime interface {
 	// RemoveWorker removes the session and the worktree of a finished worker. It returns nil when both are gone, also
 	// when they were before, and an error when either is left. It never discards work that exists only in the worktree.
 	RemoveWorker(ctx context.Context, cmd RemoveWorker) error
+	// SendMessage sends the user's answer to a worker that ended its turn with a question. It returns nil only when the
+	// worker surely got it. Otherwise it returns an error, and the answer may or may not have arrived, unless the error
+	// wraps ErrNotSent. A worker that does anything else, above all one that waits for a permission or in a dialog, is
+	// sent nothing and is left as it is.
+	SendMessage(ctx context.Context, cmd SendMessage) error
+}
+
+// AnswerBox holds the answers that "muster answer" hands to a run in another process.
+type AnswerBox interface {
+	// Take returns the requests that wait, oldest first, and removes them, so that each is returned once.
+	Take(ctx context.Context) ([]AnswerRequest, error)
 }
 
 // Forge reads pull requests. It reports facts; what follows from them is decided by Reduce.
@@ -68,6 +80,13 @@ type Forge interface {
 
 // ErrStartUnknown is wrapped by the error of Runtime.StartWorker when a session may or may not have been started.
 var ErrStartUnknown = errors.New("cannot tell whether the worker was started")
+
+// ErrNotSent is wrapped by the error of Runtime.SendMessage when nothing was sent, so that the answer can be given again.
+// The worker's session may be stopped.
+var ErrNotSent = errors.New("nothing was sent to the worker")
+
+// ErrWorkersUnreadable is wrapped by the error of Runtime.ObserveWorkers when the state of no worker can be read.
+var ErrWorkersUnreadable = errors.New("cannot read the workers' states")
 
 // ErrNoPullRequest is wrapped by the error of Forge.PullRequestState when there is no pull request to ask about. Trying
 // again does not help.

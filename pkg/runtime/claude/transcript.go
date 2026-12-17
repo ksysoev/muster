@@ -19,7 +19,7 @@ import (
 const tailSize = 1 << 20
 
 // questionPattern matches the line a worker's question starts with, also as a heading or in bold.
-var questionPattern = regexp.MustCompile(`(?m)^[ \t#*_]*QUESTION:`)
+var questionPattern = regexp.MustCompile(`(?m)^[ \t#*_]*QUESTION:[ \t*_]*`)
 
 // message is the last thing a session wrote. The zero message is a session that wrote nothing yet.
 type message struct {
@@ -27,11 +27,29 @@ type message struct {
 	Time time.Time
 	// Text holds the text blocks of the message, without its tool calls.
 	Text string
+	// Tool is the last tool call of the message, the zero value when it has none.
+	Tool toolCall
+}
+
+// toolCall is a tool call of a session.
+type toolCall struct {
+	Name  string
+	Input json.RawMessage
 }
 
 // isQuestion reports whether the message asks the user something in the way workerNote demands.
 func (m *message) isQuestion() bool {
 	return questionPattern.MatchString(m.Text)
+}
+
+// question returns what the message asks: everything after the marker.
+func (m *message) question() string {
+	at := questionPattern.FindStringIndex(m.Text)
+	if at == nil {
+		return ""
+	}
+
+	return strings.TrimSpace(m.Text[at[1]:])
 }
 
 // lastMessage returns the last message of the session, ignoring those of its subagents. A missing transcript gives
@@ -123,8 +141,10 @@ func parseMessage(line []byte) (message, bool) {
 		Type      string    `json:"type"`
 		Message   struct {
 			Content []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
+				Type  string          `json:"type"`
+				Text  string          `json:"text"`
+				Name  string          `json:"name"`
+				Input json.RawMessage `json:"input"`
 			} `json:"content"`
 		} `json:"message"`
 		IsSidechain bool `json:"isSidechain"`
@@ -134,13 +154,19 @@ func parseMessage(line []byte) (message, bool) {
 		return message{}, false
 	}
 
-	var texts []string
+	var (
+		texts []string
+		tool  toolCall
+	)
 
 	for _, block := range entry.Message.Content {
-		if block.Type == "text" {
+		switch block.Type {
+		case "text":
 			texts = append(texts, block.Text)
+		case "tool_use":
+			tool = toolCall{Name: block.Name, Input: block.Input}
 		}
 	}
 
-	return message{Time: entry.Timestamp, Text: strings.Join(texts, "\n")}, true
+	return message{Time: entry.Timestamp, Text: strings.Join(texts, "\n"), Tool: tool}, true
 }

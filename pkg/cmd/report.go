@@ -12,9 +12,11 @@ import (
 	"github.com/ksysoev/muster/pkg/core"
 )
 
-// reporter tells the user what happens in a run, one line per event.
+// reporter tells the user what happens in a run, one line per event, and notifies them of what needs them.
 type reporter struct {
 	w io.Writer
+	// notifier gets the line of every item that opens. It may be nil.
+	notifier *notifier
 	// waiting are the pull requests the user was last told about waiting for.
 	waiting string
 }
@@ -60,7 +62,46 @@ func (r *reporter) event(e core.Event, s *core.State) { //nolint:gocritic // hug
 		if err := r.cleanup(&e, s); err != nil {
 			slog.Warn("Event not shown", slog.String("type", string(e.Type)), slog.Any("error", err))
 		}
+	case core.EventAttentionOpened:
+		for i := range s.Attention {
+			if s.Attention[i].ID == e.Seq {
+				text := attentionText(&s.Attention[i], s)
+				r.line("%s", text)
+				r.notifier.notify(text)
+			}
+		}
+	case core.EventAnswerGiven, core.EventAnswerDelivered, core.EventAnswerFailed, core.EventAnswerRefused:
+		r.answer(&e, s)
 	default:
+	}
+}
+
+// answer prints how the user's answer to a worker went, where s is the state after e.
+func (r *reporter) answer(e *core.Event, s *core.State) {
+	// The payloads of these events have fields of the same names.
+	var p core.AnswerFailed
+	if err := json.Unmarshal(e.Payload, &p); err != nil {
+		slog.Warn("Event not shown", slog.String("type", string(e.Type)), slog.Any("error", err))
+
+		return
+	}
+
+	switch e.Type {
+	case core.EventAnswerGiven:
+		r.line("#%d: sending your answer to worker %s", p.Issue, p.ID)
+	case core.EventAnswerDelivered:
+		r.line("#%d: your answer reached worker %s", p.Issue, p.ID)
+	case core.EventAnswerFailed:
+		if p.NotSent {
+			r.line("#%d: %s. Once that is fixed: %s", p.Issue, p.Reason, answerCommand(p.Issue, s))
+
+			return
+		}
+
+		r.line("#%d: your answer was not delivered (%s), paste it yourself: claude attach %s, or give the worker up: claude rm %s",
+			p.Issue, p.Reason, p.ID, p.ID)
+	default:
+		r.line("#%d: answer refused: %s", p.Issue, p.Reason)
 	}
 }
 
@@ -126,7 +167,8 @@ func leftText(s *core.State) string {
 	return ". Left: " + strings.Join(parts, "; ")
 }
 
-// resumed prints that an earlier run goes on and which workers it still has.
+// resumed prints that an earlier run goes on, which workers it still has and what still needs the user. Nobody is
+// notified again.
 func (r *reporter) resumed(s *core.State) {
 	r.line("Resuming the run started at %s", formatTime(s.Run.StartedAt))
 
@@ -139,15 +181,19 @@ func (r *reporter) resumed(s *core.State) {
 		if w.Active() && w.ID != "" {
 			r.line("#%d already has session %s (%s), look in with: claude attach %s", w.Issue, w.Name, w.ID, w.ID)
 
-			// Only changes are events, so a worker that waits already would not be mentioned again.
-			if w.Phase == core.PhaseBlocked || w.Phase == core.PhaseIdle {
+			// Only changes are events, so a worker that is idle already would not be mentioned again.
+			if w.Phase == core.PhaseIdle {
 				r.worker(&w)
 			}
 		}
 	}
+
+	for i := range s.Attention {
+		r.line("%s", attentionText(&s.Attention[i], s))
+	}
 }
 
-// worker prints where w is now.
+// worker prints where w is now. What a blocked worker needs is an attention item, with a line of its own.
 func (r *reporter) worker(w *core.Worker) {
 	switch w.Phase {
 	case core.PhaseStarting:
@@ -167,8 +213,6 @@ func (r *reporter) worker(w *core.Worker) {
 		r.line("#%d working", w.Issue)
 	case core.PhaseIdle:
 		r.line("#%d idle with no result yet, it may wait for a background job or for you: claude attach %s", w.Issue, w.ID)
-	case core.PhaseBlocked:
-		r.line("#%d %s: claude attach %s", w.Issue, blockedText(w.BlockedOn), w.ID)
 	case core.PhaseEnded:
 		if w.EndState == core.EndGone {
 			r.line("#%d ended without a result (%s)", w.Issue, w.EndState)
@@ -259,18 +303,6 @@ func (r *reporter) cleanup(e *core.Event, s *core.State) error {
 	}
 
 	return nil
-}
-
-// blockedText says what a blocked worker needs.
-func blockedText(on core.BlockedOn) string {
-	switch on {
-	case core.BlockedOnPermission:
-		return "needs a permission"
-	case core.BlockedOnQuestion:
-		return "asks a question"
-	default:
-		return "waits in a dialog"
-	}
 }
 
 // line prints one line. Much of it comes from the workers, so it is cleaned.

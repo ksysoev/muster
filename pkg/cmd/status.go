@@ -25,7 +25,8 @@ func newStatusCommand(flags *cmdFlags) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "status [owner/repo|URL]",
 		Short: "Show the state of a run",
-		Long: "Show the state of a run: its repository, its scope, when it started and whether it is still running.\n\n" +
+		Long: "Show the state of a run: its repository, its scope, when it started, whether it is still running and what\n" +
+			"needs you, each with its age and what to do.\n\n" +
 			"The repository is given as owner/repo or a GitHub URL. Without one, the origin remote of the current\n" +
 			"directory is used. A run is identified by its repository and milestone; the milestone is read like\n" +
 			"\"muster run\" reads it: --milestone, then MUSTER_MILESTONE, then the config file.\n" +
@@ -87,7 +88,7 @@ func runStatus(ctx context.Context, w io.Writer, titler milestoneTitler, configP
 			slog.String("milestone", key.Milestone), slog.Any("error", keyErr))
 	}
 
-	printStatus(w, key.Repo, key.Milestone, &view)
+	printStatus(w, key.Repo, key.Milestone, &view, systemClock{}.Now())
 
 	return nil
 }
@@ -109,13 +110,15 @@ const (
 type runView struct {
 	// lastEvent is the time of the last event, zero for an empty log.
 	lastEvent time.Time
-	run       core.Run
-	// writer is only set for a run that is started and not finished.
+	// state is the state after the last event.
+	state core.State
+	// writer is only set for a run that is started and either not finished or with an answer that is being sent.
 	writer writerState
 }
 
 // readRun replays the event log in the run directory dir and, for a run that has not finished, asks inUse whether a
-// process still works on it. A lock that cannot be checked is logged and leaves the writer unknown.
+// process still works on it. It also asks for a finished run with an answer on its way, which "muster answer" may be
+// sending. A lock that cannot be checked is logged and leaves the writer unknown.
 func readRun(dir string, inUse func(dir string) (bool, error)) (runView, error) {
 	seen := -1
 
@@ -130,12 +133,12 @@ func readRun(dir string, inUse func(dir string) (bool, error)) (runView, error) 
 			return runView{}, fmt.Errorf("failed to replay the run's event log: %w", err)
 		}
 
-		view := runView{run: state.Run}
+		view := runView{state: state}
 		if len(events) > 0 {
 			view.lastEvent = events[len(events)-1].Time
 		}
 
-		if !view.run.Started || view.run.Finished {
+		if !state.Run.Started || (state.Run.Finished && !isSending(&state)) {
 			return view, nil
 		}
 
@@ -162,6 +165,17 @@ func readRun(dir string, inUse func(dir string) (bool, error)) (runView, error) 
 		// log that did not grow was left behind.
 		seen = len(events)
 	}
+}
+
+// isSending reports whether the log of s leaves open what became of an answer.
+func isSending(s *core.State) bool {
+	for issue := range s.Workers {
+		if w := s.Workers[issue]; w.Active() && w.Answer.Sending() {
+			return true
+		}
+	}
+
+	return false
 }
 
 // resolveRepo returns the repository named by args or, without one, the GitHub repository of the origin remote of
@@ -271,9 +285,10 @@ func replay(events []core.Event) (core.State, error) {
 }
 
 // printStatus writes the header of view, the run of repo and milestone, to w, or says there is no run yet.
-// A started run shows the repository as recorded in its configuration, falling back to repo.
-func printStatus(w io.Writer, repo, milestone string, view *runView) {
-	run := &view.run
+// A started run shows the repository as recorded in its configuration, falling back to repo, and below the header what
+// needs the user, with its age at the time now.
+func printStatus(w io.Writer, repo, milestone string, view *runView, now time.Time) {
+	run := &view.state.Run
 
 	scope := "all open issues"
 	if milestone != "" {
@@ -299,14 +314,35 @@ func printStatus(w io.Writer, repo, milestone string, view *runView) {
 	_, _ = fmt.Fprintf(w, "scope: %s\n", scope)
 	_, _ = fmt.Fprintf(w, "started: %s\n", formatTime(run.StartedAt))
 	_, _ = fmt.Fprintf(w, "status: %s\n", statusText(view))
+
+	items := view.state.Attention
+	if len(items) == 0 {
+		_, _ = fmt.Fprintln(w, "attention: none")
+
+		return
+	}
+
+	_, _ = fmt.Fprintf(w, "attention: %d\n", len(items))
+
+	for i := range items {
+		text := attentionText(&items[i], &view.state)
+
+		// Without a process nobody knows whether the answer arrived.
+		worker := view.state.Workers[items[i].Issue]
+		if items[i].Kind == core.AttentionQuestion && worker.Answer.Sending() && view.writer == writerAlive {
+			text = sendingText(&items[i])
+		}
+
+		_, _ = fmt.Fprintf(w, "  %s  %s\n", ageText(now.Sub(items[i].OpenedAt)), text)
+	}
 }
 
 // statusText says whether the started run of view is running, finished, or left behind by a process that died.
 func statusText(view *runView) string {
-	if view.run.Finished {
-		status := "finished at " + formatTime(view.run.FinishedAt)
-		if view.run.FinishReason != "" {
-			status += " (" + view.run.FinishReason + ")"
+	if view.state.Run.Finished {
+		status := "finished at " + formatTime(view.state.Run.FinishedAt)
+		if view.state.Run.FinishReason != "" {
+			status += " (" + view.state.Run.FinishReason + ")"
 		}
 
 		return status

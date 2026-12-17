@@ -32,6 +32,8 @@ func commands(s *State, e *Event) ([]Command, error) {
 		return decide(s)
 	case EventWorkerFinished, EventPullRequestObserved, EventNotesKept, EventWorkerRemoved, EventWorkerRemoveFailed:
 		return cleanUpNext(s, e)
+	case EventAnswerGiven:
+		return sendAnswer(s, e)
 	default:
 		return nil, nil
 	}

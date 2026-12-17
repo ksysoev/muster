@@ -136,6 +136,7 @@
         "requested_at": "2026-12-17T10:06:00Z",
         "started_at": "2026-12-17T10:07:00Z",
         "merged_at": "2026-12-17T10:19:00Z",
+        "since": "2026-12-17T10:08:00Z",
         "result": {
           "id": "aaaa0007",
           "status": "pr_open",

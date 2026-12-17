@@ -26,7 +26,7 @@ muster plan [owner/repo] [--milestone <title or number>] [--parallel <1-5>]
 muster run --no-merge [owner/repo] [--milestone <title or number>] [--parallel <1-5>] [--rounds <n>] [--permission-mode <mode>] [--yes]
 ```
 
-`muster run`, started in a local clone of the repository, works through the queue: it starts a Claude Code worker on each ready issue, in the order `muster plan` shows, with at most `--parallel` at once (1 by default). A worker is a background session named `<repo>-<n>` that runs `/implement-issue` in the worktree `.claude/worktrees/issue-<n>`. muster watches the workers, says when one needs a permission or asks a question (`claude attach <id>` opens the session; muster answers nothing itself) and prints each one's pull request, as `#n → <url>`, or the reason there is none.
+`muster run`, started in a local clone of the repository, works through the queue: it starts a Claude Code worker on each ready issue, in the order `muster plan` shows, with at most `--parallel` at once (1 by default). A worker is a background session named `<repo>-<n>` that runs `/implement-issue` in the worktree `.claude/worktrees/issue-<n>`. muster watches the workers, tells you what [needs you](#what-needs-you) and prints each one's pull request, as `#n → <url>`, or the reason there is none.
 
 The pull requests stay open for you to merge. A worker whose pull request is open takes up no slot, so the next issue starts. muster looks at the open pull requests every minute. It reads the backlog again every 5 minutes, after each worker's end and after each merge, so an issue starts once all its blockers are closed.
 
@@ -41,13 +41,45 @@ When the pull request is open, muster cleans up: it copies the worker's notes (`
 - Ctrl-C stops muster only; the workers keep going. The same command resumes the run from its event log: it watches the workers that still run, reports those whose session is gone, and checks the open pull requests.
 - An issue that had a worker is never started again in the same run log, whatever came out of it. A worktree left from an earlier run is reported and not touched, and the next ready issue is taken.
 
-Not there yet: merging pull requests (so `--no-merge` is required), waiting for new work and notifications. `muster run --help` describes every option; the settings for what is missing are accepted and have no effect.
+Not there yet: merging pull requests (so `--no-merge` is required) and waiting for new work. `muster run --help` describes every option; the settings for what is missing are accepted and have no effect.
 
 ```sh
 muster status [owner/repo] [--milestone <title or number>]
 ```
 
 `muster status` shows the state of a run: its repository, its scope, when it started and whether it is still running. A run whose process was killed before it could finish is shown as `stopped without finishing`; `muster run` resumes it. Without a repository it uses the origin remote of the current directory. A milestone given by number is looked up through `gh`, so its number and its title show the same run; its title works offline.
+
+Below that, `muster status` lists what needs you now, with its age and what to do:
+
+```
+attention: 2
+  1h05m  #20 needs triage: Old follow-up — triage it, with /review-issues or by hand, and remove the label needs-triage; it is not started before
+  12m  #7 asks: Keep the old flag? — muster answer 7 --repo owner/repo "<your answer>", or claude attach 1a2b3c4d
+```
+
+```sh
+muster answer <issue> [text] [--milestone <title or number>] [--repo owner/repo] [--yes]
+```
+
+`muster answer` sends your answer to the worker that asked a question. Without a text it reads standard input. While `muster run` is going it hands the answer to that process; otherwise it sends the answer itself, from a local clone of the repository. A question is answered once. When nothing could be sent, muster says why, and you can run the command again. An answer that may not have arrived is recorded, and muster prints the text to paste after `claude attach <id>`. Until you paste it the worker keeps its place in the run; `claude rm <id>` gives the worker up instead. When this command sends the answer itself and the worker would bill an API key, it asks first, like `muster run`; an answer read from standard input needs `--yes` then. Permission prompts and dialogs are refused: muster never answers those.
+
+## What needs you
+
+`muster run` prints one line when something needs you, and `muster status` lists it until it is settled:
+
+- a worker waits for a permission, asks a question or waits in a dialog;
+- a worker still waits 10 minutes after your answer reached it;
+- a worker is idle with no result: at once when an open pull request closes its issue, otherwise after 20 minutes;
+- an issue has the label `needs-triage` or `needs-review`. It is not started until you remove the label. An issue that got the label after its worker was started is listed too;
+- `claude agents` has failed for 5 minutes, so muster cannot see the workers.
+
+To be told elsewhere, set `notify_command` in the config file (or `MUSTER_NOTIFY_COMMAND`):
+
+```yaml
+notify_command: /usr/local/bin/notify-me --title muster
+```
+
+It is a program and its arguments, separated by spaces, and gets the message as one more argument, once for everything that needs you. No shell is involved, so quotes and variables mean nothing: put anything longer in a script. A command that fails or takes longer than 10 seconds is logged and changes nothing in the run. When the run ends, muster sends what is left first, but gives up after a command that hangs, and 10 seconds after Ctrl-C.
 
 ## Development
 

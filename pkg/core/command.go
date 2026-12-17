@@ -20,6 +20,8 @@ const (
 	CommandKeepNotes CommandType = "keep_notes"
 	// CommandRemoveWorker removes a finished worker's session and worktree. Its payload is RemoveWorker.
 	CommandRemoveWorker CommandType = "remove_worker"
+	// CommandSendMessage sends the user's answer to a worker that asked a question. Its payload is SendMessage.
+	CommandSendMessage CommandType = "send_message"
 	// CommandFinishRun ends the run. Its payload is FinishRun.
 	CommandFinishRun CommandType = "finish_run"
 )
@@ -89,6 +91,20 @@ type RemoveWorker struct {
 	ID string `json:"id"`
 	// Worktree is the name of the worker's git worktree, not its path.
 	Worktree string `json:"worktree"`
+	// Issue is the issue number.
+	Issue int `json:"issue"`
+}
+
+// SendMessage is the payload of CommandSendMessage.
+type SendMessage struct {
+	// AskedAt is when the worker asked, zero when unknown. A worker that wrote something since is sent nothing.
+	AskedAt time.Time `json:"asked_at,omitzero"`
+	// ID is the short id of the worker's session.
+	ID string `json:"id"`
+	// Worktree is the name of the worker's git worktree, not its path.
+	Worktree string `json:"worktree"`
+	// Text is the user's answer.
+	Text string `json:"text"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`
 }

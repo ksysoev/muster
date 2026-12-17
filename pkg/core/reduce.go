@@ -54,6 +54,21 @@ func Reduce(s State, e Event) (State, []Command, error) {
 		err = applyWorkerRemoval(&next, &e, CleanupDone)
 	case EventWorkerRemoveFailed:
 		err = applyWorkerRemoval(&next, &e, CleanupFailed)
+	case EventWorkersUnreadable:
+		err = applyWorkersUnreadable(&next, &e)
+	case EventWorkersReadable:
+		err = applyWorkersReadable(&next, &e)
+	case EventAttentionOpened:
+		err = applyAttentionOpened(&next, &e)
+	case EventAttentionResolved:
+		err = applyAttentionResolved(&next, &e)
+	case EventAnswerGiven:
+		err = applyAnswerGiven(&next, &e)
+	case EventAnswerDelivered, EventAnswerFailed:
+		err = applyAnswerSettled(&next, &e)
+	case EventAnswerRefused:
+		// It is there for the one who waits for the outcome.
+		err = decodePayload(&e, &AnswerRefused{})
 	default:
 		err = invalidEvent(&e, fmt.Sprintf("unknown event type %q", e.Type))
 	}
@@ -109,7 +124,24 @@ func applyRunResumed(s *State, e *Event) error {
 	for issue := range s.Workers {
 		w := s.Workers[issue]
 		w.startCleanup(&s.Run.Config)
+
+		// Nobody knows how the worker was in between, so the time without muster does not count.
+		if w.Phase == PhaseIdle && !s.hasItem(w.ID, AttentionStalled, AttentionNoResult) {
+			w.Since = e.Time
+		}
+
+		// The process that was sending it is gone.
+		if w.Answer.Sending() {
+			answer := *w.Answer
+			answer.Failure = "muster ended while it was sending the answer"
+			w.Answer = &answer
+		}
+
 		s.Workers[issue] = w
+	}
+
+	if !s.hasItem("", AttentionUnreadable) {
+		s.Unreadable = nil
 	}
 
 	return nil

@@ -40,6 +40,7 @@
       "7": {
         "requested_at": "2026-12-17T10:05:00Z",
         "started_at": "2026-12-17T10:06:00Z",
+        "since": "2026-12-17T10:07:00Z",
         "result": {
           "id": "aaaa0007",
           "status": "stopped",

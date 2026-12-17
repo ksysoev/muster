@@ -24,6 +24,8 @@ const (
 	DefaultPullRequestInterval = time.Minute
 	// DefaultBacklogInterval is for the backlog, which is also read whenever core finds that it may have changed.
 	DefaultBacklogInterval = 5 * time.Minute
+	// DefaultAnswerInterval is for the answers that "muster answer" hands over, whose user waits.
+	DefaultAnswerInterval = time.Second
 )
 
 // DefaultPullRequestsTimeout limits one look at all waiting pull requests, so that many of them, or a GitHub that hangs,
@@ -44,6 +46,11 @@ type Config struct {
 	Runtime core.Runtime
 	// Forge reads the workers' pull requests.
 	Forge core.Forge
+	// Clock tells how long something has needed the user, the system's time when nil. It must agree with the clock of
+	// Store.
+	Clock core.Clock
+	// Answers holds the answers the user gives in another process. It is optional.
+	Answers core.AnswerBox
 	// OnEvent, when set, is called for every event the engine records, with the state after it. It is not called for
 	// the events of earlier processes.
 	OnEvent func(core.Event, *core.State)
@@ -57,8 +64,11 @@ type Config struct {
 	// begins with those that were left.
 	PullRequestsTimeout time.Duration
 	// BacklogInterval is the longest time between two reads of the backlog, DefaultBacklogInterval when zero. While GitHub
-	// has yet to close the issue of a merged pull request, it is PullRequestInterval if that is shorter.
+	// has yet to close the issue of a merged pull request, and while a worker is idle that may have opened one, it is
+	// PullRequestInterval if that is shorter.
 	BacklogInterval time.Duration
+	// AnswerInterval is the time between two looks for answers, DefaultAnswerInterval when zero.
+	AnswerInterval time.Duration
 }
 
 // Engine executes one run. It is used for a single call of Run.
@@ -86,6 +96,11 @@ type Engine struct {
 	pullRequestsUnreadable bool
 	// startUnknown is the same for the sessions of workers whose start is not settled.
 	startUnknown bool
+	// answersUnreadable is the same for the answers of other processes.
+	answersUnreadable bool
+	// looked is true once this process has looked at the workers. What the log says about them may be long out of date
+	// before that.
+	looked bool
 }
 
 // New returns an Engine for cfg.
@@ -104,6 +119,14 @@ func New(cfg Config) *Engine { //nolint:gocritic // hugeParam: called once per r
 
 	if cfg.BacklogInterval <= 0 {
 		cfg.BacklogInterval = DefaultBacklogInterval
+	}
+
+	if cfg.AnswerInterval <= 0 {
+		cfg.AnswerInterval = DefaultAnswerInterval
+	}
+
+	if cfg.Clock == nil {
+		cfg.Clock = systemClock{}
 	}
 
 	return &Engine{cfg: cfg}
@@ -176,7 +199,9 @@ func (e *Engine) work(ctx context.Context) error {
 		return err
 	}
 
-	looks := []func(context.Context) error{e.observeStarts, e.observeWorkers, e.observePullRequests, e.observeBacklog}
+	looks := []func(context.Context) error{
+		e.observeStarts, e.observeWorkers, e.takeAnswers, e.observePullRequests, e.observeBacklog,
+	}
 
 	for {
 		for _, look := range looks {
@@ -188,17 +213,20 @@ func (e *Engine) work(ctx context.Context) error {
 				return err
 			}
 
+			// Before the commands, as one of them may finish the run.
+			if e.looked {
+				if err := e.attend(ctx, 0); err != nil {
+					return err
+				}
+			}
+
 			if err := e.execute(ctx); err != nil || e.state.Run.Finished {
 				return err
 			}
 		}
 
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(e.cfg.PollInterval):
-			// Counted from the end of this round, as a session that was just started or a daemon that restarts needs the
-			// time between two looks to show up, however long the round took.
+		if err := e.wait(ctx); err != nil {
+			return err
 		}
 	}
 }
@@ -272,6 +300,8 @@ func (e *Engine) execute(ctx context.Context) error {
 			err = e.keepNotes(ctx, &cmd)
 		case core.CommandRemoveWorker:
 			err = e.removeWorker(ctx, &cmd)
+		case core.CommandSendMessage:
+			err = e.sendMessage(ctx, &cmd)
 		case core.CommandFinishRun:
 			var p core.FinishRun
 			if err = decode(&cmd, &p); err == nil {
@@ -460,7 +490,7 @@ func (e *Engine) finish(ctx context.Context, reason string) error {
 // cannot be read is tried again after PullRequestInterval, and no issue is started meanwhile. A run with no worker and
 // no pull request to watch gives up at once when it has read no backlog yet, and else after maxBacklogFailures.
 func (e *Engine) observeBacklog(ctx context.Context) error {
-	wanted := (!e.state.Backlog.Observed || e.state.Backlog.Stale) && e.backlogFailures == 0
+	wanted := (!e.state.Backlog.Observed || e.state.Backlog.Stale || core.IdleUnchecked(&e.state)) && e.backlogFailures == 0
 	if !wanted && time.Now().Before(e.nextBacklog) {
 		return nil
 	}
@@ -474,7 +504,7 @@ func (e *Engine) observeBacklog(ctx context.Context) error {
 		}
 
 		interval := e.cfg.BacklogInterval
-		if core.Closing(&e.state) {
+		if core.Closing(&e.state) || core.IdleWithoutPR(&e.state) {
 			interval = min(interval, e.cfg.PullRequestInterval)
 		}
 
@@ -587,9 +617,11 @@ func (e *Engine) observeStarts(ctx context.Context) error {
 // An end is recorded only when two looks in a row find it: a session can be missing from the list right after its start
 // or while Claude's daemon restarts, and an issue whose worker ended is never started again.
 func (e *Engine) observeWorkers(ctx context.Context) error {
+	e.looked = true
+
 	active := e.activeWorkers()
 	if len(active) == 0 {
-		return nil
+		return e.recordReadable(ctx, nil)
 	}
 
 	observations, err := e.cfg.Runtime.ObserveWorkers(ctx, active)
@@ -599,6 +631,10 @@ func (e *Engine) observeWorkers(ctx context.Context) error {
 	}
 
 	e.unreadable = err != nil
+
+	if err := e.recordReadable(ctx, err); err != nil {
+		return err
+	}
 
 	endedBefore := e.ended
 	e.ended = make(map[int]bool)

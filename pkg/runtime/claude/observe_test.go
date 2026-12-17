@@ -45,6 +45,15 @@ func TestRuntime_ObserveWorkers_Fixtures(t *testing.T) {
 	questionAt := lastTimestamp(t, questionText)
 	permissionAt := lastTimestamp(t, permissionText)
 
+	const command = "approve Bash: echo hi > perm2.txt"
+
+	last, ok := lastMessageIn([]byte(questionText))
+	require.True(t, ok)
+
+	_, question, ok := strings.Cut(last.Text, "QUESTION: ")
+	require.True(t, ok)
+	require.True(t, strings.HasPrefix(question, "Should I use red or blue?\n"), question)
+
 	tests := []struct {
 		name       string
 		list       string
@@ -59,23 +68,23 @@ func TestRuntime_ObserveWorkers_Fixtures(t *testing.T) {
 		},
 		{
 			name: "permission", list: permission, id: "aaaa0002", transcript: permissionText,
-			want: core.WorkerObserved{State: core.WorkerBlocked, BlockedOn: core.BlockedOnPermission, AskedAt: permissionAt},
+			want: core.WorkerObserved{State: core.WorkerBlocked, BlockedOn: core.BlockedOnPermission, AskedAt: permissionAt, Ask: command},
 		},
 		{
 			// The spike never saw a dialog: this is the permission row with another waitingFor.
 			name: "dialog", id: "aaaa0002", transcript: permissionText,
 			list: withRow(t, permission, func(row map[string]any) { row["waitingFor"] = "question" }),
-			want: core.WorkerObserved{State: core.WorkerBlocked, BlockedOn: core.BlockedOnDialog, AskedAt: permissionAt},
+			want: core.WorkerObserved{State: core.WorkerBlocked, BlockedOn: core.BlockedOnDialog, AskedAt: permissionAt, Ask: command},
 		},
 		{
 			name: "question, blocked", list: readFixture(t, "agents", "question-blocked.json"), id: "aaaa0005",
 			transcript: questionText,
-			want:       core.WorkerObserved{State: core.WorkerBlocked, BlockedOn: core.BlockedOnQuestion, AskedAt: questionAt},
+			want:       core.WorkerObserved{State: core.WorkerBlocked, BlockedOn: core.BlockedOnQuestion, AskedAt: questionAt, Ask: question},
 		},
 		{
 			name: "question, done", list: readFixture(t, "agents", "question-done.json"), id: "aaaa0003",
 			transcript: questionText,
-			want:       core.WorkerObserved{State: core.WorkerBlocked, BlockedOn: core.BlockedOnQuestion, AskedAt: questionAt},
+			want:       core.WorkerObserved{State: core.WorkerBlocked, BlockedOn: core.BlockedOnQuestion, AskedAt: questionAt, Ask: question},
 		},
 		{
 			name: "blocked without a question", list: readFixture(t, "agents", "question-blocked.json"), id: "aaaa0005",
@@ -97,7 +106,7 @@ func TestRuntime_ObserveWorkers_Fixtures(t *testing.T) {
 		{
 			name: "question and its process gone", id: "aaaa0003", transcript: questionText,
 			list: withRow(t, readFixture(t, "agents", "question-done.json"), func(row map[string]any) { delete(row, "pid") }),
-			want: core.WorkerObserved{State: core.WorkerBlocked, BlockedOn: core.BlockedOnQuestion, AskedAt: questionAt},
+			want: core.WorkerObserved{State: core.WorkerBlocked, BlockedOn: core.BlockedOnQuestion, AskedAt: questionAt, Ask: question},
 		},
 		{
 			name: "stopped", list: readFixture(t, "agents", "stopped.json"), id: "aaaa0004",

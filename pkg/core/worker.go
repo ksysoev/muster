@@ -129,6 +129,11 @@ type WorkerObserved struct {
 	AskedAt time.Time `json:"asked_at,omitzero"`
 	// ID is the short id of the worker's session.
 	ID string `json:"id"`
+	// Ask is what a blocked worker asks, empty when unknown. Like AskedAt it tells one prompt from the next: those of
+	// subagents all have the same AskedAt.
+	Ask string `json:"ask,omitempty"`
+	// Why says what a worker that waits for a permission is doing, from its notes. It may be empty.
+	Why string `json:"why,omitempty"`
 	// State is the worker's state.
 	State WorkerState `json:"state"`
 	// BlockedOn is set if and only if State is WorkerBlocked.
@@ -166,8 +171,15 @@ type Worker struct {
 	// MergedAt is when the pull request was seen merged, or when the open pull request of a worker that did not report
 	// one was seen gone, zero before.
 	MergedAt time.Time `json:"merged_at,omitzero"`
+	// Since is when the worker was seen to be as it is now, zero until it was observed.
+	Since time.Time `json:"since,omitzero"`
 	// Result is the reported result, or nil.
 	Result *WorkerFinished `json:"result,omitempty"`
+	// Answer is the user's answer to the last question the worker asked, or nil.
+	Answer *Answer `json:"answer,omitempty"`
+	// NotSent says why the last answer to the question that the worker asks now was not sent, empty when none failed so.
+	// The session may be stopped then, for the answer and not by the user.
+	NotSent string `json:"not_sent,omitempty"`
 	// ID is the short id of the worker's session, empty until it is known.
 	ID string `json:"id,omitempty"`
 	// Name is the name of the worker's session.
@@ -178,6 +190,10 @@ type Worker struct {
 	Phase WorkerPhase `json:"phase"`
 	// BlockedOn is set while Phase is PhaseBlocked.
 	BlockedOn BlockedOn `json:"blocked_on,omitempty"`
+	// Ask is what a blocked worker asks, empty when unknown or not blocked.
+	Ask string `json:"ask,omitempty"`
+	// Why says what a worker that waits for a permission is doing, from its notes. It may be empty.
+	Why string `json:"why,omitempty"`
 	// EndState is set when Phase is PhaseEnded.
 	EndState EndState `json:"end_state,omitempty"`
 	// PullRequest is the state of the reported pull request as last observed, empty before.
@@ -219,7 +235,30 @@ func (w *Worker) Changed(o *WorkerObserved) bool {
 		return true
 	}
 
-	return o.State == WorkerBlocked && !o.AskedAt.IsZero() && !o.AskedAt.Equal(w.AskedAt)
+	if o.State != WorkerBlocked {
+		return false
+	}
+
+	return w.asksAnew(o)
+}
+
+// asksAnew reports whether o, which is blocked on the same kind of thing as w, asks something else than w. A time or a
+// content that is not known says nothing.
+//
+// A prompt is told by its content alone when that is known: the session may go on writing while a subagent waits, which
+// moves the time. So the same command asked for again between two looks is not noticed. A question is the last thing a
+// session writes, so its time counts as well.
+func (w *Worker) asksAnew(o *WorkerObserved) bool {
+	if o.Ask != "" && o.Ask != w.Ask {
+		return true
+	}
+
+	sameText := o.Ask != "" && o.Ask == w.Ask
+	if sameText && (o.BlockedOn != BlockedOnQuestion || w.AskedAt.IsZero()) {
+		return false
+	}
+
+	return !o.AskedAt.IsZero() && !o.AskedAt.Equal(w.AskedAt)
 }
 
 // phaseOf returns the phase of a worker observed in state s, or "" when s is not a known state.
@@ -346,11 +385,24 @@ func applyWorkerObserved(s *State, e *Event) error {
 		return invalidEvent(e, reason)
 	}
 
+	if p.BlockedOn != BlockedOnQuestion || !p.AskedAt.Equal(w.AskedAt) || p.Ask != w.Ask {
+		w.NotSent = ""
+	}
+
 	w.Phase = phaseOf(p.State)
 	w.BlockedOn = p.BlockedOn
 	w.AskedAt = p.AskedAt
+	w.Ask, w.Why = p.Ask, p.Why
 	w.EndState = p.EndState
+	w.Since = e.Time
+
+	// The answer is kept while the worker goes on, so that the same question cannot be answered again if it comes back.
+	if p.State == WorkerBlocked && !w.answered() {
+		w.Answer = nil
+	}
+
 	s.setWorker(&w)
+	s.nameAttention(&w)
 
 	if p.State == WorkerEnded {
 		s.Backlog.Stale = true
@@ -413,6 +465,7 @@ func applyWorkerFinished(s *State, e *Event) error {
 	w.Phase = PhaseFinished
 	w.BlockedOn = ""
 	w.AskedAt = time.Time{}
+	w.Ask, w.Why, w.Answer, w.NotSent = "", "", nil, ""
 	w.Result = &p
 	w.startCleanup(&s.Run.Config)
 	s.setWorker(&w)
