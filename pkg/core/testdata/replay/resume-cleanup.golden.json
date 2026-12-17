@@ -37,6 +37,7 @@
           "id": "keep_notes/7",
           "type": "keep_notes",
           "payload": {
+            "requested_at": "2026-12-17T10:06:00Z",
             "id": "aaaa0007",
             "issue": 7
           }
@@ -76,6 +77,7 @@
           "id": "keep_notes/7",
           "type": "keep_notes",
           "payload": {
+            "requested_at": "2026-12-17T10:06:00Z",
             "id": "aaaa0007",
             "issue": 7
           }

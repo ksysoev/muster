@@ -34,10 +34,10 @@ type agent struct {
 	StartedAt int64 `json:"startedAt"`
 }
 
-// turnEnded reports whether the session does nothing and waits for no prompt, so that it writes nothing more by itself. A row without a state is a session that is over.
+// turnEnded reports whether the session does nothing and waits for no prompt, so that it writes nothing more by itself.
 func (a *agent) turnEnded() bool {
 	switch a.State {
-	case "", stateDone, stateStopped, stateFailed:
+	case stateDone, stateStopped, stateFailed:
 		return true
 	case stateBlocked:
 		return a.WaitingFor == ""

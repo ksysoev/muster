@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +25,8 @@ var (
 	ErrLinkOutside = errors.New("symbolic link to something outside the notes")
 	// ErrStillWorking means the session goes on after its result, so its notes may not be complete.
 	ErrStillWorking = errors.New("the worker is still working")
+	// ErrAsksQuestion means the session ended its turn with a question to the user.
+	ErrAsksQuestion = errors.New("the worker asks a question")
 	// ErrOtherCheckout means the worker belongs to another checkout of the repository than the one muster runs in.
 	ErrOtherCheckout = errors.New("the worker belongs to another checkout, run muster there")
 )
@@ -55,7 +58,7 @@ func (e *SplitNotesError) Error() string {
 // <issue>.prev-<timestamp>.
 //
 // It first waits until the session has ended its turn. It returns a *SplitNotesError when the worker left notes in two
-// places, and errors wrapping ErrStillWorking, ErrOtherCheckout, ErrLinkOutside or ErrCopyDiffers.
+// places, and errors wrapping ErrStillWorking, ErrAsksQuestion, ErrOtherCheckout, ErrLinkOutside or ErrCopyDiffers.
 func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.NotesKept, error) {
 	kept := core.NotesKept{Issue: cmd.Issue, ID: cmd.ID}
 
@@ -72,7 +75,7 @@ func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.Notes
 		return core.NotesKept{}, newSplitNotesError(places[0], places[1])
 	}
 
-	src, err := r.notesDir(cmd.Issue, cmd.ID)
+	src, err := r.notesDir(cmd.Issue, cmd.ID, cmd.RequestedAt)
 	if err != nil {
 		return core.NotesKept{}, err
 	}
@@ -103,19 +106,17 @@ func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.Notes
 	return kept, nil
 }
 
-// awaitTurnEnd waits until session id has ended its turn. A session that two looks in a row do not find is over.
+// awaitTurnEnd waits until session id has ended its turn. A session that two looks in a row do not find, or find without
+// a state, is over. Until the time is up a list that cannot be read is read again.
 func (r *Runtime) awaitTurnEnd(ctx context.Context, id string) error {
 	missing := false
 
 	for until := r.now().Add(turnTimeout); ; {
 		agents, err := r.agents(ctx)
-		if err != nil {
-			return err
-		}
-
-		i := slices.IndexFunc(agents, func(a agent) bool { return a.ID == id })
+		i := slices.IndexFunc(agents, func(a agent) bool { return a.ID == id && a.State != "" })
 
 		switch {
+		case err != nil:
 		case i < 0 && (missing || isGone(r.jobDir(id))):
 			return nil
 		case i < 0:
@@ -128,12 +129,12 @@ func (r *Runtime) awaitTurnEnd(ctx context.Context, id string) error {
 			}
 
 			if agents[i].turnEnded() {
-				return nil
+				return r.checkNoQuestion(agents[i].SessionID)
 			}
 		}
 
 		if !r.now().Before(until) {
-			return ErrStillWorking
+			return cmp.Or(err, ErrStillWorking)
 		}
 
 		select {
@@ -142,6 +143,20 @@ func (r *Runtime) awaitTurnEnd(ctx context.Context, id string) error {
 		case <-time.After(r.sessionPoll):
 		}
 	}
+}
+
+// checkNoQuestion returns an error wrapping ErrAsksQuestion when the last message of the session asks the user something.
+func (r *Runtime) checkNoQuestion(sessionID string) error {
+	last, err := r.lastMessage(sessionID)
+	if err != nil {
+		return err
+	}
+
+	if last.isQuestion() {
+		return ErrAsksQuestion
+	}
+
+	return nil
 }
 
 // isWithin reports whether path is the directory dir or in it.
@@ -177,6 +192,10 @@ func (r *Runtime) copyNotes(src, dest string) (err error) {
 		return fmt.Errorf("failed to check the copy of %s: %w", src, err)
 	}
 
+	if err := syncDirs(tmp); err != nil {
+		return fmt.Errorf("failed to write the copy to disk: %w", err)
+	}
+
 	prev, err := r.setAside(dest)
 	if err != nil {
 		return err
@@ -196,7 +215,34 @@ func (r *Runtime) copyNotes(src, dest string) (err error) {
 		return err
 	}
 
+	// The notes are deleted elsewhere next, so the rename must be on disk. The copy is complete and stays if it is not.
+	// The parent may be new as well.
+	if err := errors.Join(syncDir(parent), syncDir(filepath.Dir(parent))); err != nil {
+		return fmt.Errorf("failed to write the copy to disk: %w", err)
+	}
+
 	return nil
+}
+
+// syncDirs flushes the directory dir and those in it to disk.
+func syncDirs(dir string) error {
+	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return err
+		}
+
+		return syncDir(path)
+	})
+}
+
+// syncDir flushes the entries of the directory dir to disk.
+func syncDir(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+
+	return errors.Join(f.Sync(), f.Close())
 }
 
 // setAside renames what is at dest to a name that is free and returns it, or "" when nothing or only an empty directory

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/ksysoev/muster/pkg/core"
 )
@@ -17,11 +18,13 @@ const resultFile = "result.md"
 // skillNotes is the directory of the implement-issue skill's notes, with one directory per issue in it.
 const skillNotes = "implement-issue"
 
-// notesDir returns the directory of the notes of session id about issue, or "" when there are none yet. It is the first
+// notesDir returns the directory of the notes of session id about issue, or "" when there are none yet. since is when the
+// worker was asked for. It is the first
 // of these that has files: the two places in the session's job directory a worker may write to, and the place in the
 // git directory where KeepNotes puts them. The last one is looked at only once the job directory is gone, because until
-// then what is there is from an earlier worker for the issue. Nothing else may build the path of a worker's notes.
-func (r *Runtime) notesDir(issue int, id string) (string, error) {
+// then what is there is from an earlier worker for the issue, and only when a file in it is not older than the worker,
+// which would also make it an earlier worker's. Nothing else may build the path of a worker's notes.
+func (r *Runtime) notesDir(issue int, id string, since time.Time) (string, error) {
 	dirs, err := r.jobNotes(issue, id)
 	if err != nil {
 		return "", err
@@ -42,7 +45,7 @@ func (r *Runtime) notesDir(issue int, id string) (string, error) {
 
 	kept := r.keptNotes(issue)
 
-	ok, err := hasFiles(kept)
+	ok, err := hasFiles(kept, since.Add(-startSlack))
 	if err != nil {
 		return "", fmt.Errorf("failed to read the kept notes of issue #%d: %w", issue, err)
 	}
@@ -61,7 +64,7 @@ func (r *Runtime) jobNotes(issue int, id string) ([]string, error) {
 	var dirs []string
 
 	for _, dir := range []string{filepath.Join(tmp, skillNotes, strconv.Itoa(issue)), filepath.Join(tmp, "notes")} {
-		ok, err := hasFiles(dir)
+		ok, err := hasFiles(dir, time.Time{})
 		if err != nil {
 			return nil, fmt.Errorf("failed to read the notes of session %s: %w", id, err)
 		}
@@ -84,8 +87,8 @@ func (r *Runtime) keptNotes(issue int) string {
 	return filepath.Join(r.gitDir, skillNotes, strconv.Itoa(issue))
 }
 
-// hasFiles reports whether dir has a file at any depth. A missing dir has none.
-func hasFiles(dir string) (bool, error) {
+// hasFiles reports whether dir has a file at any depth that was not written before since. A missing dir has none.
+func hasFiles(dir string, since time.Time) (bool, error) {
 	found := false
 
 	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
@@ -93,13 +96,18 @@ func hasFiles(dir string) (bool, error) {
 			return err
 		}
 
-		if d.Type().IsRegular() {
-			found = true
-
-			return fs.SkipAll
+		if !d.Type().IsRegular() {
+			return nil
 		}
 
-		return nil
+		info, err := d.Info()
+		if err != nil || info.ModTime().Before(since) {
+			return err
+		}
+
+		found = true
+
+		return fs.SkipAll
 	})
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -108,30 +116,18 @@ func hasFiles(dir string) (bool, error) {
 	return found, err
 }
 
-// result returns the result that w reported, or nil when there is none yet. A result in the kept notes
-// that was written before w was asked for is that of an earlier worker for the issue.
+// result returns the result that w reported, or nil when there is none yet.
 func (r *Runtime) result(w *core.Worker) (*core.WorkerFinished, error) {
-	dir, err := r.notesDir(w.Issue, w.ID)
+	dir, err := r.notesDir(w.Issue, w.ID, w.RequestedAt)
 	if err != nil || dir == "" {
 		return nil, err
 	}
 
-	path := filepath.Join(dir, resultFile)
-
-	info, err := os.Stat(path)
+	data, err := os.ReadFile(filepath.Join(dir, resultFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 
-	if err != nil {
-		return nil, fmt.Errorf("failed to read the result of session %s: %w", w.ID, err)
-	}
-
-	if dir == r.keptNotes(w.Issue) && info.ModTime().Before(w.RequestedAt.Add(-startSlack)) {
-		return nil, nil
-	}
-
-	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read the result of session %s: %w", w.ID, err)
 	}

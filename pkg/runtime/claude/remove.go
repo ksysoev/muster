@@ -40,7 +40,10 @@ func (r *Runtime) RemoveWorker(ctx context.Context, cmd core.RemoveWorker) error
 
 	// A session can be missing from the list for a moment. Its job directory is there until it is removed.
 	if listed || !isGone(r.jobDir(cmd.ID)) {
-		if said, err = r.remove(ctx, cmd.ID); err != nil {
+		said, err = r.remove(ctx, cmd.ID)
+
+		// A claude rm that was cut short can leave the job directory of a session that is gone.
+		if err != nil && (listed || !isUnknownSession(err)) {
 			return err
 		}
 	}
@@ -50,6 +53,13 @@ func (r *Runtime) RemoveWorker(ctx context.Context, cmd core.RemoveWorker) error
 	}
 
 	return nil
+}
+
+// isUnknownSession reports whether err says that claude knows no session with the id it was given.
+func isUnknownSession(err error) bool {
+	var cmdErr *CommandError
+
+	return errors.As(err, &cmdErr) && strings.Contains(cmdErr.Message, "No session matching")
 }
 
 // remove runs claude rm for session id and waits until the session is gone from the list. It returns what claude wrote,
@@ -70,15 +80,16 @@ func (r *Runtime) remove(ctx context.Context, id string) (string, error) {
 
 	for until := r.now().Add(removeGrace); ; {
 		listed, err := r.isListed(ctx, id)
-		if err != nil {
-			return "", err
-		}
-
-		if !listed {
+		if err == nil && !listed {
 			return said, nil
 		}
 
+		// A list that cannot be read may be there at the next look.
 		if !r.now().Before(until) {
+			if err != nil {
+				return "", err
+			}
+
 			return "", fmt.Errorf("%w%s", ErrStillListed, said)
 		}
 

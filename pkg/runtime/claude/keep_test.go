@@ -290,6 +290,24 @@ func TestSplitNotesError(t *testing.T) {
 	assert.EqualError(t, err, "notes split between "+filepath.Join(tmp, "implement-issue", "7")+" and "+filepath.Join(tmp, "notes"))
 }
 
+// Notes kept before the worker was asked for are an earlier worker's, so they are not reported as kept.
+func TestRuntime_KeepNotes_EarlierWorkersNotes(t *testing.T) {
+	r, runner := newTestRuntime(t)
+	lists(r, runner, `[]`)
+
+	asked := time.Now()
+	old := filepath.Join(r.keptNotes(7), resultFile)
+
+	writeFile(t, "status: failed old", old)
+	require.NoError(t, os.Chtimes(old, asked, asked.Add(-time.Minute)))
+
+	got, err := r.KeepNotes(t.Context(), core.KeepNotes{Issue: 7, ID: "aaaa0001", RequestedAt: asked})
+
+	require.NoError(t, err)
+	assert.Equal(t, core.NotesNone, got.Outcome)
+	assert.FileExists(t, old)
+}
+
 func TestHoldsTree(t *testing.T) {
 	a, b := t.TempDir(), t.TempDir()
 	writeFile(t, "x", a, "f")
@@ -324,6 +342,12 @@ func TestRuntime_KeepNotes_WaitsForTheWorker(t *testing.T) {
 		{name: "missing for a moment", lists: []string{`[]`, working}, wantErr: ErrStillWorking},
 		{name: "gone", lists: []string{`[]`}},
 		{name: "no list", lists: []string{`oops`}, wantErr: ErrAgentList},
+		{name: "no list for a moment", lists: []string{`oops`, doneList}},
+		{name: "no state for a moment", lists: []string{`[{"id":"aaaa0001"}]`, working}, wantErr: ErrStillWorking},
+		{
+			name: "asks a question", wantErr: ErrAsksQuestion,
+			lists: []string{`[{"id":"aaaa0001","sessionId":"asking","state":"done","pid":1}]`},
+		},
 		{
 			name: "another checkout", wantErr: ErrOtherCheckout,
 			lists: []string{`[{"id":"aaaa0001","state":"done","cwd":"/elsewhere/repo/.claude/worktrees/issue-7"}]`},
@@ -336,6 +360,7 @@ func TestRuntime_KeepNotes_WaitsForTheWorker(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			r, runner := newTestRuntime(t)
 			writeFile(t, "log", r.jobDir("aaaa0001"), "tmp", "notes", "log.md")
+			writeFile(t, readFixture(t, "transcript", "question-done.jsonl"), r.configDir, "projects", "-repo", "asking.jsonl")
 
 			for i, list := range tt.lists {
 				call := runner.EXPECT().Run(mock.Anything, r.dir, listArgs).

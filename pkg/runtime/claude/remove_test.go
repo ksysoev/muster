@@ -20,6 +20,8 @@ func TestRuntime_RemoveWorker(t *testing.T) {
 
 	removed := &Output{Stdout: []byte("removed aaaa0001\n")}
 
+	unknown := newCommandError([]string{"rm", "aaaa0001"}, 1, &Output{Stderr: []byte("No session matching 'aaaa0001'")})
+
 	tests := []struct {
 		rm       *Output // what claude rm writes, nil when it must not be called
 		rmErr    error
@@ -49,7 +51,13 @@ func TestRuntime_RemoveWorker(t *testing.T) {
 		},
 		{name: "worktree left from before", lists: []string{gone}, worktree: true, wantErr: ErrWorktreeLeft},
 		{name: "no list", lists: []string{"oops"}, worktree: true, wantErr: ErrAgentList},
-		{name: "no list to check with", lists: []string{here, "oops"}, rm: removed, wantErr: ErrAgentList},
+		{name: "no list to check with", lists: []string{here, "oops", "oops"}, rm: removed, wantErr: ErrAgentList},
+		{name: "no list for a moment", lists: []string{here, "oops", gone}, rm: removed},
+		{name: "job directory left behind", lists: []string{gone}, rm: &Output{}, rmErr: unknown, job: true},
+		{
+			name: "job directory and worktree left behind", lists: []string{gone}, rm: &Output{}, rmErr: unknown, job: true,
+			worktree: true, wantErr: ErrWorktreeLeft,
+		},
 	}
 
 	for _, tt := range tests {
@@ -74,7 +82,7 @@ func TestRuntime_RemoveWorker(t *testing.T) {
 
 			err := r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: "aaaa0001", Worktree: "issue-7"})
 
-			if tt.wantErr == nil && tt.rmErr == nil {
+			if tt.wantErr == nil && (tt.rmErr == nil || tt.rmErr == error(unknown)) {
 				require.NoError(t, err)
 
 				return

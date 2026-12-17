@@ -75,6 +75,8 @@ type CheckPullRequest struct {
 
 // KeepNotes is the payload of CommandKeepNotes.
 type KeepNotes struct {
+	// RequestedAt is when the worker was asked for. Notes kept before are not the worker's.
+	RequestedAt time.Time `json:"requested_at"`
 	// ID is the short id of the worker's session.
 	ID string `json:"id"`
 	// Issue is the issue number.
