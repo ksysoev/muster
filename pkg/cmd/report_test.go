@@ -167,6 +167,10 @@ func TestReporter_Cleanup(t *testing.T) {
 			want: "#7: pull request is merged, worker aaaa0007 left in place\n",
 		},
 		{
+			name: "pull request closed after the cleanup", typ: core.EventPullRequestObserved,
+			payload: `{"issue":8,"state":"closed"}`, want: "#8: pull request is closed\n",
+		},
+		{
 			name: "pull request unknown", typ: core.EventPullRequestObserved,
 			payload: `{"issue":7,"state":"unknown","reason":"no network"}`,
 			want:    "#7: pull request not checked (no network), worker aaaa0007 left in place\n",
@@ -204,9 +208,59 @@ func TestReporter_Cleanup(t *testing.T) {
 
 			r := reporter{w: &out}
 			r.event(core.Event{Type: tt.typ, Payload: json.RawMessage(tt.payload)},
-				&core.State{Workers: map[int]core.Worker{7: {Issue: 7, ID: "aaaa0007"}}})
+				&core.State{Workers: map[int]core.Worker{
+					7: {Issue: 7, ID: "aaaa0007"}, 8: {Issue: 8, ID: "aaaa0008", Cleanup: core.CleanupDone},
+				}})
 
 			assert.Equal(t, tt.want, out.String())
 		})
 	}
+}
+
+// What the run waits for is said once, and again when it changes.
+func TestReporter_Waiting(t *testing.T) {
+	var out bytes.Buffer
+
+	r := reporter{w: &out}
+	observed := core.Event{Type: core.EventBacklogObserved, Payload: json.RawMessage(`{}`)}
+	waits := func(issue int) core.Worker {
+		return core.Worker{Issue: issue, Phase: core.PhaseFinished, Result: &core.WorkerFinished{
+			Status: core.ResultPROpen, PRURL: "https://x/" + issueRef(issue)[1:],
+		}}
+	}
+	s := core.State{Workers: map[int]core.Worker{7: waits(7), 8: waits(8), 9: {Issue: 9, Phase: core.PhaseWorking}}}
+
+	r.event(observed, &s)
+	assert.Empty(t, out.String(), "a worker is active")
+
+	delete(s.Workers, 9)
+	r.event(observed, &s)
+	r.event(observed, &s)
+	delete(s.Workers, 7)
+	r.event(observed, &s)
+
+	assert.Equal(t, "Waiting for you to merge or close #7 → https://x/7, #8 → https://x/8 (Ctrl-C ends the wait, the same command resumes it)\n"+
+		"Waiting for you to merge or close #8 → https://x/8 (Ctrl-C ends the wait, the same command resumes it)\n", out.String())
+}
+
+func TestReporter_Left(t *testing.T) {
+	blocker := []core.IssueRef{{Repo: "o/r", Number: 3, Open: true}, {Repo: "o/x", Number: 1, Open: true}}
+	s := core.State{
+		Run: core.Run{FinishReason: core.ReasonNothingReady},
+		Workers: map[int]core.Worker{
+			1: {Issue: 1, Phase: core.PhaseStartFailed, Reason: "worktree /w already exists"}, 2: {Issue: 2, Phase: core.PhaseEnded},
+		},
+		Backlog: core.Backlog{Repo: "o/r", Scope: []int{1, 2, 4, 5, 6}, Tasks: map[int]core.TaskObserved{
+			1: {Number: 1}, 2: {Number: 2}, 4: {Number: 4, BlockedBy: blocker}, 5: {Number: 5, Labels: []string{"needs-triage"}},
+			6: {Number: 6, Labels: []string{"needs-triage"}},
+		}},
+	}
+
+	var out bytes.Buffer
+
+	r := reporter{w: &out}
+	r.event(core.Event{Type: core.EventRunFinished}, &s)
+
+	assert.Equal(t, "Run finished: nothing ready. Left: needs-triage #5, #6; blocked #4 (by #3, o/x#1); "+
+		"not started #1 (worktree /w already exists)\n", out.String())
 }

@@ -57,8 +57,12 @@ var knownKeys = []string{
 	keyMilestone, keyParallel, keyRounds, keyUpdateEvery, keyIdleExit, keyPermissionMode, keyNoMerge, keyNotifyCommand,
 }
 
-// pollInterval is the time between two looks at the workers. It is a variable for tests only.
-var pollInterval = engine.DefaultPollInterval
+// The times between two looks at the workers, the pull requests and the backlog. They are variables for tests only.
+var (
+	pollInterval        = engine.DefaultPollInterval
+	pullRequestInterval = engine.DefaultPullRequestInterval
+	backlogInterval     = engine.DefaultBacklogInterval
+)
 
 var repoNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
@@ -86,10 +90,13 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "run [owner/repo|URL]",
 		Short: "Work through a repository's backlog",
-		Long: "Work through a repository's backlog: take the first ready issue, start a Claude Code worker on it as a\n" +
-			"background session in its own git worktree, watch it and report the pull request it opens.\n\n" +
-			"Merging and parallel workers are not implemented yet, so --no-merge is required and --parallel must be 1.\n" +
-			"One run brings one worker to its end. Run the command again to go on with the next issue.\n\n" +
+		Long: "Work through a repository's backlog: start a Claude Code worker on every ready issue, up to --parallel at\n" +
+			"once, each as a background session in its own git worktree, watch them and report the pull requests they open.\n" +
+			"A worker whose pull request is open makes room for the next issue.\n\n" +
+			"Merging is not implemented yet, so --no-merge is required: merge the pull requests yourself. muster looks at\n" +
+			"them every minute and at the backlog every 5 minutes, and starts the issues that a merge unblocks. The run\n" +
+			"ends when no worker is active, no issue is ready and no pull request of the run waits to be merged or closed.\n" +
+			"Its last line says why it ended and which issues are left.\n\n" +
 			"When the worker's pull request is open, muster copies the worker's notes to implement-issue/<n> in the git\n" +
 			"directory and removes the worker, session and worktree. A worker whose notes cannot be kept, and one without\n" +
 			"an open pull request, is left in place.\n\n" +
@@ -154,10 +161,6 @@ func checkImplemented(cfg *runConfig) error {
 		return errors.New("merging pull requests is not implemented yet: pass --no-merge")
 	}
 
-	if cfg.Parallel > 1 {
-		return errors.New("running several workers at once is not implemented yet: use --parallel 1")
-	}
-
 	return nil
 }
 
@@ -217,11 +220,11 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 		return notStarted(ctx, err)
 	}
 
-	report := reporter{w: cmd.OutOrStdout()}
+	report := &reporter{w: cmd.OutOrStdout()}
 
 	return engine.New(engine.Config{
 		Store: log, Tracker: tracker, Forge: forge.New(github.ExecRunner{}), Runtime: runtime, OnEvent: report.event,
-		PollInterval: pollInterval,
+		PollInterval: pollInterval, PullRequestInterval: pullRequestInterval, BacklogInterval: backlogInterval,
 	}).Run(ctx, cfg.core())
 }
 
