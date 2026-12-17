@@ -28,6 +28,8 @@ type agent struct {
 	// WaitingFor names the prompt a blocked session shows. It is empty for a question in plain text.
 	WaitingFor string `json:"waitingFor"`
 	State      string `json:"state"`
+	// PID is the process that holds the session, 0 when there is none.
+	PID int `json:"pid"`
 	// StartedAt is in milliseconds since the epoch.
 	StartedAt int64 `json:"startedAt"`
 }

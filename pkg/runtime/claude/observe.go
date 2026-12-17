@@ -3,6 +3,7 @@ package claude
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 
 	"github.com/ksysoev/muster/pkg/core"
@@ -83,17 +84,27 @@ func (r *Runtime) observe(w *core.Worker, agents []agent) (core.WorkerObserved, 
 	}
 
 	last, err := r.lastMessage(row.SessionID)
-	if err != nil {
-		return o, err
-	}
 
 	switch {
-	case row.State == stateBlocked && slices.Contains(permissionPrompts, row.WaitingFor):
-		o.BlockedOn = core.BlockedOnPermission
 	case row.State == stateBlocked && row.WaitingFor != "":
+		// The row alone says that the user is needed. Without the transcript only the time is missing.
+		if err != nil {
+			slog.Debug("Time of the prompt not known", slog.Any("error", err))
+		}
+
 		o.BlockedOn = core.BlockedOnDialog
+		if slices.Contains(permissionPrompts, row.WaitingFor) {
+			o.BlockedOn = core.BlockedOnPermission
+		}
+	case err != nil:
+		return o, err
 	case last.isQuestion():
 		o.BlockedOn = core.BlockedOnQuestion
+	case row.State == stateDone && row.PID == 0:
+		// An idle session that is stopped stays done and only loses its process.
+		o.State, o.EndState = core.WorkerEnded, core.EndStopped
+
+		return o, nil
 	default:
 		o.State = core.WorkerIdle
 

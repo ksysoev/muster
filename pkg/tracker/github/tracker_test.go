@@ -550,20 +550,36 @@ func TestTracker_ReadBacklog_StopsOnMissingCursor(t *testing.T) {
 
 func TestTracker_CheckAuth(t *testing.T) {
 	args := []string{"auth", "status", "--hostname", "github.com"}
+	user := []string{"api", "user", "--jq", ".login"}
+	statusErr := newCommandError(args, 1, "The token in keyring is invalid.")
 
 	tests := []struct {
-		runErr  error
-		wantErr error
-		name    string
-		text    string
+		runErr   error
+		userErr  error
+		wantErr  error
+		name     string
+		text     string
+		not      string
+		askUser  bool
+		wantFail bool
 	}{
 		{name: "logged in"},
+		{name: "another account is broken", runErr: statusErr, askUser: true},
 		{
-			name: "logged out", runErr: newCommandError(args, 1, "You are not logged into any GitHub hosts."),
-			wantErr: ErrNotLoggedIn, text: "run gh auth login (gh auth status failed (exit 1): You are not logged into any GitHub hosts.)",
+			name: "logged out", runErr: statusErr, askUser: true, wantFail: true,
+			userErr: newCommandError(user, ghExitAuth, "To get started with GitHub CLI, please run: gh auth login"),
+			wantErr: ErrNotLoggedIn, text: "run gh auth login",
 		},
-		{name: "not installed", runErr: ErrGHNotFound, wantErr: ErrGHNotFound, text: "https://cli.github.com"},
-		{name: "no answer", runErr: context.DeadlineExceeded, wantErr: context.DeadlineExceeded, text: "GitHub login"},
+		{
+			name: "no network", runErr: statusErr, askUser: true, wantFail: true,
+			userErr: newCommandError(user, 1, "error connecting to api.github.com"),
+			text:    "error connecting to api.github.com", not: "not logged in",
+		},
+		{name: "not installed", runErr: ErrGHNotFound, wantFail: true, wantErr: ErrGHNotFound, text: "https://cli.github.com"},
+		{
+			name: "no answer", runErr: context.DeadlineExceeded, wantFail: true,
+			wantErr: context.DeadlineExceeded, text: "GitHub login",
+		},
 	}
 
 	for _, tt := range tests {
@@ -571,16 +587,27 @@ func TestTracker_CheckAuth(t *testing.T) {
 			gh := NewMockRunner(t)
 			gh.EXPECT().Run(mock.Anything, args).Return(nil, tt.runErr).Once()
 
+			if tt.askUser {
+				gh.EXPECT().Run(mock.Anything, user).Return([]byte("me\n"), tt.userErr).Once()
+			}
+
 			err := New(gh).CheckAuth(t.Context())
 
-			if tt.wantErr == nil {
+			if !tt.wantFail {
 				require.NoError(t, err)
 
 				return
 			}
 
-			require.ErrorIs(t, err, tt.wantErr)
-			assert.ErrorContains(t, err, tt.text)
+			require.ErrorContains(t, err, tt.text)
+
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+			}
+
+			if tt.not != "" {
+				assert.NotContains(t, err.Error(), tt.not)
+			}
 		})
 	}
 }

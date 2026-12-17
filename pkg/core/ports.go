@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 )
 
@@ -37,7 +38,9 @@ type Tracker interface {
 // Runtime starts and observes workers. It reports facts; what follows from them is decided by Reduce.
 type Runtime interface {
 	// StartWorker starts a worker and returns its session. It returns a *WorktreeExistsError, possibly wrapped, when
-	// the worktree is there already; it never touches that worktree.
+	// the worktree is there already; it never touches that worktree. It returns an error wrapping ErrStartUnknown when
+	// it cannot tell whether a session was started. The worker then stays in PhaseStarting in the log, and the next
+	// process recovers it: FindWorker, then StartWorker with Recover set. Any other error means no session exists.
 	StartWorker(ctx context.Context, cmd StartWorker) (WorkerRef, error)
 	// FindWorker looks for the session that a StartWorker which was cut short may have started, at or after
 	// cmd.RequestedAt. It returns false when there is none.
@@ -46,6 +49,9 @@ type Runtime interface {
 	// returned next to the observations that could be made.
 	ObserveWorkers(ctx context.Context, workers []Worker) ([]Observation, error)
 }
+
+// ErrStartUnknown is wrapped by the error of Runtime.StartWorker when a session may or may not have been started.
+var ErrStartUnknown = errors.New("cannot tell whether the worker was started")
 
 // WorkerRef names a worker's session.
 type WorkerRef struct {

@@ -65,3 +65,29 @@ func TestFindCheckout(t *testing.T) {
 		require.ErrorContains(t, err, "run muster from a local clone of o/r: git worktree")
 	})
 }
+
+func TestHasRemote(t *testing.T) {
+	tests := []struct {
+		remote string
+		want   bool
+	}{
+		{remote: "git@github.com:o/r.git", want: true},
+		{remote: "https://github.com/O/R", want: true},
+		{remote: "git@github-work:o/r.git", want: true},
+		{remote: "gh-work:o/r.git", want: true},
+		{remote: "ssh://git@gh-work/o/r", want: true},
+		{remote: "ssh://git@gh-work:2222/o/r.git", want: true},
+		{remote: "git@github-work:o/other.git"},
+		{remote: "git@github-work:group/o/r.git"},
+		{remote: "https://gitlab.com/o/r.git"},
+		{remote: "git://example.com/o/r.git"},
+		{remote: "/srv/o/r.git"},
+		{remote: "./dir:o/r"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.remote, func(t *testing.T) {
+			assert.Equal(t, tt.want, hasRemote("origin\t"+tt.remote+" (fetch)\n", "o/r"))
+		})
+	}
+}

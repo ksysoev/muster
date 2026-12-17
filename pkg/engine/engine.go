@@ -38,8 +38,10 @@ type Config struct {
 type Engine struct {
 	// pending are the commands not executed yet, in order.
 	pending []core.Command
-	cfg     Config
-	state   core.State
+	// ended holds the issues whose worker the last look found ended.
+	ended map[int]bool
+	cfg   Config
+	state core.State
 	// seq is the sequence number of the last event in state.
 	seq uint64
 	// unreadable is true while the workers cannot be read, so that a lasting failure is logged once.
@@ -260,6 +262,11 @@ func (e *Engine) startWorker(ctx context.Context, cmd *core.Command) error {
 		return e.recordStarted(ctx, p.Issue, ref)
 	}
 
+	// Nothing is recorded, so the worker stays starting and the next run looks for its session.
+	if errors.Is(err, core.ErrStartUnknown) {
+		return fmt.Errorf("failed to start a worker for issue #%d, run again to look for it: %w", p.Issue, err)
+	}
+
 	failure := core.WorkerStartFailed{Issue: p.Issue, Kind: core.StartFailedRefused, Reason: err.Error()}
 
 	var exists *core.WorktreeExistsError
@@ -282,6 +289,9 @@ func (e *Engine) finish(ctx context.Context, reason string) error {
 
 // observeWorkers looks at the active workers once and records what changed. Workers that cannot be read are left as
 // they are; the next look may work.
+//
+// An end is recorded only when two looks in a row find it: a session can be missing from the list right after its start
+// or while Claude's daemon restarts, and an issue whose worker ended is never started again.
 func (e *Engine) observeWorkers(ctx context.Context) error {
 	var active []core.Worker
 
@@ -299,6 +309,9 @@ func (e *Engine) observeWorkers(ctx context.Context) error {
 
 	e.unreadable = err != nil
 
+	endedBefore := e.ended
+	e.ended = make(map[int]bool)
+
 	for i := range observations {
 		o := &observations[i]
 
@@ -311,6 +324,12 @@ func (e *Engine) observeWorkers(ctx context.Context) error {
 		}
 
 		if w := e.state.Workers[o.Observed.Issue]; !w.Changed(&o.Observed) {
+			continue
+		}
+
+		if o.Observed.State == core.WorkerEnded && !endedBefore[o.Observed.Issue] {
+			e.ended[o.Observed.Issue] = true
+
 			continue
 		}
 

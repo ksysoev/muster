@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os/exec"
 	"slices"
 	"strings"
@@ -50,14 +51,40 @@ func hasRemote(remotes, repo string) bool {
 	for line := range strings.Lines(remotes) {
 		// A line is "name<tab>url (fetch)".
 		_, rest, _ := strings.Cut(strings.TrimSpace(line), "\t")
-		url, _, _ := strings.Cut(rest, " ")
+		remote, _, _ := strings.Cut(rest, " ")
 
-		if got, err := parseRemoteURL(url); err == nil && strings.EqualFold(got, repo) {
+		if got, err := parseRemoteURL(remote); err == nil && strings.EqualFold(got, repo) {
+			return true
+		}
+
+		if got, ok := sshRemoteRepo(remote); ok && strings.EqualFold(got, repo) {
 			return true
 		}
 	}
 
 	return false
+}
+
+// sshRemoteRepo returns the "owner/repo" of a remote reached over SSH: [user@]host:owner/repo(.git) or
+// ssh://[user@]host/owner/repo(.git). The host is not checked, as it may be an alias for GitHub from the user's SSH
+// configuration.
+func sshRemoteRepo(remote string) (string, bool) {
+	var path string
+
+	if u, err := url.Parse(remote); err == nil && u.Scheme == "ssh" {
+		path = u.Path
+	} else {
+		host, rest, ok := strings.Cut(remote, ":")
+		if !ok || strings.Contains(host, "/") || strings.HasPrefix(rest, "//") {
+			return "", false
+		}
+
+		path = rest
+	}
+
+	repo, err := parseRepo(strings.Trim(path, "/"))
+
+	return repo, err == nil
 }
 
 // gitOutput runs git with args in the current directory and returns its output. The error holds git's message.

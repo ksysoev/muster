@@ -134,7 +134,8 @@ func (t *Tracker) MilestoneTitle(ctx context.Context, repo, milestone string) (s
 }
 
 // CheckAuth returns an error unless gh is logged in to github.com. The error wraps ErrGHNotFound when gh is not
-// installed and ErrNotLoggedIn when gh says the login does not work.
+// installed and ErrNotLoggedIn when gh is logged out. gh auth status also fails for another account than the active
+// one and without a network, so when it does, reading the user decides.
 func (t *Tracker) CheckAuth(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, authTimeout)
 	defer cancel()
@@ -147,7 +148,9 @@ func (t *Tracker) CheckAuth(ctx context.Context) error {
 	case err == nil:
 		return nil
 	case errors.As(err, &cmdErr):
-		return fmt.Errorf("%w (%w)", ErrNotLoggedIn, err)
+		_, err = t.viewer(ctx)
+
+		return err
 	default:
 		return fmt.Errorf("failed to check the GitHub login: %w", err)
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -187,9 +188,25 @@ func TestEngine_Run_OneWorker(t *testing.T) {
 				f.starts(7, ref, nil)
 				f.observes(7, nil, state(core.WorkerIdle))
 				f.observes(7, nil, ended)
+				f.observes(7, nil, ended)
 			},
 			want:   []core.EventType{core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerObserved, core.EventWorkerObserved},
 			reason: core.ReasonDone, phase: core.PhaseEnded,
+		},
+		{
+			name: "an end has to be seen twice in a row",
+			setup: func(f *fixture) {
+				f.starts(7, ref, nil)
+				f.observes(7, nil, ended)
+				f.observes(7, nil, state(core.WorkerWorking))
+				f.observes(7, nil, ended)
+				f.observes(7, errors.New("no list"))
+				f.observes(7, nil, ended)
+				f.observes(7, nil, state(core.WorkerWorking))
+				f.observes(7, nil, finished(7, core.ResultPROpen))
+			},
+			want:   []core.EventType{core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerObserved, core.EventWorkerFinished},
+			reason: core.ReasonDone, phase: core.PhaseFinished,
 		},
 		{
 			name: "worktree exists, so the next issue",
@@ -448,6 +465,27 @@ func TestEngine_Run_ResumeAfterCrashDuringStart(t *testing.T) {
 		assert.Equal(t, core.ReasonError, f.state.Run.FinishReason)
 		assert.Equal(t, core.PhaseStarting, f.replayed(t).Workers[7].Phase, "the next run looks again")
 	})
+}
+
+// When nobody knows whether the session exists, the worker stays starting and the next run adopts it.
+func TestEngine_Run_StartUnknown(t *testing.T) {
+	s := store.NewMemory(fixedClock{})
+
+	f := newFixture(t, s)
+	f.backlog(7, 8)
+	f.starts(7, core.WorkerRef{}, fmt.Errorf("%w: no list", core.ErrStartUnknown))
+
+	require.ErrorIs(t, f.run(t.Context()), core.ErrStartUnknown)
+	assert.Equal(t, core.ReasonError, f.state.Run.FinishReason)
+	assert.Equal(t, []core.EventType{core.EventRunStarted, core.EventWorkerStarting, core.EventRunFinished}, f.types())
+
+	f = newFixture(t, s)
+	f.backlog(7, 8)
+	f.runtime.EXPECT().FindWorker(mock.Anything, forIssue(7)).Return(core.WorkerRef{ID: testID}, true, nil).Once()
+	f.observes(7, nil, finished(7, core.ResultPROpen))
+
+	require.NoError(t, f.run(t.Context()))
+	assert.Equal(t, core.PhaseFinished, f.replayed(t).Workers[7].Phase)
 }
 
 func TestEngine_Run_WorkersUnreadable(t *testing.T) {

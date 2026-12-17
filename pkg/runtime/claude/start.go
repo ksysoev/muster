@@ -36,14 +36,20 @@ var backgroundedPattern = regexp.MustCompile(`backgrounded · ([A-Za-z0-9_-]+)`)
 // StartWorker starts a background session that runs /implement-issue on the issue of cmd, in a new worktree, and
 // returns it. If claude fails or prints no session id, the session is looked up before giving up.
 //
-// It returns a *core.WorktreeExistsError when the worktree is there already, and errors wrapping ErrNotFound and
-// ErrNotTrusted when claude is not installed or does not trust the checkout.
+// It returns a *core.WorktreeExistsError when the worktree is there already. With cmd.Recover it first waits for a
+// session in it, because the claude of the process that was cut short may still be starting one. It returns errors
+// wrapping ErrNotFound and ErrNotTrusted when claude is not installed or does not trust the checkout, and
+// core.ErrStartUnknown when a session may exist but the sessions cannot be listed.
 //
 //nolint:gocritic // hugeParam: the signature is core.Runtime's
 func (r *Runtime) StartWorker(ctx context.Context, cmd core.StartWorker) (core.WorkerRef, error) {
 	path := r.worktreePath(cmd.Worktree)
 
 	if _, err := os.Lstat(path); err == nil {
+		if cmd.Recover {
+			return r.awaitWorker(ctx, &cmd, path)
+		}
+
 		return core.WorkerRef{}, core.NewWorktreeExistsError(path)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return core.WorkerRef{}, fmt.Errorf("failed to check the worktree: %w", err)
@@ -72,7 +78,7 @@ func (r *Runtime) StartWorker(ctx context.Context, cmd core.StartWorker) (core.W
 
 	ref, ok, ferr := r.FindWorker(ctx, cmd)
 	if ferr != nil {
-		return core.WorkerRef{}, errors.Join(err, ferr)
+		return core.WorkerRef{}, fmt.Errorf("%w: %w: %w", core.ErrStartUnknown, err, ferr)
 	}
 
 	if ok {
@@ -80,6 +86,31 @@ func (r *Runtime) StartWorker(ctx context.Context, cmd core.StartWorker) (core.W
 	}
 
 	return core.WorkerRef{}, err
+}
+
+// awaitWorker looks for the session of cmd, whose worktree at path exists, until it shows up or worktreeWait is over.
+func (r *Runtime) awaitWorker(ctx context.Context, cmd *core.StartWorker, path string) (core.WorkerRef, error) {
+	// Not a deadline of ctx: that would cut a call to claude short and look like sessions that cannot be listed.
+	over := time.After(r.worktreeWait)
+
+	for {
+		ref, ok, err := r.FindWorker(ctx, *cmd)
+
+		switch {
+		case ok:
+			return ref, nil
+		case err != nil:
+			return core.WorkerRef{}, fmt.Errorf("%w: worktree %s exists: %w", core.ErrStartUnknown, path, err)
+		}
+
+		select {
+		case <-ctx.Done():
+			return core.WorkerRef{}, fmt.Errorf("%w: worktree %s exists: %w", core.ErrStartUnknown, path, ctx.Err())
+		case <-over:
+			return core.WorkerRef{}, core.NewWorktreeExistsError(path)
+		case <-time.After(r.worktreePoll):
+		}
+	}
 }
 
 // launch runs claude --bg for cmd.

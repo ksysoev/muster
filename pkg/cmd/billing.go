@@ -37,8 +37,8 @@ type billingCheck struct {
 	newRun bool
 }
 
-// run prints the warnings. It returns an error when Claude Code is logged out, or when the workers would bill an API
-// key and the user does not agree.
+// run prints the warnings. It returns an error when the workers have neither a valid login nor an API key, or when
+// they would bill an API key and the user does not agree.
 func (b *billingCheck) run(ctx context.Context) error {
 	keys := b.source.APIKeySources()
 
@@ -52,10 +52,10 @@ func (b *billingCheck) run(ctx context.Context) error {
 	case !auth.LoggedIn && len(keys) == 0:
 		return errors.New("Claude Code is not logged in: run `claude auth login`") //nolint:staticcheck // ST1005: Claude Code is a name
 	case !auth.LoggedIn || auth.LoginExpiresAt.IsZero():
-	case !auth.LoginExpiresAt.After(b.now):
-		b.warn("the Claude Code login expired at %s, run `claude auth login`", formatTime(auth.LoginExpiresAt))
+	case !auth.LoginExpiresAt.After(b.now) && len(keys) == 0:
+		return fmt.Errorf("the Claude Code login expired at %s: run `claude auth login`", formatTime(auth.LoginExpiresAt))
 	case !auth.LoginExpiresAt.After(b.now.Add(loginWarning)):
-		b.warn("the Claude Code login expires at %s and workers stop then, run `claude auth login` to renew it",
+		b.warn("the Claude Code login expires at %s, run `claude auth login` to renew it: workers that use it stop then",
 			formatTime(auth.LoginExpiresAt))
 	}
 

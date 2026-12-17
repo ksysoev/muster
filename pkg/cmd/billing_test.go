@@ -64,7 +64,15 @@ func TestBillingCheck(t *testing.T) {
 		},
 		{
 			name: "login expired", source: fakeBilling{auth: claude.Auth{LoggedIn: true, LoginExpiresAt: now}},
-			want: []string{"Warning: the Claude Code login expired at 2026-12-17T10:00:00Z"},
+			wantErr: "the Claude Code login expired at 2026-12-17T10:00:00Z: run `claude auth login`",
+		},
+		{
+			name: "login expired, with a key", yes: true, want: []string{"login expires at 2026-12-17T10:00:00Z", "would bill an API key"},
+			source: fakeBilling{auth: claude.Auth{LoggedIn: true, LoginExpiresAt: now}, keys: key},
+		},
+		{
+			name: "login expires soon, with a key", yes: true, want: []string{"login expires at 2026-12-17T11:00:00Z", "would bill an API key"},
+			source: fakeBilling{auth: claude.Auth{LoggedIn: true, LoginExpiresAt: now.Add(time.Hour)}, keys: key},
 		},
 		{name: "expiry not known", source: fakeBilling{auth: claude.Auth{LoggedIn: true}}, not: []string{"Warning"}},
 		{name: "logged out", wantErr: "run `claude auth login`"},

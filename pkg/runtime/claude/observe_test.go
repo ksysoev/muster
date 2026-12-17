@@ -3,6 +3,7 @@ package claude
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -89,6 +90,16 @@ func TestRuntime_ObserveWorkers_Fixtures(t *testing.T) {
 			want: core.WorkerObserved{State: core.WorkerIdle},
 		},
 		{
+			name: "done and its process gone", id: "aaaa0001", transcript: plainText,
+			list: withRow(t, readFixture(t, "agents", "done.json"), func(row map[string]any) { delete(row, "pid") }),
+			want: core.WorkerObserved{State: core.WorkerEnded, EndState: core.EndStopped},
+		},
+		{
+			name: "question and its process gone", id: "aaaa0003", transcript: questionText,
+			list: withRow(t, readFixture(t, "agents", "question-done.json"), func(row map[string]any) { delete(row, "pid") }),
+			want: core.WorkerObserved{State: core.WorkerBlocked, BlockedOn: core.BlockedOnQuestion, AskedAt: questionAt},
+		},
+		{
 			name: "stopped", list: readFixture(t, "agents", "stopped.json"), id: "aaaa0004",
 			want: core.WorkerObserved{State: core.WorkerEnded, EndState: core.EndStopped},
 		},
@@ -123,6 +134,41 @@ func TestRuntime_ObserveWorkers_Fixtures(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, []core.Observation{{Observed: tt.want}}, obs)
+		})
+	}
+}
+
+// A prompt is in the session list, so it is reported without the transcript. A question is only in the transcript.
+func TestRuntime_ObserveWorkers_TranscriptUnreadable(t *testing.T) {
+	blocked := func(on core.BlockedOn) []core.Observation {
+		return []core.Observation{{Observed: core.WorkerObserved{Issue: 7, ID: "aaaa0002", State: core.WorkerBlocked, BlockedOn: on}}}
+	}
+	permission := readFixture(t, "agents", "permission.json")
+
+	tests := []struct {
+		waitingFor any
+		name       string
+		want       []core.Observation
+		wantErr    bool
+	}{
+		{name: "permission", waitingFor: "permission prompt", want: blocked(core.BlockedOnPermission)},
+		{name: "dialog", waitingFor: "question", want: blocked(core.BlockedOnDialog)},
+		{name: "question or idle", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, runner := newTestRuntime(t)
+			list := withRow(t, permission, func(row map[string]any) { row["waitingFor"] = tt.waitingFor })
+			runner.EXPECT().Run(mock.Anything, r.dir, listArgs).Return(Output{Stdout: []byte(list)}, nil).Once()
+
+			// A directory in place of the transcript cannot be read.
+			require.NoError(t, os.MkdirAll(filepath.Join(r.configDir, "projects", "p", "aaaa0002-0000-4000-8000-000000000002.jsonl"), 0o750))
+
+			obs, err := r.ObserveWorkers(t.Context(), []core.Worker{{Issue: 7, ID: "aaaa0002", Phase: core.PhaseWorking}})
+
+			assert.Equal(t, tt.wantErr, err != nil)
+			assert.Equal(t, tt.want, obs)
 		})
 	}
 }

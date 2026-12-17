@@ -22,6 +22,9 @@ type Runtime struct {
 	configDir string
 	// managedSettings is the settings file of the machine's administrator.
 	managedSettings string
+	// worktreeWait is how long a recovered start waits for the session of a worktree that exists already, looking
+	// every worktreePoll.
+	worktreeWait, worktreePoll time.Duration
 }
 
 // New returns a Runtime that runs claude through runner for the main checkout dir. configDir is Claude Code's
@@ -29,6 +32,7 @@ type Runtime struct {
 func New(runner Runner, dir, configDir string) *Runtime {
 	return &Runtime{
 		runner: runner, now: time.Now, dir: dir, configDir: configDir, managedSettings: managedSettingsFile(),
+		worktreeWait: 30 * time.Second, worktreePoll: 2 * time.Second,
 	}
 }
 

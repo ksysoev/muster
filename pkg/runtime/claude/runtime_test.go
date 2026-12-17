@@ -25,6 +25,7 @@ func newTestRuntime(t *testing.T) (*Runtime, *MockRunner) {
 	runner := NewMockRunner(t)
 	r := New(runner, t.TempDir(), t.TempDir())
 	r.managedSettings = ""
+	r.worktreeWait, r.worktreePoll = 50*time.Millisecond, time.Millisecond
 	r.now = func() time.Time { return time.UnixMilli(startedMilli) }
 
 	return r, runner
@@ -181,7 +182,8 @@ func TestRuntime_StartWorker_Fallback(t *testing.T) {
 		{name: "failed but a session", launchErr: exit1("timeout"), row: true},
 		{name: "no id and no session", launch: Output{Stdout: []byte("ok")}, list: "[]", wantErr: ErrNoSession, wantText: "ok"},
 		{name: "failed and no session", launchErr: exit1("disclaimer first"), list: "[]", wantText: "disclaimer first"},
-		{name: "failed and no list", launchErr: exit1("broken"), list: "{}", wantErr: ErrAgentList, wantText: "broken"},
+		{name: "failed and no list", launchErr: exit1("broken"), list: "{}", wantErr: core.ErrStartUnknown, wantText: "broken"},
+		{name: "no id and no list", launch: Output{Stdout: []byte("ok")}, list: "{}", wantErr: core.ErrStartUnknown, wantText: "ok"},
 		{name: "not installed", launchErr: ErrNotFound, wantErr: ErrNotFound},
 		{
 			name: "not trusted", launch: Output{Stderr: []byte(trust)}, launchErr: exit1(trust),
@@ -221,6 +223,57 @@ func TestRuntime_StartWorker_Fallback(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantText)
 		})
 	}
+}
+
+// A muster that was killed during a start can leave a claude behind that has made the worktree and not the session yet.
+func TestRuntime_StartWorker_RecoverWithWorktree(t *testing.T) {
+	setup := func(t *testing.T) (*Runtime, *MockRunner, core.StartWorker) {
+		t.Helper()
+
+		r, runner := newTestRuntime(t)
+		require.NoError(t, os.MkdirAll(r.worktreePath("issue-7"), 0o750))
+
+		cmd := startCmd(nil)
+		cmd.Recover, cmd.RequestedAt = true, time.UnixMilli(startedMilli)
+
+		return r, runner, cmd
+	}
+
+	t.Run("session shows up late", func(t *testing.T) {
+		r, runner, cmd := setup(t)
+		row := `[{"id":"aaaa0001","name":"r-7","kind":"background","cwd":"` + r.dir + `","startedAt":` + strconv.Itoa(startedMilli) + `}]`
+
+		runner.EXPECT().Run(mock.Anything, r.dir, listArgs).Return(Output{Stdout: []byte("[]")}, nil).Twice()
+		runner.EXPECT().Run(mock.Anything, r.dir, listArgs).Return(Output{Stdout: []byte(row)}, nil).Once()
+
+		r.worktreeWait = time.Minute
+
+		ref, err := r.StartWorker(t.Context(), cmd)
+
+		require.NoError(t, err)
+		assert.Equal(t, "aaaa0001", ref.ID)
+	})
+
+	t.Run("no session", func(t *testing.T) {
+		r, runner, cmd := setup(t)
+		runner.EXPECT().Run(mock.Anything, r.dir, listArgs).Return(Output{Stdout: []byte("[]")}, nil)
+
+		_, err := r.StartWorker(t.Context(), cmd)
+
+		var exists *core.WorktreeExistsError
+
+		require.ErrorAs(t, err, &exists)
+	})
+
+	t.Run("sessions cannot be listed", func(t *testing.T) {
+		r, runner, cmd := setup(t)
+		runner.EXPECT().Run(mock.Anything, r.dir, listArgs).Return(Output{}, errors.New("no daemon")).Once()
+
+		_, err := r.StartWorker(t.Context(), cmd)
+
+		require.ErrorIs(t, err, core.ErrStartUnknown)
+		assert.ErrorContains(t, err, "no daemon")
+	})
 }
 
 func TestRuntime_FindWorker(t *testing.T) {
