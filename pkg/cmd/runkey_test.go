@@ -1,6 +1,9 @@
 package cmd
 
 import (
+	"bytes"
+	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -163,6 +166,20 @@ func TestStatus_NumericTitleWithoutGitHub(t *testing.T) {
 
 	_, err = statusCmd(t, "o/r", "--milestone", "2027")
 	require.ErrorContains(t, err, "error connecting to api.github.com")
+
+	// setup() replaces the default logger, so call runStatus directly to see the warning.
+	var logs bytes.Buffer
+
+	prev := slog.Default()
+
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+
+	cmd := newStatusCommand(&cmdFlags{})
+	require.NoError(t, cmd.Flags().Set("milestone", "2026"))
+	require.NoError(t, runStatus(t.Context(), io.Discard, github.New(github.ExecRunner{}), "", cmd.Flags(), []string{"o/r"}))
+	assert.Contains(t, logs.String(), "level=WARN")
+	assert.Contains(t, logs.String(), "error connecting to api.github.com")
 }
 
 func TestRun_NoRepositoryFound(t *testing.T) {

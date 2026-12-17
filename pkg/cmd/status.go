@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/url"
 	"os/exec"
 	"path/filepath"
@@ -50,7 +51,8 @@ func newStatusCommand(flags *cmdFlags) *cobra.Command {
 // runStatus finds the run named by args and the milestone setting with resolveRunKey, replays its event log and writes
 // its header to w.
 // A run whose log is missing or has no run_started event is reported as no run yet, which is not an error.
-// When a milestone number cannot be looked up, a run of the milestone with that number as its title is still shown.
+// When a milestone number cannot be looked up, a run of the milestone with that number as its title is still shown,
+// with a warning.
 func runStatus(ctx context.Context, w io.Writer, titler milestoneTitler, configPath string, flagSet *pflag.FlagSet,
 	args []string,
 ) error {
@@ -75,8 +77,13 @@ func runStatus(ctx context.Context, w io.Writer, titler milestoneTitler, configP
 	}
 
 	// Runs are only ever stored under titles, so a log found here belongs to the milestone titled like the number.
-	if keyErr != nil && len(events) == 0 {
-		return keyErr
+	if keyErr != nil {
+		if len(events) == 0 {
+			return keyErr
+		}
+
+		slog.Warn("Milestone number not looked up, showing the run of the milestone with that title",
+			slog.String("milestone", key.Milestone), slog.Any("error", keyErr))
 	}
 
 	state, err := replay(events)
