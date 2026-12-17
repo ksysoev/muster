@@ -60,6 +60,8 @@ func TestReduce_AnswerEvents(t *testing.T) {
 			name: "failed", in: sent, typ: EventAnswerFailed, payload: `{"issue":1,"id":"aaaa0001","reason":"no"}`,
 			want: &Answer{AskedAt: askedTime, GivenAt: finishTime, Ask: "A?", Text: "a", Failure: "no"},
 		},
+		{name: "not sent", in: sent, typ: EventAnswerFailed, payload: `{"issue":1,"id":"aaaa0001","reason":"no","not_sent":true}`},
+		{name: "not sent, no reason", in: sent, typ: EventAnswerFailed, payload: `{"issue":1,"id":"aaaa0001","not_sent":true}`, wantErr: "no reason"},
 		{name: "failed without a reason", in: sent, typ: EventAnswerFailed, payload: `{"issue":1,"id":"aaaa0001"}`, wantErr: "no reason"},
 		{name: "failed twice", in: failed, typ: EventAnswerFailed, payload: `{"issue":1,"id":"aaaa0001","reason":"no"}`, wantErr: "no answer is on its way"},
 		{name: "other worker", in: sent, typ: EventAnswerFailed, payload: `{"issue":1,"id":"x","reason":"no"}`, wantErr: "no active worker"},
@@ -124,6 +126,53 @@ func TestReduce_AnswerKept(t *testing.T) {
 
 	next := observe(s, WorkerObserved{State: WorkerBlocked, BlockedOn: BlockedOnQuestion, AskedAt: finishTime, Ask: "A?"})
 	assert.Nil(t, next.Workers[1].Answer, "asked again")
+}
+
+// An answer that was not sent leaves the question as it was before, but for the note that the session may be stopped.
+func TestReduce_AnswerNotSent(t *testing.T) {
+	const given = `{"issue":1,"id":"aaaa0001","text":"a"}`
+
+	question := withItem(asking(BlockedOnQuestion, "A?"), AttentionOpened{
+		Kind: AttentionQuestion, Issue: 1, Worker: "aaaa0001", Since: askedTime, Text: "A?",
+	})
+	apply := func(s State, typ EventType, payload string) State {
+		s, _, err := Reduce(s, event(9, typ, finishTime, payload))
+		require.NoError(t, err)
+
+		return s
+	}
+
+	s := apply(apply(question, EventAnswerGiven, given), EventAnswerFailed, `{"issue":1,"id":"aaaa0001","reason":"no","not_sent":true}`)
+	assert.Equal(t, "no", s.Workers[1].NotSent)
+	require.NoError(t, CheckAnswer(&s, &AnswerRequest{Issue: 1, Item: 5, Text: "a"}))
+
+	opened, resolved := AttentionChanges(&s, finishTime)
+	assert.Empty(t, opened)
+	assert.Empty(t, resolved)
+
+	again := apply(s, EventAnswerGiven, given)
+	assert.Empty(t, again.Workers[1].NotSent)
+
+	for _, payload := range []string{
+		`{"issue":1,"id":"aaaa0001","state":"working"}`,
+		`{"issue":1,"id":"aaaa0001","state":"blocked","blocked_on":"question","asked_at":"2026-12-17T10:00:00Z","ask":"B?"}`,
+	} {
+		assert.Empty(t, apply(s, EventWorkerObserved, payload).Workers[1].NotSent, "the worker went on")
+	}
+}
+
+// Nobody is sending an answer any more once another process goes on with the run.
+func TestReduce_AnswerInterrupted(t *testing.T) {
+	in := changeWorker(asking(BlockedOnQuestion, "A?"), func(w *Worker) {
+		w.Answer = &Answer{AskedAt: askedTime, Ask: "A?", Text: "a"}
+	})
+	require.True(t, in.Workers[1].Answer.Sending())
+
+	s, _, err := Reduce(in, event(9, EventRunResumed, finishTime, `{"config":{"repo":"o/r"}}`))
+	require.NoError(t, err)
+	assert.False(t, s.Workers[1].Answer.Sending())
+	assert.True(t, s.Workers[1].Answer.Undelivered())
+	assert.True(t, in.Workers[1].Answer.Sending(), "the input is not changed")
 }
 
 func TestCheckAnswer(t *testing.T) {

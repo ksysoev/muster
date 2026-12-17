@@ -46,17 +46,18 @@ const answerIntro = "The user's answer to your question:\n\n"
 // background with the message and checks that the same session is back in its worktree. A session that a process still
 // holds is never resumed, as claude would start a copy of it in the main checkout.
 //
-// It returns an error wrapping ErrNotAsking, and has done nothing, when the worker does anything but wait for this
-// answer, and one wrapping ErrOtherCheckout when the worker belongs to another checkout than the one of r. After any other error the session may be stopped; claude attach wakes it.
+// Up to the resume nothing is sent, and the errors wrap core.ErrNotSent. Such an error also wraps ErrNotAsking when the
+// worker does anything but wait for this answer, and ErrOtherCheckout when it belongs to another checkout than the one
+// of r; nothing was done then. After any other error the session may be stopped; claude attach wakes it.
 func (r *Runtime) SendMessage(ctx context.Context, cmd core.SendMessage) error { //nolint:gocritic // hugeParam: the signature is core.Runtime's
 	row, err := r.asking(ctx, &cmd)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", core.ErrNotSent, err)
 	}
 
 	if row.PID != 0 {
 		if err := r.stop(ctx, cmd.ID); err != nil {
-			return err
+			return fmt.Errorf("%w: %w", core.ErrNotSent, err)
 		}
 	}
 
@@ -71,7 +72,6 @@ func (r *Runtime) SendMessage(ctx context.Context, cmd core.SendMessage) error {
 	}
 
 	// Whatever claude said, the list tells whether the session goes on.
-	worktree := resolvePath(r.worktreePath(cmd.Worktree))
 	grace := resumeGrace
 
 	// claude refused clearly, so nothing is on its way.
@@ -81,7 +81,7 @@ func (r *Runtime) SendMessage(ctx context.Context, cmd core.SendMessage) error {
 	}
 
 	woken, lerr := r.awaitRow(ctx, cmd.ID, grace, func(a *agent) bool {
-		return a != nil && a.PID != 0 && resolvePath(a.Cwd) == worktree
+		return a != nil && a.PID != 0 && isWithin(r.worktreePath(cmd.Worktree), a.Cwd)
 	})
 	if woken {
 		return nil

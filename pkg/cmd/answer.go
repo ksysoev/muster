@@ -44,10 +44,11 @@ func newAnswerCommand(flags *cmdFlags) *cobra.Command {
 		Short: "Answer the question of a worker",
 		Long: "Answer the question that the worker of an issue asks. \"muster status\" lists the open questions.\n\n" +
 			"The text is the second argument; without it, or when it is \"-\", it is read from standard input.\n\n" +
-			"Only a question in plain text can be answered, and only once. muster never answers a permission prompt or\n" +
+			"Only a question in plain text can be answered, and only once; when nothing could be sent, this command says so\n" +
+			"and you can run it again. muster never answers a permission prompt or\n" +
 			"a dialog: open the session with claude attach <id> for those.\n\n" +
 			"While \"muster run\" is working on the run, it is handed the answer and sends it. Otherwise this command sends\n" +
-			"it and must be started in a local clone of the repository. An answer that cannot be delivered is recorded,\n" +
+			"it and must be started in a local clone of the repository. An answer that may not have arrived is recorded,\n" +
 			"and the text to paste after claude attach <id> is printed; the exit status is not 0 then. The worker keeps its\n" +
 			"place in the run until you do that or give it up with claude rm <id>.\n\n" +
 			"Before this command sends an answer itself, it checks who pays, like \"muster run\": when the worker would bill an\n" +
@@ -407,6 +408,7 @@ func (a *answerer) outcome(r *core.AnswerRequest) (done bool, given string, err 
 			ID      string `json:"id"`
 			Reason  string `json:"reason"`
 			Issue   int    `json:"issue"`
+			NotSent bool   `json:"not_sent"`
 		}
 
 		switch events[i].Type {
@@ -427,6 +429,10 @@ func (a *answerer) outcome(r *core.AnswerRequest) (done bool, given string, err 
 		case given != "" && p.Issue == r.Issue && events[i].Type == core.EventAnswerDelivered:
 			return true, given, nil
 		case given != "" && p.Issue == r.Issue && events[i].Type == core.EventAnswerFailed:
+			if p.NotSent {
+				return true, given, engine.NewNotSentError(p.Reason)
+			}
+
 			return true, given, engine.NewNotDeliveredError(p.ID, p.Reason)
 		}
 	}

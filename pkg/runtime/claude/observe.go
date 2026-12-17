@@ -74,9 +74,9 @@ func (r *Runtime) observe(w *core.Worker, agents []agent) (core.WorkerObserved, 
 
 	switch row.State {
 	case stateStopped:
-		// A worker is stopped to send it an answer. When that went wrong afterwards, it still has its question and goes on
+		// A worker is stopped to send it an answer. When that went wrong, it still has its question and goes on
 		// once the user attaches to it. An end is final, so a question that cannot be read right now is not taken for one.
-		if w.Answer.Undelivered() {
+		if w.Answer.Undelivered() || w.NotSent != "" {
 			last, err := r.lastMessage(row.SessionID)
 			if err != nil {
 				return o, err

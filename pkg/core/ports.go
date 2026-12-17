@@ -58,8 +58,9 @@ type Runtime interface {
 	// when they were before, and an error when either is left. It never discards work that exists only in the worktree.
 	RemoveWorker(ctx context.Context, cmd RemoveWorker) error
 	// SendMessage sends the user's answer to a worker that ended its turn with a question. It returns nil only when the
-	// worker surely got it. Otherwise it returns an error, and the answer may or may not have arrived. A worker that does
-	// anything else, above all one that waits for a permission or in a dialog, is sent nothing and is left as it is.
+	// worker surely got it. Otherwise it returns an error, and the answer may or may not have arrived, unless the error
+	// wraps ErrNotSent. A worker that does anything else, above all one that waits for a permission or in a dialog, is
+	// sent nothing and is left as it is.
 	SendMessage(ctx context.Context, cmd SendMessage) error
 }
 
@@ -79,6 +80,10 @@ type Forge interface {
 
 // ErrStartUnknown is wrapped by the error of Runtime.StartWorker when a session may or may not have been started.
 var ErrStartUnknown = errors.New("cannot tell whether the worker was started")
+
+// ErrNotSent is wrapped by the error of Runtime.SendMessage when nothing was sent, so that the answer can be given again.
+// The worker's session may be stopped.
+var ErrNotSent = errors.New("nothing was sent to the worker")
 
 // ErrWorkersUnreadable is wrapped by the error of Runtime.ObserveWorkers when the state of no worker can be read.
 var ErrWorkersUnreadable = errors.New("cannot read the workers' states")

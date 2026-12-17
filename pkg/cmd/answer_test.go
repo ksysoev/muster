@@ -146,6 +146,60 @@ func TestAnswer_NotDelivered(t *testing.T) {
 	require.ErrorContains(t, err, "and paste it: Use A")
 }
 
+// When nothing was sent the question can be answered again, with and without a run that is going.
+func TestAnswer_NotSent(t *testing.T) {
+	const asked = "#7 asks: A or B?"
+
+	check := func(t *testing.T, w *world) {
+		t.Helper()
+
+		out, err := answerCmd(t.Context(), "", "7", "Use A")
+		require.ErrorContains(t, err, "nothing was sent to the worker: failed to stop session aaaa0007")
+		require.ErrorContains(t, err, "run muster answer again once that is fixed")
+		assert.Empty(t, out)
+		assert.Empty(t, w.calls(t, "resume "))
+
+		status, err := statusCmd(t)
+		require.NoError(t, err)
+		assert.Contains(t, status, asked+` — muster answer 7`)
+
+		require.NoError(t, os.Remove(filepath.Join(w.bin, "refuse-stop")))
+
+		_, err = answerCmd(t.Context(), "", "7", "Use A")
+		require.NoError(t, err)
+		assert.Equal(t, "The user's answer to your question:\n\nUse A", w.answered(t))
+	}
+
+	t.Run("without a run", func(t *testing.T) {
+		w := newWorld(t)
+		w.write(t, "A or B?", w.bin, "ask-7")
+		w.write(t, "no", w.bin, "refuse-stop")
+		w.interruptedRun(t, asked)
+		check(t, w)
+	})
+
+	t.Run("while running", func(t *testing.T) {
+		w := newWorld(t)
+		w.write(t, "A or B?", w.bin, "ask-7")
+		w.write(t, "no", w.bin, "refuse-stop")
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		var out output
+
+		ended := make(chan error, 1)
+
+		go func() { ended <- w.muster(ctx, &out) }()
+
+		require.Eventually(t, func() bool { return strings.Contains(out.String(), asked) }, 20*time.Second, 5*time.Millisecond)
+		check(t, w)
+		cancel()
+		require.NoError(t, <-ended)
+		assert.Contains(t, out.String(), `(exit 1): no. Once that is fixed: muster answer 7 --repo o/repo "<your answer>"`)
+	})
+}
+
 // A worker that this command wakes bills what the environment of this command says.
 func TestAnswer_Billing(t *testing.T) {
 	const key = "would bill an API key"
@@ -351,6 +405,14 @@ func TestAnswerer_HandOver(t *testing.T) {
 			events: func(t *testing.T, log *store.Log) {
 				t.Helper()
 				record(t, log, core.EventAnswerRefused, core.AnswerRefused{Issue: 7, Request: "r1", Reason: "because"})
+			},
+		},
+		{
+			name: "not sent", taken: true, settled: true, wantErr: "run muster answer again",
+			events: func(t *testing.T, log *store.Log) {
+				t.Helper()
+				record(t, log, core.EventAnswerGiven, given)
+				record(t, log, core.EventAnswerFailed, core.AnswerFailed{Issue: 7, ID: "aaaa0007", Reason: "no", NotSent: true})
 			},
 		},
 		{name: "run ended before it took the answer", gone: true},

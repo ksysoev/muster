@@ -112,12 +112,13 @@ type runView struct {
 	lastEvent time.Time
 	// state is the state after the last event.
 	state core.State
-	// writer is only set for a run that is started and not finished.
+	// writer is only set for a run that is started and either not finished or with an answer that is being sent.
 	writer writerState
 }
 
 // readRun replays the event log in the run directory dir and, for a run that has not finished, asks inUse whether a
-// process still works on it. A lock that cannot be checked is logged and leaves the writer unknown.
+// process still works on it. It also asks for a finished run with an answer on its way, which "muster answer" may be
+// sending. A lock that cannot be checked is logged and leaves the writer unknown.
 func readRun(dir string, inUse func(dir string) (bool, error)) (runView, error) {
 	seen := -1
 
@@ -137,7 +138,7 @@ func readRun(dir string, inUse func(dir string) (bool, error)) (runView, error) 
 			view.lastEvent = events[len(events)-1].Time
 		}
 
-		if !view.state.Run.Started || view.state.Run.Finished {
+		if !state.Run.Started || (state.Run.Finished && !isSending(&state)) {
 			return view, nil
 		}
 
@@ -164,6 +165,17 @@ func readRun(dir string, inUse func(dir string) (bool, error)) (runView, error) 
 		// log that did not grow was left behind.
 		seen = len(events)
 	}
+}
+
+// isSending reports whether the log of s leaves open what became of an answer.
+func isSending(s *core.State) bool {
+	for issue := range s.Workers {
+		if w := s.Workers[issue]; w.Active() && w.Answer.Sending() {
+			return true
+		}
+	}
+
+	return false
 }
 
 // resolveRepo returns the repository named by args or, without one, the GitHub repository of the origin remote of
@@ -313,7 +325,15 @@ func printStatus(w io.Writer, repo, milestone string, view *runView, now time.Ti
 	_, _ = fmt.Fprintf(w, "attention: %d\n", len(items))
 
 	for i := range items {
-		_, _ = fmt.Fprintf(w, "  %s  %s\n", ageText(now.Sub(items[i].OpenedAt)), attentionText(&items[i], &view.state))
+		text := attentionText(&items[i], &view.state)
+
+		// Without a process nobody knows whether the answer arrived.
+		worker := view.state.Workers[items[i].Issue]
+		if items[i].Kind == core.AttentionQuestion && worker.Answer.Sending() && view.writer == writerAlive {
+			text = sendingText(&items[i])
+		}
+
+		_, _ = fmt.Fprintf(w, "  %s  %s\n", ageText(now.Sub(items[i].OpenedAt)), text)
 	}
 }
 

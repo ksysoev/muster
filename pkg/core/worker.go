@@ -177,6 +177,9 @@ type Worker struct {
 	Result *WorkerFinished `json:"result,omitempty"`
 	// Answer is the user's answer to the last question the worker asked, or nil.
 	Answer *Answer `json:"answer,omitempty"`
+	// NotSent says why the last answer to the question that the worker asks now was not sent, empty when none failed so.
+	// The session may be stopped then, for the answer and not by the user.
+	NotSent string `json:"not_sent,omitempty"`
 	// ID is the short id of the worker's session, empty until it is known.
 	ID string `json:"id,omitempty"`
 	// Name is the name of the worker's session.
@@ -364,6 +367,10 @@ func applyWorkerObserved(s *State, e *Event) error {
 		return invalidEvent(e, reason)
 	}
 
+	if p.BlockedOn != BlockedOnQuestion || !p.AskedAt.Equal(w.AskedAt) || p.Ask != w.Ask {
+		w.NotSent = ""
+	}
+
 	w.Phase = phaseOf(p.State)
 	w.BlockedOn = p.BlockedOn
 	w.AskedAt = p.AskedAt
@@ -440,7 +447,7 @@ func applyWorkerFinished(s *State, e *Event) error {
 	w.Phase = PhaseFinished
 	w.BlockedOn = ""
 	w.AskedAt = time.Time{}
-	w.Ask, w.Why, w.Answer = "", "", nil
+	w.Ask, w.Why, w.Answer, w.NotSent = "", "", nil, ""
 	w.Result = &p
 	w.startCleanup(&s.Run.Config)
 	s.setWorker(&w)

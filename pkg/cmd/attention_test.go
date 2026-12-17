@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
 )
@@ -66,6 +67,14 @@ func TestAttentionText(t *testing.T) {
 			name: "needs triage", item: itemOf(core.AttentionNeedsTriage, "Title", ""),
 			want: "#7 needs triage: Title — triage it, with /review-issues or by hand, and remove the label needs-triage; " +
 				"it is not started before",
+		},
+		{
+			name: "needs triage with a worker", item: itemOf(core.AttentionNeedsTriage, "Title", ""), state: answered,
+			want: "#7 needs triage: Title — triage it, with /review-issues or by hand, and remove the label needs-triage",
+		},
+		{
+			name: "needs review with a worker", item: itemOf(core.AttentionNeedsReview, "Title", ""), state: answered,
+			want: "#7 needs review: Title — review it, with /review-issues 7 or by hand, and remove the label needs-review",
 		},
 		{
 			name: "needs review", item: itemOf(core.AttentionNeedsReview, "Title", ""),
@@ -146,6 +155,56 @@ func TestReporter_Attention(t *testing.T) {
 			assert.Equal(t, tt.want, out.String())
 		})
 	}
+}
+
+// While a process sends the answer there is nothing to paste. Without one nobody knows whether it arrived.
+func TestPrintStatus_Sending(t *testing.T) {
+	const sending, paste = "#7 asks: A? — your answer is being sent\n", "#7 asks: A? — claude attach aaaa0007 and paste your answer"
+
+	tests := []struct {
+		name   string
+		answer core.Answer
+		want   string
+		writer writerState
+	}{
+		{name: "being sent", writer: writerAlive, want: sending},
+		{name: "no process", writer: writerGone, want: paste},
+		{name: "not known", writer: writerUnknown, want: paste},
+		{name: "failed", writer: writerAlive, answer: core.Answer{Failure: "no"}, want: paste},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+
+			printStatus(&out, "o/r", "", &runView{writer: tt.writer, state: core.State{
+				Run: core.Run{Started: true}, Attention: []core.Attention{itemOf(core.AttentionQuestion, "A?", "")},
+				Workers: map[int]core.Worker{7: {Answer: &tt.answer}},
+			}}, time.Time{})
+
+			assert.Contains(t, out.String(), tt.want)
+		})
+	}
+}
+
+// "muster answer" sends an answer also after the run has finished, so the lock is asked for then too.
+func TestReadRun_Sending(t *testing.T) {
+	a, log := handed(t)
+	record(t, log, core.EventRunStarted, core.RunStarted{Config: core.RunConfig{Repo: "o/r", Parallel: 1}})
+	record(t, log, core.EventTaskObserved, core.TaskObserved{Number: 7})
+	record(t, log, core.EventBacklogObserved, core.BacklogObserved{Repo: "o/r", OpenIssues: []int{7}, Tasks: []int{7}})
+	record(t, log, core.EventWorkerStarting, core.WorkerStarting{Issue: 7, Name: "r-7", Worktree: "issue-7"})
+	record(t, log, core.EventWorkerStarted, core.WorkerStarted{Issue: 7, ID: "aaaa0007"})
+	record(t, log, core.EventWorkerObserved, core.WorkerObserved{
+		Issue: 7, ID: "aaaa0007", State: core.WorkerBlocked, BlockedOn: core.BlockedOnQuestion, Ask: "A?",
+	})
+	record(t, log, core.EventRunFinished, core.RunFinished{Reason: core.ReasonInterrupted})
+	record(t, log, core.EventAnswerGiven, core.AnswerGiven{Issue: 7, ID: "aaaa0007", Text: "A"})
+
+	view, err := readRun(a.dir, func(string) (bool, error) { return true, nil })
+	require.NoError(t, err)
+	assert.Equal(t, writerAlive, view.writer)
+	assert.Contains(t, statusText(&view), "finished at")
 }
 
 func TestPrintStatus_Attention(t *testing.T) {

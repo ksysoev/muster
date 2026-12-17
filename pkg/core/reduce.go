@@ -124,6 +124,14 @@ func applyRunResumed(s *State, e *Event) error {
 	for issue := range s.Workers {
 		w := s.Workers[issue]
 		w.startCleanup(&s.Run.Config)
+
+		// The process that was sending it is gone.
+		if w.Answer.Sending() {
+			answer := *w.Answer
+			answer.Failure = "muster ended while it was sending the answer"
+			w.Answer = &answer
+		}
+
 		s.Workers[issue] = w
 	}
 

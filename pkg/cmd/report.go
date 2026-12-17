@@ -71,13 +71,13 @@ func (r *reporter) event(e core.Event, s *core.State) { //nolint:gocritic // hug
 			}
 		}
 	case core.EventAnswerGiven, core.EventAnswerDelivered, core.EventAnswerFailed, core.EventAnswerRefused:
-		r.answer(&e)
+		r.answer(&e, s)
 	default:
 	}
 }
 
-// answer prints how the user's answer to a worker went.
-func (r *reporter) answer(e *core.Event) {
+// answer prints how the user's answer to a worker went, where s is the state after e.
+func (r *reporter) answer(e *core.Event, s *core.State) {
 	// The payloads of these events have fields of the same names.
 	var p core.AnswerFailed
 	if err := json.Unmarshal(e.Payload, &p); err != nil {
@@ -92,6 +92,12 @@ func (r *reporter) answer(e *core.Event) {
 	case core.EventAnswerDelivered:
 		r.line("#%d: your answer reached worker %s", p.Issue, p.ID)
 	case core.EventAnswerFailed:
+		if p.NotSent {
+			r.line("#%d: %s. Once that is fixed: %s", p.Issue, p.Reason, answerCommand(p.Issue, s))
+
+			return
+		}
+
 		r.line("#%d: your answer was not delivered (%s), paste it yourself: claude attach %s, or give the worker up: claude rm %s",
 			p.Issue, p.Reason, p.ID, p.ID)
 	default:

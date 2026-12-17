@@ -39,9 +39,9 @@ Rules for the runtime:
 
 ### What the runtime does
 
-`SendMessage` (`pkg/runtime/claude/send.go`) follows these rules. It refuses a session whose `cwd` is neither the checkout nor the worktree of the worker, before it stops anything. It also checks that the last message is still the question that the user answered, resumes a row only once it has no `pid`, and waits up to 30 seconds for the row to be back with a `pid` in the worktree. That confirmation decides, not the text claude printed. The message begins with `The user's answer to your question:`, so that an answer is never read as a flag or a slash command.
+`SendMessage` (`pkg/runtime/claude/send.go`) follows these rules. It refuses a session whose `cwd` is neither the checkout nor the worktree of the worker, before it stops anything. It also checks that the last message is still the question that the user answered, resumes a row only once it has no `pid`, and waits up to 30 seconds for the row to be back with a `pid` in the worktree or a directory below it. Up to a failed `claude stop` nothing is sent, and the error says so (`core.ErrNotSent`): the question can be answered again. From the resume on, the answer may have arrived. That confirmation decides, not the text claude printed. The message begins with `The user's answer to your question:`, so that an answer is never read as a flag or a slash command.
 
-A delivery that fails after `claude stop` leaves a session that is `stopped`. While its question has an answer that did not arrive, the runtime still reports it as blocked on the question and not as ended: `claude attach <id>` wakes it. A session that the user stops by hand then looks the same, so the worker keeps its slot until its session is removed: `claude rm <id>` gives it up.
+A delivery that fails during or after `claude stop` leaves a session that may be `stopped`. While its question has an answer that did not arrive or was not sent, the runtime still reports it as blocked on the question and not as ended: `claude attach <id>` wakes it. A session that the user stops by hand then looks the same, so the worker keeps its slot until its session is removed: `claude rm <id>` gives it up.
 
 ## 2. What `claude agents --json --all` reports
 

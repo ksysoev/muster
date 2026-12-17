@@ -61,7 +61,7 @@ attention: 2
 muster answer <issue> [text] [--milestone <title or number>] [--repo owner/repo] [--yes]
 ```
 
-`muster answer` sends your answer to the worker that asked a question. Without a text it reads standard input. While `muster run` is going it hands the answer to that process; otherwise it sends the answer itself, from a local clone of the repository. A question is answered once. An answer that cannot be delivered is recorded, and muster prints the text to paste after `claude attach <id>`. Until you paste it the worker keeps its place in the run; `claude rm <id>` gives the worker up instead. When this command sends the answer itself and the worker would bill an API key, it asks first, like `muster run`; an answer read from standard input needs `--yes` then. Permission prompts and dialogs are refused: muster never answers those.
+`muster answer` sends your answer to the worker that asked a question. Without a text it reads standard input. While `muster run` is going it hands the answer to that process; otherwise it sends the answer itself, from a local clone of the repository. A question is answered once. When nothing could be sent, muster says why, and you can run the command again. An answer that may not have arrived is recorded, and muster prints the text to paste after `claude attach <id>`. Until you paste it the worker keeps its place in the run; `claude rm <id>` gives the worker up instead. When this command sends the answer itself and the worker would bill an API key, it asks first, like `muster run`; an answer read from standard input needs `--yes` then. Permission prompts and dialogs are refused: muster never answers those.
 
 ## What needs you
 
@@ -70,7 +70,7 @@ muster answer <issue> [text] [--milestone <title or number>] [--repo owner/repo]
 - a worker waits for a permission, asks a question or waits in a dialog;
 - a worker still waits 10 minutes after your answer reached it;
 - a worker is idle with no result: at once when an open pull request closes its issue, otherwise after 20 minutes;
-- an issue has the label `needs-triage` or `needs-review`. It is not started until you remove the label;
+- an issue has the label `needs-triage` or `needs-review`. It is not started until you remove the label. An issue that got the label after its worker was started is listed too;
 - `claude agents` has failed for 5 minutes, so muster cannot see the workers.
 
 To be told elsewhere, set `notify_command` in the config file (or `MUSTER_NOTIFY_COMMAND`):

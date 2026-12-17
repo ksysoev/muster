@@ -386,6 +386,12 @@ func TestEngine_Run_Answers(t *testing.T) {
 			want:     []string{"+question", "answer_given", "answer_failed", "answer_refused", "-question"},
 		},
 		{
+			name: "not sent, so it can be answered again", looks: join(sees(5, question), sees(1, working)), sent: 2,
+			sendErr:  fmt.Errorf("%w: no", core.ErrNotSent),
+			requests: []core.AnswerRequest{{ID: "r1", Issue: 7, Item: itemOf, Text: "A"}, {ID: "r2", Issue: 7, Item: itemOf, Text: "A"}},
+			want:     []string{"+question", "answer_given", "answer_failed", "answer_given", "answer_failed", "-question"},
+		},
+		{
 			name: "another question by now", refused: "C or D?",
 			looks:    join(sees(1, question), sees(3, asks(core.BlockedOnQuestion, "C or D?")), sees(1, working)),
 			requests: []core.AnswerRequest{{ID: "r1", Issue: 7, Item: itemOf, Text: "A"}},
@@ -489,6 +495,26 @@ func interrupted(t *testing.T, s *scene, looks []look) core.Store {
 	s.looked = 0
 
 	return log
+}
+
+func TestEngine_Answer_NotSent(t *testing.T) {
+	question := asks(core.BlockedOnQuestion, "A or B?")
+	s := &scene{sendErr: fmt.Errorf("%w: claude stop failed", core.ErrNotSent)}
+	log := interrupted(t, s, sees(2, question))
+	s.looks = sees(3, question)
+
+	r := core.AnswerRequest{ID: "r1", Issue: 7, Item: 7, Text: "A"}
+	err := New(Config{Store: log, Runtime: s, Clock: s}).Answer(t.Context(), r)
+
+	var notSent *NotSentError
+
+	require.ErrorAs(t, err, &notSent)
+	require.ErrorContains(t, err, "nothing was sent to the worker: claude stop failed\nThe question is still open")
+
+	s.sendErr = nil
+
+	require.NoError(t, New(Config{Store: log, Runtime: s, Clock: s}).Answer(t.Context(), r))
+	assert.Len(t, s.sent, 2)
 }
 
 func TestEngine_Answer(t *testing.T) {

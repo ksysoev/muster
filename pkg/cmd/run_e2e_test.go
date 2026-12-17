@@ -25,7 +25,7 @@ import (
 // per call, session-<n> is the session for issue n, and result-<n>, once a test writes it, is what that worker reports.
 // rm removes a worker, unless the file refuse-rm says why not. %CONFIG% is Claude Code's configuration directory.
 // While ask-<n> is there the worker has asked what it says, and while perm-<n> is there it waits for a permission. stop
-// stops a worker, and resuming a stopped one writes the message to answered-<n>, unless the file refuse-resume is there.
+// stops a worker, also when the file refuse-stop makes it fail, and resuming a stopped one writes the message to answered-<n>, unless the file refuse-resume is there.
 const fakeClaudeScript = `#!/bin/sh
 cd "$(dirname "$0")" || exit 1
 repo="$OLDPWD"
@@ -75,7 +75,8 @@ auth)
   echo "backgrounded · aaaa000$n · $name" ;;
 stop)
   echo "stop $2" >> calls
-  : > "stopped-${2#aaaa000}" ;;
+  : > "stopped-${2#aaaa000}"
+  if [ -f refuse-stop ]; then cat refuse-stop >&2; exit 1; fi ;;
 rm)
   echo "rm $2" >> calls
   if [ -f refuse-rm ]; then cat refuse-rm >&2; exit 1; fi

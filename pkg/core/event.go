@@ -59,7 +59,8 @@ const (
 	EventAnswerGiven EventType = "answer_given"
 	// EventAnswerDelivered records that an answer surely reached the worker. Its payload is AnswerDelivered.
 	EventAnswerDelivered EventType = "answer_delivered"
-	// EventAnswerFailed records that an answer may not have reached the worker. Its payload is AnswerFailed.
+	// EventAnswerFailed records that an answer may not have reached the worker, or surely did not. Its payload is
+	// AnswerFailed.
 	EventAnswerFailed EventType = "answer_failed"
 	// EventAnswerRefused records why an answer handed to a run was not taken. It changes nothing. Its payload is
 	// AnswerRefused.

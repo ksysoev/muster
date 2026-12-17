@@ -2,6 +2,7 @@ package claude
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,6 +31,7 @@ func TestRuntime_SendMessage(t *testing.T) {
 		subdir     = `"state":"done","pid":1,"cwd":"%DIR%/.claude/worktrees/issue-7/pkg"`
 		otherClone = `"state":"done","pid":1,"cwd":"/elsewhere/repo/.claude/worktrees/issue-7"`
 		otherTree  = `"state":"done","pid":1,"cwd":"%DIR%/.claude/worktrees/issue-70"`
+		below      = `"state":"working","pid":2,"cwd":"%DIR%/.claude/worktrees/issue-7/pkg"`
 		elsewhere  = `"state":"working","pid":2,"cwd":"%DIR%"`
 		oops       = "oops"
 	)
@@ -59,6 +61,7 @@ func TestRuntime_SendMessage(t *testing.T) {
 			rows: []string{asking, asking, stopped, oops, stopped, working},
 		},
 		{name: "below its worktree", transcript: question, rows: []string{subdir, stopped, working}, stop: ok, resume: woke},
+		{name: "back below its worktree", transcript: question, rows: []string{asking, stopped, below}, stop: ok, resume: woke},
 		{name: "has no process", transcript: question, rows: []string{stopped, working}, resume: woke},
 		{name: "stopped before", transcript: question, rows: []string{stoppedToo, working}, resume: woke},
 		{
@@ -149,7 +152,8 @@ func TestRuntime_SendMessage(t *testing.T) {
 			}
 
 			require.ErrorIs(t, err, tt.wantErr)
-			assert.ErrorContains(t, err, tt.wantText)
+			require.ErrorContains(t, err, tt.wantText)
+			assert.Equal(t, tt.resume == nil, errors.Is(err, core.ErrNotSent))
 		})
 	}
 }
@@ -274,6 +278,10 @@ func TestRuntime_ObserveWorkers_StoppedForAnswer(t *testing.T) {
 	got := observeOne(t, r, runner, &core.Worker{Answer: answer}, stopped)
 	assert.Equal(t, core.WorkerBlocked, got.State)
 	assert.Equal(t, "A or B?", got.Ask)
+
+	// The stop went wrong and nothing was sent, so there is no answer, but the session may be stopped all the same.
+	got = observeOne(t, r, runner, &core.Worker{NotSent: "claude stop timed out"}, stopped)
+	assert.Equal(t, core.WorkerBlocked, got.State)
 
 	// Its transcript cannot be read for a moment: that is no end.
 	transcript := filepath.Join(r.configDir, "projects", "p", "sid-7.jsonl")

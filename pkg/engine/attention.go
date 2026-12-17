@@ -28,6 +28,20 @@ func (e *NotDeliveredError) Error() string {
 	return "the answer was not delivered to worker " + e.Worker + ": " + e.Reason
 }
 
+// NotSentError is returned by Engine.Answer for an answer of which nothing was sent, so that it can be given again.
+type NotSentError struct {
+	// Reason says what went wrong.
+	Reason string
+}
+
+// NewNotSentError returns a *NotSentError with reason, the message of an error wrapping core.ErrNotSent.
+func NewNotSentError(reason string) *NotSentError { return &NotSentError{Reason: reason} }
+
+// Error returns the message.
+func (e *NotSentError) Error() string {
+	return e.Reason + "\nThe question is still open: run muster answer again once that is fixed"
+}
+
 // systemClock is the real time.
 type systemClock struct{}
 
@@ -222,7 +236,9 @@ func (e *Engine) sendMessage(ctx context.Context, cmd *core.Command) error {
 	}
 
 	if err := e.cfg.Runtime.SendMessage(context.WithoutCancel(ctx), p); err != nil {
-		return e.record(ctx, core.EventAnswerFailed, core.AnswerFailed{Issue: p.Issue, ID: p.ID, Reason: err.Error()})
+		return e.record(ctx, core.EventAnswerFailed, core.AnswerFailed{
+			Issue: p.Issue, ID: p.ID, Reason: err.Error(), NotSent: errors.Is(err, core.ErrNotSent),
+		})
 	}
 
 	return e.record(ctx, core.EventAnswerDelivered, core.AnswerDelivered{Issue: p.Issue, ID: p.ID})
@@ -232,7 +248,7 @@ func (e *Engine) sendMessage(ctx context.Context, cmd *core.Command) error {
 // at and nothing is started. The Engine needs a Store and a Runtime only, and is used for this single call.
 //
 // It returns a *core.AnswerRefusedError when the worker does not wait for this answer, a *NotDeliveredError when the
-// answer was recorded but may not have reached the worker, and another error when the worker's state or the log cannot
+// answer was recorded but may not have reached the worker, a *NotSentError when it was not sent at all, and another error when the worker's state or the log cannot
 // be read.
 func (e *Engine) Answer(ctx context.Context, r core.AnswerRequest) error {
 	if err := e.replay(ctx); err != nil {
@@ -250,9 +266,12 @@ func (e *Engine) Answer(ctx context.Context, r core.AnswerRequest) error {
 		return err
 	}
 
-	if w := e.state.Workers[r.Issue]; w.Answer.Undelivered() {
+	switch w := e.state.Workers[r.Issue]; {
+	case w.NotSent != "":
+		return NewNotSentError(w.NotSent)
+	case w.Answer.Undelivered():
 		return NewNotDeliveredError(w.ID, w.Answer.Failure)
+	default:
+		return nil
 	}
-
-	return nil
 }

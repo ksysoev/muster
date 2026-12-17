@@ -14,6 +14,12 @@ func attentionText(item *core.Attention, s *core.State) string {
 	ref := issueRef(item.Issue)
 	attach := "claude attach " + item.Worker
 
+	// Nobody starts it, with a worker of this run on it already, whatever becomes of the label.
+	notBefore := "; it is not started before"
+	if _, ok := s.Workers[item.Issue]; ok {
+		notBefore = ""
+	}
+
 	var what, action string
 
 	switch item.Kind {
@@ -35,10 +41,10 @@ func attentionText(item *core.Attention, s *core.State) string {
 		what, action = ref+" idle without result.md while its pull request is open ("+item.Text+")", attach
 	case core.AttentionNeedsTriage:
 		what = ref + " needs triage" + detail(item.Text)
-		action = "triage it, with /review-issues or by hand, and remove the label needs-triage; it is not started before"
+		action = "triage it, with /review-issues or by hand, and remove the label needs-triage" + notBefore
 	case core.AttentionNeedsReview:
 		what = ref + " needs review" + detail(item.Text)
-		action = "review it, with /review-issues " + ref[1:] + " or by hand, and remove the label needs-review; it is not started before"
+		action = "review it, with /review-issues " + ref[1:] + " or by hand, and remove the label needs-review" + notBefore
 	case core.AttentionUnreadable:
 		what = "cannot read the workers' states for " + minutes(core.UnreadableAfter) + detail(item.Text)
 		action = "check claude agents --json"
@@ -47,6 +53,11 @@ func attentionText(item *core.Attention, s *core.State) string {
 	}
 
 	return cleanText(what + " — " + action)
+}
+
+// sendingText is attentionText for the question of a worker whose answer a process is sending right now.
+func sendingText(item *core.Attention) string {
+	return cleanText(issueRef(item.Issue) + " asks" + detail(item.Text) + " — your answer is being sent")
 }
 
 // answerCommand returns the command that answers the question of the worker of issue in the run of s. It names the

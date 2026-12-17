@@ -65,6 +65,8 @@ type AnswerFailed struct {
 	Reason string `json:"reason"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`
+	// NotSent says that nothing was sent at all, so that the question can be answered again.
+	NotSent bool `json:"not_sent,omitempty"`
 }
 
 // AnswerRefused is the payload of EventAnswerRefused.
@@ -126,6 +128,9 @@ func CheckAnswer(s *State, r *AnswerRequest) error {
 	return nil
 }
 
+// Sending reports whether a is an answer whose sending has not come to an end yet. A nil Answer is none.
+func (a *Answer) Sending() bool { return a.Undelivered() && a.Failure == "" }
+
 // OpenQuestion returns the open attention item with the question of the worker of issue, if there is one.
 func OpenQuestion(s *State, issue int) (Attention, bool) {
 	for i := range s.Attention {
@@ -169,12 +174,14 @@ func applyAnswerGiven(s *State, e *Event) error {
 	}
 
 	w.Answer = &Answer{AskedAt: w.AskedAt, GivenAt: e.Time, Ask: w.Ask, Text: p.Text}
+	w.NotSent = ""
 	s.setWorker(&w)
 
 	return nil
 }
 
-// applyAnswerSettled records whether an answer reached its worker.
+// applyAnswerSettled records whether an answer reached its worker. One that was not sent at all is dropped, so that the
+// question is open again.
 func applyAnswerSettled(s *State, e *Event) error {
 	// An answer_delivered event has no reason.
 	var p AnswerFailed
@@ -187,7 +194,7 @@ func applyAnswerSettled(s *State, e *Event) error {
 		return err
 	}
 
-	if !w.Answer.Undelivered() || w.Answer.Failure != "" {
+	if !w.Answer.Sending() {
 		return invalidEvent(e, fmt.Sprintf("no answer is on its way to the worker of issue #%d", p.Issue))
 	}
 
@@ -198,6 +205,11 @@ func applyAnswerSettled(s *State, e *Event) error {
 		answer.DeliveredAt = e.Time
 	case p.Reason == "":
 		return invalidEvent(e, "no reason")
+	case p.NotSent:
+		w.Answer, w.NotSent = nil, p.Reason
+		s.setWorker(&w)
+
+		return nil
 	default:
 		answer.Failure = p.Reason
 	}
