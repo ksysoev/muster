@@ -1,6 +1,9 @@
 {
   "steps": [],
   "state": {
+    "backlog": {
+      "observed": false
+    },
     "run": {
       "started_at": "2026-12-17T10:00:00Z",
       "config": {

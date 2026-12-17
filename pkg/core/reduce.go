@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 )
 
 // ErrInvalidEvent is wrapped by every error Reduce returns: the event cannot be applied to the state.
@@ -12,7 +14,8 @@ var ErrInvalidEvent = errors.New("invalid event")
 // Reduce applies event e to state s and returns the new state and the commands to execute.
 // It is pure: it does no I/O, reads no clock, uses no randomness and does not modify s.
 // It returns an error wrapping ErrInvalidEvent when the event has an unknown type or a payload that cannot be
-// decoded, or does not fit the state, such as a second run_started or a run_finished before the run started.
+// decoded, or does not fit the state, such as a second run_started, a run_finished before the run started or a
+// backlog_observed naming an issue no task_observed event recorded.
 // On error the returned state is s.
 //
 //nolint:gocritic // s and e are taken by value so that Reduce cannot change the caller's state or event
@@ -27,6 +30,10 @@ func Reduce(s State, e Event) (State, []Command, error) {
 		err = applyRunStarted(&next.Run, &e)
 	case EventRunFinished:
 		err = applyRunFinished(&next.Run, &e)
+	case EventTaskObserved:
+		err = applyTaskObserved(&next.Backlog, &e)
+	case EventBacklogObserved:
+		err = applyBacklogObserved(&next.Backlog, &e)
 	default:
 		err = invalidEvent(&e, fmt.Sprintf("unknown event type %q", e.Type))
 	}
@@ -74,6 +81,68 @@ func applyRunFinished(run *Run, e *Event) error {
 	run.Finished = true
 	run.FinishedAt = e.Time
 	run.FinishReason = p.Reason
+
+	return nil
+}
+
+// applyTaskObserved records the facts of one issue in backlog, replacing what an earlier read recorded for it.
+// It does not need a started run: "muster plan" observes a backlog without one.
+func applyTaskObserved(backlog *Backlog, e *Event) error {
+	var p TaskObserved
+	if err := decodePayload(e, &p); err != nil {
+		return err
+	}
+
+	if p.Number <= 0 {
+		return invalidEvent(e, fmt.Sprintf("invalid issue number %d", p.Number))
+	}
+
+	tasks := maps.Clone(backlog.Tasks)
+	if tasks == nil {
+		tasks = make(map[int]TaskObserved)
+	}
+
+	tasks[p.Number] = p
+	backlog.Tasks = tasks
+
+	if !slices.Contains(backlog.Pending, p.Number) {
+		backlog.Pending = append(slices.Clone(backlog.Pending), p.Number)
+	}
+
+	return nil
+}
+
+// applyBacklogObserved closes a read of the backlog: it records the read's scope and keeps only the facts of the
+// issues in it, so issues that were closed or left the scope drop out. Every issue in scope must have been
+// observed by a task_observed event of this read, that is since the previous backlog_observed event: facts left
+// over from an earlier read do not count.
+func applyBacklogObserved(backlog *Backlog, e *Event) error {
+	var p BacklogObserved
+	if err := decodePayload(e, &p); err != nil {
+		return err
+	}
+
+	tasks := make(map[int]TaskObserved, len(p.Tasks))
+
+	for _, n := range p.Tasks {
+		t, ok := backlog.Tasks[n]
+		if !ok || !slices.Contains(backlog.Pending, n) {
+			return invalidEvent(e, fmt.Sprintf("task #%d not observed in this read", n))
+		}
+
+		tasks[n] = t
+	}
+
+	backlog.Pending = nil
+
+	backlog.Repo = p.Repo
+	backlog.Milestone = p.Milestone
+	backlog.Viewer = p.Viewer
+	backlog.OpenIssues = slices.Clone(p.OpenIssues)
+	backlog.Scope = slices.Clone(p.Tasks)
+	backlog.Tasks = tasks
+	backlog.ObservedAt = e.Time
+	backlog.Observed = true
 
 	return nil
 }

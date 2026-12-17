@@ -5,8 +5,34 @@ import "time"
 // State is everything muster knows about a run, built by reducing its events in order.
 // The zero State is a run that has not started yet.
 type State struct {
+	// Backlog is the backlog as last observed.
+	Backlog Backlog `json:"backlog"`
 	// Run is the lifecycle of the run.
 	Run Run `json:"run"`
+}
+
+// Backlog is the backlog of a repository as last observed. The zero Backlog has not been observed yet.
+type Backlog struct {
+	// ObservedAt is the time of the last backlog_observed event, zero until the backlog is observed.
+	ObservedAt time.Time `json:"observed_at,omitzero"`
+	// Tasks holds the facts of the observed issues by number. Once a read is closed it holds only the issues in
+	// Scope.
+	Tasks map[int]TaskObserved `json:"tasks,omitempty"`
+	// Repo is the repository as "owner/repo".
+	Repo string `json:"repo,omitempty"`
+	// Milestone is the title of the milestone the backlog is limited to, or empty for all open issues.
+	Milestone string `json:"milestone,omitempty"`
+	// Viewer is the login of the user muster acts as.
+	Viewer string `json:"viewer,omitempty"`
+	// OpenIssues are the numbers of every open issue of the repository, in any milestone.
+	OpenIssues []int `json:"open_issues,omitempty"`
+	// Scope are the numbers of the issues in scope, as listed by the last backlog_observed event.
+	Scope []int `json:"scope,omitempty"`
+	// Pending are the numbers of the issues observed by task_observed events since the last backlog_observed event:
+	// the read in progress. A backlog_observed event may only name these, and empties the list.
+	Pending []int `json:"pending,omitempty"`
+	// Observed is true once a backlog_observed event has been reduced.
+	Observed bool `json:"observed"`
 }
 
 // Run is the lifecycle of a run.

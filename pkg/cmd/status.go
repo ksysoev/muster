@@ -72,7 +72,7 @@ func runStatus(ctx context.Context, w io.Writer, configPath string, flagSet *pfl
 
 	state, err := replay(events)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to replay the run's event log: %w", err)
 	}
 
 	printStatus(w, repo, milestone, &state.Run)
@@ -169,15 +169,15 @@ func stripUserinfo(s string) string {
 	return s[:start] + s[start+at+1:]
 }
 
-// replay reduces events in order from the zero state and returns the final state. Commands are ignored: status
-// only reads.
+// replay reduces events in order from the zero state and returns the final state. Commands are ignored: status and
+// plan only read. The error, from core.Reduce, names the event; callers say which events were replayed.
 func replay(events []core.Event) (core.State, error) {
 	var state core.State
 
 	for _, e := range events {
 		next, _, err := core.Reduce(state, e)
 		if err != nil {
-			return core.State{}, fmt.Errorf("failed to replay the run's event log: %w", err)
+			return core.State{}, err
 		}
 
 		state = next

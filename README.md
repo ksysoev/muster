@@ -14,6 +14,20 @@ Phase 1 (a local, foreground orchestrator) is in progress. Nothing is released y
 - [`claude`](https://docs.claude.com/en/docs/claude-code), the Claude Code CLI.
 - The `implement-issue` skill, which each worker runs on its issue.
 
+## Usage
+
+```sh
+muster plan [owner/repo] [--milestone <title or number>] [--parallel <1-5>]
+```
+
+`muster plan` reads the open issues of a repository (one milestone, or all open issues) through `gh` and prints the work queue: how many issues have each status, the ready issues in the order muster would start them and how many would run at once with `--parallel`, the blocked issues with their blockers, the issues waiting for you (`needs-triage`, `needs-review`, never started) and the issues left out and why (`has-pr`, `assigned`, `tracking`, `skipped`). It starts nothing and writes nothing. Without a repository it uses the origin remote of the current directory.
+
+```sh
+muster status [owner/repo] [--milestone <title or number>]
+```
+
+`muster status` shows the state of a run: its repository, its scope, when it started and whether it is still running.
+
 ## Development
 
 ```sh
