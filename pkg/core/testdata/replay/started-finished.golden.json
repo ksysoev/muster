@@ -1,0 +1,21 @@
+{
+  "steps": [],
+  "state": {
+    "run": {
+      "started_at": "2026-12-17T10:00:00Z",
+      "finished_at": "2026-12-17T12:34:56.789Z",
+      "finish_reason": "done",
+      "config": {
+        "rounds": 2,
+        "repo": "ksysoev/muster",
+        "permission_mode": "manual",
+        "parallel": 1,
+        "update_every": 15,
+        "idle_exit": 30,
+        "no_merge": true
+      },
+      "started": true,
+      "finished": true
+    }
+  }
+}

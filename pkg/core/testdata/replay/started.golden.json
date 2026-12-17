@@ -1,0 +1,19 @@
+{
+  "steps": [],
+  "state": {
+    "run": {
+      "started_at": "2026-12-17T10:00:00Z",
+      "config": {
+        "repo": "ksysoev/muster",
+        "milestone": "Muster: 1 - Local orchestrator",
+        "permission_mode": "auto",
+        "parallel": 2,
+        "update_every": 10,
+        "idle_exit": 0,
+        "no_merge": false
+      },
+      "started": true,
+      "finished": false
+    }
+  }
+}

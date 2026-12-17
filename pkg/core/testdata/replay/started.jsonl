@@ -1,0 +1,1 @@
+{"v":1,"seq":1,"time":"2026-12-17T10:00:00Z","type":"run_started","payload":{"config":{"repo":"ksysoev/muster","milestone":"Muster: 1 - Local orchestrator","parallel":2,"update_every":10,"idle_exit":0,"permission_mode":"auto","no_merge":false}}}
