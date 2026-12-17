@@ -19,19 +19,17 @@ import (
 
 // fakeGitHub answers the gh commands Tracker runs from canned data, a page of pageSize nodes at a time.
 type fakeGitHub struct {
-	viewerErr  error
-	graphQLErr error
-	milestones []map[string]any
-	// issues are open issues as GraphQL returns them; issueMilestone maps an issue number to its milestone number.
-	issues         []map[string]any
+	viewerErr      error
+	graphQLErr     error
 	issueMilestone map[int]int
-	// errors, when set, is returned as the "errors" of every GraphQL response.
-	errors   []string
-	viewer   string
-	calls    [][]string
-	pageSize int
-	// noRepo makes every GraphQL response say the repository does not exist.
-	noRepo bool
+	viewer         string
+	nameWithOwner  string
+	milestones     []map[string]any
+	issues         []map[string]any
+	errors         []string
+	calls          [][]string
+	pageSize       int
+	noRepo         bool
 }
 
 // runner returns a mock Runner that answers through f.
@@ -123,7 +121,12 @@ func (f *fakeGitHub) page(vars map[string]string) ([]byte, error) {
 		"pageInfo": map[string]any{"hasNextPage": end < len(nodes), "endCursor": strconv.Itoa(end)},
 	}
 
-	resp := map[string]any{"data": map[string]any{"repository": map[string]any{"page": page}}}
+	repository := map[string]any{"page": page}
+	if f.nameWithOwner != "" {
+		repository["nameWithOwner"] = f.nameWithOwner
+	}
+
+	resp := map[string]any{"data": map[string]any{"repository": repository}}
 	if f.noRepo {
 		resp["data"] = map[string]any{"repository": nil}
 	}
@@ -358,8 +361,17 @@ func TestTracker_ReadBacklog_Errors(t *testing.T) {
 		},
 		{
 			name: "gh graphql fails", repo: "o/r",
-			fake:    fakeGitHub{viewer: "me", graphQLErr: newCommandError([]string{"api", "graphql"}, 1, "gh: rate limited")},
-			wantMsg: "failed to read open issues of o/r: gh api graphql failed (exit 1): gh: rate limited",
+			fake:   fakeGitHub{viewer: "me", graphQLErr: newCommandError([]string{"api", "graphql"}, 1, "gh: rate limited")},
+			wantIs: ErrGraphQL,
+			wantMsg: "failed to read open issues of o/r: GitHub GraphQL query failed: " +
+				"gh api graphql failed (exit 1): gh: rate limited",
+		},
+		{
+			name: "gh graphql cannot resolve the repository", repo: "o/r",
+			fake: fakeGitHub{viewer: "me", graphQLErr: newCommandError([]string{"api", "graphql"}, 1,
+				"gh: Could not resolve to a Repository with the name 'o/r'.")},
+			wantIs:  ErrGraphQL,
+			wantMsg: "failed to read open issues of o/r: GitHub GraphQL query failed: repository o/r not found",
 		},
 		{
 			name: "repository not found", repo: "o/r", fake: fakeGitHub{viewer: "me", noRepo: true},
@@ -411,6 +423,48 @@ func TestTracker_ReadBacklog_TruncatedLists(t *testing.T) {
 			require.ErrorIs(t, err, ErrGraphQL)
 			assert.ErrorContains(t, err, tt.want)
 			assert.Equal(t, core.BacklogRead{}, got)
+		})
+	}
+}
+
+func TestTracker_ReadBacklog_GraphQLCommandErrorKept(t *testing.T) {
+	f := &fakeGitHub{viewer: "me", graphQLErr: newCommandError([]string{"api", "graphql"}, 1, "gh: Something went wrong")}
+
+	_, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", "")
+
+	var cmdErr *CommandError
+
+	require.ErrorIs(t, err, ErrGraphQL)
+	require.ErrorAs(t, err, &cmdErr)
+	assert.Equal(t, "gh: Something went wrong", cmdErr.Stderr)
+}
+
+func TestTracker_ReadBacklog_CanonicalRepo(t *testing.T) {
+	tests := []struct {
+		name          string
+		nameWithOwner string
+		milestone     string
+		want          string
+	}{
+		{name: "renamed repository", nameWithOwner: "new-owner/new-name", want: "new-owner/new-name"},
+		{name: "other case", nameWithOwner: "O/R", want: "O/R"},
+		{name: "with a milestone", nameWithOwner: "new-owner/new-name", milestone: "v1", want: "new-owner/new-name"},
+		{name: "not reported", want: "o/r"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeGitHub{
+				viewer: "me", nameWithOwner: tt.nameWithOwner,
+				milestones:     []map[string]any{{"number": 1, "title": "v1", "dueOn": nil}},
+				issues:         []map[string]any{plainIssue(1)},
+				issueMilestone: map[int]int{1: 1},
+			}
+
+			got, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", tt.milestone)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got.Backlog.Repo)
 		})
 	}
 }

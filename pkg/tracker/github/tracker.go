@@ -41,7 +41,9 @@ func New(gh Runner) *Tracker {
 
 // ReadBacklog returns the open issues of repo ("owner/repo") in scope, with every page read: the issues of
 // milestone, matched by exact title first and else by number, or every open issue when milestone is empty.
-// It also reads the login of the user gh is logged in as and the numbers of every open issue of repo.
+// It also reads the login of the user gh is logged in as and the numbers of every open issue of repo. The backlog's
+// Repo is the repository's canonical name as GitHub reports it, which may differ from repo in case or after a
+// rename or transfer.
 //
 // It returns an error wrapping ErrGHNotFound when gh is not installed, ErrNotLoggedIn when gh is not logged in,
 // ErrMilestoneNotFound when repo has no such milestone and ErrGraphQL when a query fails.
@@ -101,6 +103,12 @@ func (t *Tracker) ReadBacklog(ctx context.Context, repo, milestone string) (core
 		}
 	}
 
+	// The backlog is recorded under the name GitHub gives the repository, not the one typed, so a renamed or
+	// transferred repository, or one typed in another case, compares equal to the names in blockers and pull requests.
+	if r.nameWithOwner != "" {
+		read.Backlog.Repo = r.nameWithOwner
+	}
+
 	slices.SortFunc(read.Tasks, func(a, b core.TaskObserved) int { return cmp.Compare(a.Number, b.Number) })
 	slices.Sort(read.Backlog.Tasks)
 	slices.Sort(read.Backlog.OpenIssues)
@@ -146,6 +154,9 @@ type repoQuery struct {
 	gh    Runner
 	owner string
 	name  string
+	// nameWithOwner is the repository's canonical "owner/repo" as GitHub last reported it, empty until a query
+	// returns it. It differs from owner/name in case, or after a rename or transfer.
+	nameWithOwner string
 }
 
 // pageInfo tells whether a connection has more pages.
@@ -161,10 +172,11 @@ type connection[T any] struct {
 }
 
 // repositoryData is the data of a query on a repository with one paginated connection, named by the query alias
-// "page".
+// "page", and the repository's canonical name.
 type repositoryData[T any] struct {
 	Repository *struct {
-		Page connection[T] `json:"page"`
+		NameWithOwner string        `json:"nameWithOwner"`
+		Page          connection[T] `json:"page"`
 	} `json:"repository"`
 }
 
@@ -202,7 +214,7 @@ func paginate[T any](ctx context.Context, r *repoQuery, query string, vars ...st
 
 		out, err := r.gh.Run(ctx, args...)
 		if err != nil {
-			return nil, err
+			return nil, r.queryError(err)
 		}
 
 		var resp graphQLResponse[repositoryData[T]]
@@ -223,6 +235,10 @@ func paginate[T any](ctx context.Context, r *repoQuery, query string, vars ...st
 			return nil, fmt.Errorf("%w: repository %s/%s not found", ErrGraphQL, r.owner, r.name)
 		}
 
+		if name := resp.Data.Repository.NameWithOwner; name != "" {
+			r.nameWithOwner = name
+		}
+
 		page := resp.Data.Repository.Page
 		nodes = append(nodes, page.Nodes...)
 
@@ -238,9 +254,29 @@ func paginate[T any](ctx context.Context, r *repoQuery, query string, vars ...st
 	}
 }
 
+// repoNotFoundMessage is what GitHub answers when a query names a repository that does not exist or is not visible.
+const repoNotFoundMessage = "Could not resolve to a Repository"
+
+// queryError returns the error for a failed "gh api graphql" run. gh exits with a non-zero status when GitHub
+// answers with GraphQL errors, so a *CommandError is wrapped with ErrGraphQL and kept in the chain; a repository
+// GitHub cannot resolve is reported as not found. Other errors, such as a missing gh, are returned as they are.
+func (r *repoQuery) queryError(err error) error {
+	var cmdErr *CommandError
+	if !errors.As(err, &cmdErr) {
+		return err
+	}
+
+	if strings.Contains(cmdErr.Stderr, repoNotFoundMessage) {
+		return fmt.Errorf("%w: repository %s/%s not found (%w)", ErrGraphQL, r.owner, r.name, err)
+	}
+
+	return fmt.Errorf("%w: %w", ErrGraphQL, err)
+}
+
 // milestonesQuery lists the milestones of a repository, open and closed.
 const milestonesQuery = `query($owner: String!, $name: String!, $cursor: String) {
   repository(owner: $owner, name: $name) {
+    nameWithOwner
     page: milestones(first: 100, after: $cursor, states: [OPEN, CLOSED]) {
       pageInfo { hasNextPage endCursor }
       nodes { number title dueOn }
@@ -282,6 +318,7 @@ func findMilestone(nodes []milestoneNode, milestone string) *milestoneNode {
 // for every open issue.
 const issuesQuery = `query($owner: String!, $name: String!, $cursor: String%s) {
   repository(owner: $owner, name: $name) {
+    nameWithOwner
     page: issues(states: OPEN, first: 100, after: $cursor%s, orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
@@ -303,6 +340,7 @@ const issuesQuery = `query($owner: String!, $name: String!, $cursor: String%s) {
 // openNumbersQuery lists the numbers of the open issues of a repository.
 const openNumbersQuery = `query($owner: String!, $name: String!, $cursor: String) {
   repository(owner: $owner, name: $name) {
+    nameWithOwner
     page: issues(states: OPEN, first: 100, after: $cursor) {
       pageInfo { hasNextPage endCursor }
       nodes { number }
