@@ -92,6 +92,9 @@ type Engine struct {
 	firstPullRequest int
 	// backlogFailures is the number of reads of the backlog that failed in a row.
 	backlogFailures int
+	// workersUnread is true while some workers cannot be read although their sessions can be listed, so that it is
+	// logged once.
+	workersUnread bool
 	// startUnknown is true while a start that nobody can tell the outcome of is left for later, so that it is logged once.
 	startUnknown bool
 	// answersUnreadable is true while the answers of other processes cannot be taken, so that a lasting failure is logged
@@ -864,7 +867,21 @@ func (e *Engine) observeAgents(ctx context.Context) error {
 		return err
 	}
 
-	if err := e.settleAgents(ctx, started, errors.Join(found, unread), read || looked); err != nil {
+	// Only the list of sessions is the call. A worker whose notes cannot be read does not make it fail, and neither does a
+	// start look that failed when the list was read for the active workers.
+	failed := listFailure(unread)
+	if failed == nil && !looked {
+		failed = found
+	}
+
+	others := unread != nil && failed == nil
+	if others && !e.workersUnread {
+		slog.Warn("Failed to read some workers, trying again", slog.Any("error", unread))
+	}
+
+	e.workersUnread = others
+
+	if err := e.settleAgents(ctx, started, failed, read || looked); err != nil {
 		return err
 	}
 

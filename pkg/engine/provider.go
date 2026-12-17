@@ -94,3 +94,23 @@ func errorLine(err error, prefixes ...string) string {
 
 	return line
 }
+
+// listFailure returns the error in err that says that the runtime could not list the sessions, nil when there is none:
+// the other errors of a look at the workers are about single workers.
+func listFailure(err error) error {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, e := range joined.Unwrap() {
+			if found := listFailure(e); found != nil {
+				return found
+			}
+		}
+
+		return nil
+	}
+
+	if errors.Is(err, core.ErrWorkersUnreadable) {
+		return err
+	}
+
+	return nil
+}

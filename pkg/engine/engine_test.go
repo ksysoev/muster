@@ -271,7 +271,7 @@ func TestEngine_Run_OneWorker(t *testing.T) {
 				f.observes(7, nil, ended)
 				f.observes(7, nil, state(core.WorkerWorking))
 				f.observes(7, nil, ended)
-				f.observes(7, errors.New("no list"))
+				f.observes(7, fmt.Errorf("%w: no list", core.ErrWorkersUnreadable))
 				f.observes(7, nil, ended)
 				f.observes(7, nil, state(core.WorkerWorking))
 				f.observes(7, nil, finished(7, core.ResultPROpen))
@@ -593,7 +593,7 @@ func TestEngine_Run_WorkersUnreadable(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(prev) })
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 
-	broken := errors.New("no list")
+	broken := fmt.Errorf("%w: no list", core.ErrWorkersUnreadable)
 	f := newFixture(t, store.NewMemory(fixedClock{}))
 	f.backlog(7)
 	f.starts(7, core.WorkerRef{ID: testID}, nil)

@@ -553,3 +553,43 @@ func (l *limitedGate) ReadGate(ctx context.Context, repo, url string) (core.Gate
 
 	return l.merger.ReadGate(ctx, repo, url)
 }
+
+// A worker whose notes cannot be read does not make the list of sessions a failed call.
+func TestEngine_Run_OneWorkerUnreadable(t *testing.T) {
+	looks := join(sees(1, working), sees(3, working), sees(1, working))
+	for i := 1; i < 4; i++ {
+		looks[i].err = errors.New("failed to read the result of issue #7: bad json")
+	}
+
+	s := &scene{now: startTime, looks: looks}
+	log := store.NewMemory(s)
+
+	require.NoError(t, New(s.config(log)).Run(t.Context(), testConfig()))
+
+	failures, _ := degradations(t, log)
+	assert.Empty(t, failures)
+	assert.NotContains(t, types(t, log), core.EventProviderRecovered)
+}
+
+func TestListFailure(t *testing.T) {
+	list := fmt.Errorf("%w: no login", core.ErrWorkersUnreadable)
+	single := errors.New("failed to read the result of issue #7")
+
+	tests := []struct {
+		err  error
+		want error
+		name string
+	}{
+		{name: "none", err: nil, want: nil},
+		{name: "single worker", err: single, want: nil},
+		{name: "list", err: list, want: list},
+		{name: "list and single worker", err: errors.Join(list, single), want: list},
+		{name: "single workers", err: errors.Join(single, single), want: nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, listFailure(tt.err))
+		})
+	}
+}
