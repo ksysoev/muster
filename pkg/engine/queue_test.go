@@ -195,6 +195,14 @@ func (*world) SendMessage(context.Context, core.SendMessage) error {
 	return errors.New("nothing asks a question here")
 }
 
+func (*world) PrepareFix(context.Context, core.PrepareFix) (string, error) {
+	return "", errors.New("nothing is sent back here")
+}
+
+func (*world) SendFix(context.Context, core.DeliverFix) error {
+	return errors.New("nothing is sent back here")
+}
+
 func (w *world) PullRequestState(_ context.Context, _, url string) (core.PullRequestState, error) {
 	issue, err := strconv.Atoi(url[strings.LastIndex(url, "/")+1:])
 	if err != nil {

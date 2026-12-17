@@ -26,6 +26,8 @@ import (
 // rm removes a worker, unless the file refuse-rm says why not. %CONFIG% is Claude Code's configuration directory.
 // While ask-<n> is there the worker has asked what it says, and while perm-<n> is there it waits for a permission. stop
 // stops a worker, also when the file refuse-stop makes it fail, and resuming a stopped one writes the message to answered-<n>, unless the file refuse-resume is there.
+// Every message is added to messages-<n> as well, which a new result does not remove.
+// A worker that was sent back a fix, and was not resumed, waits as one with a result does.
 const fakeClaudeScript = `#!/bin/sh
 cd "$(dirname "$0")" || exit 1
 repo="$OLDPWD"
@@ -38,8 +40,12 @@ agents)
     [ -f "$s" ] || continue
     n="${s#session-}"; state='"state":"working"'
     dir="%CONFIG%/jobs/aaaa000$n/tmp/implement-issue/$n"
-    if [ -f "result-$n" ]; then mkdir -p "$dir" && mv "result-$n" "$dir/result.md"; fi
+    if [ -f "result-$n" ]; then mkdir -p "$dir" && mv "result-$n" "$dir/result.md" && rm -f "answered-$n"; fi
     if [ -f "$dir/result.md" ]; then state='"state":"done","pid":1'; fi
+    if [ -f "$dir/merge-fix-1.md" ] && [ ! -f "answered-$n" ]; then
+      state='"state":"done","pid":1'
+      if [ -f "stopped-$n" ]; then state='"state":"done"'; fi
+    fi
     if [ -f "perm-$n" ]; then state='"state":"blocked","waitingFor":"permission prompt","pid":1'; fi
     if [ -f "ask-$n" ]; then
       state='"state":"done","pid":1'
@@ -63,8 +69,9 @@ auth)
     echo "resume $3" >> calls
     if [ -f refuse-resume ]; then cat refuse-resume >&2; exit 1; fi
     if [ ! -f "stopped-$n" ]; then echo "note: started a copy as bbbb0001"; exit; fi
-    rm "stopped-$n" "ask-$n"
+    rm -f "stopped-$n" "ask-$n"
     printf '%s' "$4" > "answered-$n"
+    printf '%s\n' "$4" >> "messages-$n"
     echo "note: woke session aaaa000$n"; exit
   fi
   echo "start $*" >> calls
@@ -392,7 +399,7 @@ func (w *world) file(t *testing.T, name string) string {
 }
 
 // Without --no-merge muster merges what passes, also through a merge queue, and starts what that unblocks. A pull
-// request whose checks fail is left alone until they pass.
+// request whose checks fail is sent back to its worker, and merged once the worker fixed it.
 func TestRun_Merges(t *testing.T) {
 	w := newWorld(t)
 	w.write(t, "", w.github, "nine")
@@ -403,14 +410,29 @@ func TestRun_Merges(t *testing.T) {
 
 	var out output
 
-	out.when(t, func() { _ = os.WriteFile(filepath.Join(w.github, "checks-40"), []byte("SUCCESS"), 0o600) },
-		"#7: pull request failed its checks: tests — ", "Waiting for #7 → https://github.com/o/repo/pull/40 to be merged (")
+	out.when(t, func() {
+		_ = os.WriteFile(filepath.Join(w.github, "checks-40"), []byte("SUCCESS"), 0o600)
+		_ = os.WriteFile(filepath.Join(w.bin, "result-7"), []byte("status: pr-open https://github.com/o/repo/pull/40 ci=green\n"), 0o600)
+	}, "#7: worker aaaa0007 got the fix, details in ")
 	out.when(t, func() { _ = os.WriteFile(filepath.Join(w.github, "queue"), nil, 0o600) }, "#7 merged → ")
 	require.NoError(t, w.muster(t.Context(), &out, "--no-merge=false"))
 
 	kept := filepath.Join(w.gitDir(t), "implement-issue")
+	assert.Contains(t, out.String(), "#7: pull request failed its checks: tests — muster sends it back to its worker\n"+
+		"#7: pull request sent back to worker aaaa0007: red, attempt 1/2 (https://github.com/o/repo/pull/40)\n")
 	assert.Contains(t, out.String(), "#7: pull request passed, merging it\n#7 merged → unblocks #9\n"+
 		"#7: notes kept in "+filepath.Join(kept, "7")+"\n#7: worker aaaa0007 removed\n")
+
+	// The worker got the message, with the details in its notes, and its first result was set aside.
+	sent, err := os.ReadFile(filepath.Join(w.bin, "messages-7"))
+	if assert.NoError(t, err) {
+		assert.Contains(t, string(sent), "PR https://github.com/o/repo/pull/40 failed the merge gate (red, attempt 1/2). Details: ")
+		assert.Contains(t, string(sent), filepath.Join("implement-issue", "7", "merge-fix-1.md"))
+	}
+
+	assert.FileExists(t, filepath.Join(kept, "7", "merge-fix-1.md"))
+	assert.FileExists(t, filepath.Join(kept, "7", "result.1.md"))
+	assert.FileExists(t, filepath.Join(kept, "7", "result.md"))
 	assert.Contains(t, out.String(), "#9: pull request passed, merging it\n#9: merge queued, ")
 	assert.True(t, strings.HasSuffix(out.String(), "#9 merged → unblocks nothing\n"+
 		"#9: notes kept in "+filepath.Join(kept, "9")+"\n#9: worker aaaa0009 removed\nRun finished: done\n"), out.String())

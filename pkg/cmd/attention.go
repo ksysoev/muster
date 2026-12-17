@@ -57,11 +57,33 @@ func attentionText(item *core.Attention, s *core.State) string {
 	case core.AttentionGitHubUnreadable:
 		what = "muster can't reach GitHub for " + minutes(core.UnreadableAfter) + detail(item.Text)
 		action = "check gh auth status and gh api rate_limit"
+	case core.AttentionFixUndelivered:
+		what, action = fixText(item, s)
+	case core.AttentionGaveUp:
+		w := s.Workers[item.Issue]
+		what = ref + ": muster gave up on its pull request " + item.Text + " (" + gaveUpText(&w) + ")"
+		action = "it is yours now, the worker is kept: " + attach
 	default:
 		what, action = ref+" needs you ("+string(item.Kind)+")", "claude agents"
 	}
 
 	return cleanText(what + " — " + action)
+}
+
+// fixText returns what attentionText says about item, of the kind core.AttentionFixUndelivered, where s is the state it
+// is open in.
+func fixText(item *core.Attention, s *core.State) (what, action string) {
+	ref := issueRef(item.Issue)
+	attach := "claude attach " + item.Worker
+
+	w := s.Workers[item.Issue]
+	if w.FixNotStarted() {
+		return ref + ": the fix of its pull request could not be prepared (" + item.Text + ")",
+			"fix that, and muster tries again when the merge gate says something else or the run is resumed"
+	}
+
+	return ref + ": the fix of its pull request may not have reached the worker (" + item.Text + ")",
+		attach + " and paste: " + w.Fix.Text
 }
 
 // sendingText is attentionText for the question of a worker whose answer a process is sending right now.

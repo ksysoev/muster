@@ -66,6 +66,14 @@ type Runtime interface {
 	// wraps ErrNotSent. A worker that does anything else, above all one that waits for a permission or in a dialog, is
 	// sent nothing and is left as it is.
 	SendMessage(ctx context.Context, cmd SendMessage) error
+	// PrepareFix writes cmd.Details to the file cmd.File in the notes of a finished worker and renames its result to
+	// cmd.Aside, so that the worker counts as working again, and returns the absolute path of the file. It is safe to
+	// repeat: a result that was set aside already is fine. Its errors wrap ErrNotSent.
+	PrepareFix(ctx context.Context, cmd PrepareFix) (string, error)
+	// SendFix sends the message of a fix to a worker whose turn ended, in the way SendMessage does. It returns nil only
+	// when the worker surely got it. Otherwise it returns an error, and the message may or may not have arrived, unless
+	// the error wraps ErrNotSent. A worker that does anything is sent nothing and is left as it is.
+	SendFix(ctx context.Context, cmd DeliverFix) error
 }
 
 // AnswerBox holds the answers that "muster answer" hands to a run in another process.
@@ -97,8 +105,8 @@ type Forge interface {
 // ErrStartUnknown is wrapped by the error of Runtime.StartWorker when a session may or may not have been started.
 var ErrStartUnknown = errors.New("cannot tell whether the worker was started")
 
-// ErrNotSent is wrapped by the error of Runtime.SendMessage when nothing was sent, so that the answer can be given again.
-// The worker's session may be stopped.
+// ErrNotSent is wrapped by the error of Runtime.SendMessage when nothing was sent, so that the answer can be given again,
+// and by those of Runtime.PrepareFix and Runtime.SendFix when nothing was sent. The worker's session may be stopped.
 var ErrNotSent = errors.New("nothing was sent to the worker")
 
 // ErrWorkersUnreadable is wrapped by the error of Runtime.ObserveWorkers when the state of no worker can be read.

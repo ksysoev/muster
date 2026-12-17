@@ -84,6 +84,10 @@ func (r *reporter) event(e core.Event, s *core.State) { //nolint:gocritic // hug
 		}
 	case core.EventAnswerGiven, core.EventAnswerDelivered, core.EventAnswerFailed, core.EventAnswerRefused:
 		r.answer(&e, s)
+	case core.EventFixStarted, core.EventFixDelivered, core.EventFixFailed, core.EventGaveUp:
+		if err := r.fix(&e, s); err != nil {
+			slog.Warn("Event not shown", slog.String("type", string(e.Type)), slog.Any("error", err))
+		}
 	case core.EventProviderDegraded, core.EventProviderRecovered:
 		r.provider(&e, s)
 	default:
@@ -146,6 +150,61 @@ func (r *reporter) answer(e *core.Event, s *core.State) {
 	default:
 		r.line("#%d: answer refused: %s", p.Issue, p.Reason)
 	}
+}
+
+// fix prints how sending a pull request back to its worker went, or that muster gave up on it, where s is the state
+// after e.
+func (r *reporter) fix(e *core.Event, s *core.State) error {
+	// The payloads of these events have fields of the same names.
+	var p core.FixFailed
+	if err := json.Unmarshal(e.Payload, &p); err != nil {
+		return err
+	}
+
+	w := s.Workers[p.Issue]
+	f := &w.Fix
+
+	switch e.Type {
+	case core.EventFixStarted:
+		if f.Kind == core.VerdictBehind {
+			r.line("#%d: pull request is behind %s, sent back to worker %s to bring it up to date, no attempt used (%s)",
+				p.Issue, f.Detail, p.ID, f.URL)
+
+			return nil
+		}
+
+		r.line("#%d: pull request sent back to worker %s: %s, attempt %d/%d (%s)", p.Issue, p.ID, f.Kind, f.Attempt, core.MaxFixes, f.URL)
+	case core.EventFixDelivered:
+		r.line("#%d: worker %s got the fix, details in %s", p.Issue, p.ID, f.File)
+	case core.EventFixFailed:
+		if w.FixNotStarted() {
+			r.line("#%d: the fix could not be prepared (%s), nothing was sent to worker %s", p.Issue, p.Reason, p.ID)
+
+			return nil
+		}
+
+		r.line("#%d: the fix may not have reached worker %s (%s), paste it yourself: claude attach %s", p.Issue, p.ID, p.Reason, p.ID)
+	default:
+		var g core.GaveUp
+		if err := json.Unmarshal(e.Payload, &g); err != nil {
+			return err
+		}
+
+		r.line("#%d: gave up on %s (%s), worker %s kept: claude attach %s", g.Issue, g.URL, gaveUpText(&w), w.ID, w.ID)
+	}
+
+	return nil
+}
+
+// gaveUpText says why muster gave up on the pull request of w.
+func gaveUpText(w *core.Worker) string {
+	if w.Fix.GaveUp == core.VerdictClosed {
+		return "closed without merging"
+	}
+
+	verdict := core.Verdict{Kind: w.Fix.GaveUp, Detail: strings.ReplaceAll(w.Fix.GaveUpDetail, ",", ", ")}
+
+	return fmt.Sprintf("%s after %d fixes", verdict.String(), core.MaxFixes)
 }
 
 // change prints how an issue of the backlog changed, as recorded by e.
@@ -300,8 +359,14 @@ func gateText(w *core.Worker) string {
 
 	// muster does not ask for the merge of such a one again.
 	queued := w.Merge.State == core.MergeQueued || w.Merge.State == core.MergeDropped
-	if queued {
+
+	switch {
+	case queued:
 		left = ""
+	case w.Fix.Wanted:
+		left = " — muster sends it back to its worker"
+	case w.Fix.GiveUp:
+		left = " — muster gives up on it"
 	}
 
 	names := strings.ReplaceAll(w.Gate.Detail, ",", ", ")

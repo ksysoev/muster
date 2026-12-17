@@ -143,6 +143,10 @@ func (s *scene) SendMessage(_ context.Context, cmd core.SendMessage) error { //n
 	return s.sendErr
 }
 
+func (*scene) PrepareFix(context.Context, core.PrepareFix) (string, error) { return "", nil }
+
+func (*scene) SendFix(context.Context, core.DeliverFix) error { return nil }
+
 func (*scene) PullRequestState(context.Context, string, string) (core.PullRequestState, error) {
 	return core.PullRequestMerged, nil
 }

@@ -177,10 +177,14 @@ func (sc *schedule) remaining() Activity {
 }
 
 // waits reports whether a pull request for the issue of w waits to be merged: the one w reported or, when w reached its
-// end another way, one that closes the issue.
+// end another way, one that closes the issue. One that muster gave up on is the user's, and nothing waits for it.
 func (sc *schedule) waits(w *Worker) bool {
 	if w.WaitsForMerge() {
 		return true
+	}
+
+	if w.Fix.GaveUp != "" {
+		return false
 	}
 
 	item, ok := sc.items[w.Issue]

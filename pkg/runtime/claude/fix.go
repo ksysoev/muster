@@ -1,0 +1,109 @@
+package claude
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+
+	"github.com/ksysoev/muster/pkg/core"
+)
+
+// PrepareFix writes the details of a fix to the notes of a finished worker and sets its result.md aside, so that the
+// worker counts as working again until it writes a new one. The notes are those that the result is read from; a worker
+// without notes gets the directory of the implement-issue skill in its job directory. It returns the absolute path of
+// the details. A worker whose job directory is gone gets nothing. It is safe to repeat: a result that is not there any
+// more was set aside before. Its errors wrap core.ErrNotSent.
+func (r *Runtime) PrepareFix(_ context.Context, cmd core.PrepareFix) (string, error) {
+	path, err := r.prepareFix(&cmd)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", core.ErrNotSent, err)
+	}
+
+	return path, nil
+}
+
+// prepareFix does the work of PrepareFix.
+func (r *Runtime) prepareFix(cmd *core.PrepareFix) (string, error) {
+	for _, name := range []string{cmd.File, cmd.Aside} {
+		if name == "" || name == resultFile || filepath.Base(name) != name || !filepath.IsLocal(name) {
+			return "", fmt.Errorf("invalid file name %q", name)
+		}
+	}
+
+	if _, err := os.Lstat(r.jobDir(cmd.ID)); err != nil {
+		return "", fmt.Errorf("failed to find the job directory of session %s: %w", cmd.ID, err)
+	}
+
+	dirs, err := r.jobNotes(cmd.Issue, cmd.ID)
+	if err != nil {
+		return "", err
+	}
+
+	dir := filepath.Join(r.jobDir(cmd.ID), "tmp", skillNotes, strconv.Itoa(cmd.Issue))
+	if len(dirs) > 0 {
+		dir = dirs[0]
+	}
+
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return "", fmt.Errorf("failed to make the directory for the notes: %w", err)
+	}
+
+	path := filepath.Join(dir, cmd.File)
+	if err := writeFileAtomic(path, cmd.Details); err != nil {
+		return "", fmt.Errorf("failed to write %s: %w", path, err)
+	}
+
+	if err := r.moveResult(dir, cmd.Aside); err != nil {
+		return "", err
+	}
+
+	return path, nil
+}
+
+// moveResult renames result.md in dir to aside. Something at aside already is set aside first. A missing result.md was
+// moved before.
+func (r *Runtime) moveResult(dir, aside string) error {
+	src, dest := filepath.Join(dir, resultFile), filepath.Join(dir, aside)
+
+	if _, err := os.Lstat(src); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+
+	if _, err := r.setAside(dest); err != nil {
+		return err
+	}
+
+	if err := os.Rename(src, dest); err != nil {
+		return fmt.Errorf("failed to set the result aside: %w", err)
+	}
+
+	return syncDir(dir)
+}
+
+// writeFileAtomic writes data to the file at path through a file next to it, so that path is never half written.
+func writeFileAtomic(path, data string) (err error) {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-")
+	if err != nil {
+		return err
+	}
+
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.Remove(f.Name()))
+		}
+	}()
+
+	if _, err := f.WriteString(data); err != nil {
+		return errors.Join(err, f.Close())
+	}
+
+	if err := errors.Join(f.Sync(), f.Close()); err != nil {
+		return err
+	}
+
+	return os.Rename(f.Name(), path)
+}

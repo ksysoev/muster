@@ -88,13 +88,14 @@ type BranchDeleteFailed struct {
 }
 
 // gated returns w after its pull request was seen with the facts o at the time now. Merge.Wanted of the result says
-// whether muster is to merge it. One that is not the worker's is PullRequestNone, whatever its state: what the worker
-// reported is wrong.
+// whether muster is to merge it, Fix.Wanted whether it is to send it back to the worker and Fix.GiveUp whether it is to
+// give up on it. One that is not the worker's is PullRequestNone, whatever its state: what the worker reported is wrong.
 func (w *Worker) gated(o *GateObserved, noMerge bool, now time.Time) Worker {
 	next := *w
 	next.Gate = Gate(o, now)
 	m := &next.Merge
 	m.Wanted = false
+	next.Fix.Wanted, next.Fix.GiveUp = false, false
 
 	if reason := w.notOwn(o); reason != "" {
 		next.Gate, next.PullRequest = Verdict{Kind: VerdictUnknown, Detail: reason}, PullRequestNone
@@ -103,7 +104,12 @@ func (w *Worker) gated(o *GateObserved, noMerge bool, now time.Time) Worker {
 	}
 
 	switch next.Gate.Kind {
-	case VerdictUnknown, VerdictMerged, VerdictClosed:
+	case VerdictClosed:
+		// Closed without being merged: nobody is to fix it any more.
+		next.Fix.GiveUp = !noMerge
+
+		return next
+	case VerdictUnknown, VerdictMerged:
 		return next
 	default:
 	}
@@ -132,6 +138,10 @@ func (w *Worker) gated(o *GateObserved, noMerge bool, now time.Time) Worker {
 		// A verdict that is the same, also the first one of a run that was resumed, waits.
 	default:
 		m.Wanted = true
+	}
+
+	if !noMerge {
+		next.wantFix(&w.Gate, o.Queued)
 	}
 
 	return next
@@ -164,11 +174,14 @@ func (s *State) settleMerged(w *Worker, at time.Time) {
 	}
 }
 
-// applyMergeEvent records one step on the way from the merge gate to the deleted branch.
+// applyMergeEvent records one step on the way from the merge gate to the deleted branch, also one of sending the pull
+// request back to its worker.
 func applyMergeEvent(s *State, e *Event) error {
 	switch e.Type {
 	case EventGateObserved:
 		return applyGateObserved(s, e)
+	case EventFixStarted, EventFixDelivered, EventFixFailed, EventGaveUp:
+		return applyFixEvent(s, e)
 	case EventMergeStarted:
 		return applyMergeStarted(s, e)
 	case EventMergeFinished:
@@ -280,7 +293,8 @@ func mergeNext(s *State, e *Event) ([]Command, error) {
 	return append(cmds, next...), nil
 }
 
-// mergeCommands returns the command that merges the pull request of issue or deletes its branch, if it is time to.
+// mergeCommands returns the command that merges the pull request of issue, sends it back to its worker, gives up on it
+// or deletes its branch, if it is time to.
 func mergeCommands(s *State, issue int) ([]Command, error) {
 	w := s.Workers[issue]
 
@@ -292,6 +306,8 @@ func mergeCommands(s *State, issue int) ([]Command, error) {
 	switch {
 	case !s.Run.active():
 		return nil, nil
+	case w.Fix.Wanted || w.Fix.GiveUp:
+		return fixCommands(s, &w)
 	case w.Merge.Wanted:
 		typ = CommandMergePullRequest
 		payload = MergePullRequest{Issue: issue, Repo: s.Run.Config.Repo, URL: w.Result.PRURL, Head: w.Gate.Detail}

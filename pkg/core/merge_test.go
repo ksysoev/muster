@@ -62,14 +62,15 @@ var (
 	settle       = []string{"delete_branch/1", "keep_notes/1"}
 	queued       = func(o *GateObserved) { o.Queued = true }
 	red          = func(o *GateObserved) { o.Checks[0].State = CheckFailed }
+	pending      = func(o *GateObserved) { o.Checks[0].State = CheckPending }
 	mergedByUser = func(o *GateObserved) { o.State = PullRequestMerged }
 )
 
 func TestMerge_Done(t *testing.T) {
 	s := merging(t)
 
-	assert.Empty(t, s.sees(0, red))
-	assert.Equal(t, Verdict{Kind: VerdictRed, Detail: "test"}, s.state.Workers[1].Gate)
+	assert.Empty(t, s.sees(0, pending))
+	assert.Equal(t, Verdict{Kind: VerdictPending, Wait: WaitChecks, Detail: "test"}, s.state.Workers[1].Gate)
 	assert.Equal(t, merge, s.sees(time.Minute, nil))
 	assert.Empty(t, s.do(time.Minute, EventMergeStarted, MergeStarted{Issue: 1, Head: "abc"}))
 	assert.Equal(t, settle, s.do(2*time.Minute, EventMergeFinished, MergeFinished{Issue: 1, State: MergeDone, Method: "squash"}))
@@ -97,13 +98,10 @@ func TestMerge_LeftAlone(t *testing.T) {
 		change func(o *GateObserved)
 		name   string
 	}{
-		{name: "pending", change: func(o *GateObserved) { o.Checks[0].State = CheckPending }},
+		{name: "pending", change: pending},
 		{name: "draft", change: func(o *GateObserved) { o.Draft = true }},
 		{name: "unknown", change: func(o *GateObserved) { o.Reason = "no network" }},
-		{name: "red", change: red},
-		{name: "conflict", change: func(o *GateObserved) { o.Mergeable = MergeableConflicting }},
-		{name: "behind", change: func(o *GateObserved) { o.MergeStatus = MergeStatusBehind }},
-		{name: "changes requested", change: func(o *GateObserved) { o.ReviewDecision = ReviewChangesRequested }},
+		{name: "changes requested before the last push", change: func(o *GateObserved) { o.ReviewDecision = ReviewChangesRequested }},
 		{name: "auto-merge turned on by the user", change: queued},
 	}
 
@@ -252,11 +250,11 @@ func TestMerge_RefusedStartLookGoesOn(t *testing.T) {
 	s := merging(t)
 
 	other := withPR(3, PullRequestOpen)
-	other.Gate = Verdict{Kind: VerdictRed, Detail: "a"}
+	other.Gate = Verdict{Kind: VerdictPending, Wait: WaitReview}
 	s.state.Workers[2] = Worker{Issue: 2, Phase: PhaseStartFailed, StartFailure: StartFailedRefused}
 	s.state.Workers[3] = other
 
-	assert.Empty(t, s.sees(0, red))
+	assert.Empty(t, s.sees(0, func(o *GateObserved) { o.ReviewDecision = ReviewRequired }))
 	assert.Equal(t, []string{"merge_pull_request/3"}, s.sees(0, func(o *GateObserved) { o.Issue = 3 }))
 
 	s.state.Workers[3] = other
@@ -276,7 +274,7 @@ func TestMerge_Failed(t *testing.T) {
 
 	s.do(10*time.Minute, EventMergeStarted, MergeStarted{Issue: 1, Head: "abc"})
 	s.do(10*time.Minute, EventMergeFinished, MergeFinished{Issue: 1, State: MergeFailed, Reason: "refused"})
-	assert.Empty(t, s.sees(11*time.Minute, red))
+	assert.Empty(t, s.sees(11*time.Minute, pending))
 	assert.Equal(t, merge, s.sees(12*time.Minute, func(o *GateObserved) { o.Head = "def" }), "at once when it passes anew")
 	assert.Equal(t, []string{"keep_notes/1"}, s.sees(13*time.Minute, mergedByUser), "the branch is the user's")
 }
@@ -364,7 +362,7 @@ func TestMerge_Resumed(t *testing.T) {
 		s.do(0, EventMergeStarted, MergeStarted{Issue: 1, Head: "abc"})
 		s.do(time.Hour, EventRunResumed, RunResumed{Config: s.state.Run.Config})
 
-		assert.Empty(t, s.sees(time.Hour, red))
+		assert.Empty(t, s.sees(time.Hour, pending))
 		assert.Zero(t, s.state.Workers[1].Merge)
 		assert.Equal(t, []string{"keep_notes/1"}, s.sees(2*time.Hour, mergedByUser), "the branch is the user's")
 	})

@@ -1,0 +1,442 @@
+package core
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+var (
+	conflict          = func(o *GateObserved) { o.Mergeable = MergeableConflicting }
+	behind            = func(o *GateObserved) { o.MergeStatus = MergeStatusBehind }
+	closedByUser      = func(o *GateObserved) { o.State = PullRequestClosed }
+	reviewed          = func(o *GateObserved) { o.Reviews = []Review{{At: pushTime, ChangesRequested: true}} }
+	fixFile           = "/notes/merge-fix-1.md"
+	fixStarted        = FixStarted{Issue: 1, ID: "aaaa", Kind: VerdictRed, Detail: "test", Attempt: 1, URL: "https://x/1", File: fixFile}
+	fixFailedNotSent  = FixFailed{Issue: 1, ID: "aaaa", Reason: "no job directory", NotSent: true}
+	fixDeliveryFailed = FixFailed{Issue: 1, ID: "aaaa", Reason: "the session was not seen to go on"}
+)
+
+// withFix returns s whose worker for issue 1 has its fix changed.
+func (s *story) withFix(change func(f *Fix)) *story {
+	w := s.state.Workers[1]
+	change(&w.Fix)
+	s.state.Workers = map[int]Worker{1: w}
+
+	return s
+}
+
+// refinish has the worker of issue 1 report its pull request again after a fix, as working first.
+func (s *story) refinish(at time.Duration) {
+	s.t.Helper()
+
+	s.do(at, EventWorkerObserved, WorkerObserved{Issue: 1, ID: "aaaa", State: WorkerWorking})
+	s.do(at, EventWorkerFinished, WorkerFinished{Issue: 1, ID: "aaaa", Status: ResultPROpen, PRURL: "https://x/1"})
+}
+
+func TestMerge_FixWanted(t *testing.T) {
+	tests := []struct {
+		change   func(o *GateObserved)
+		fix      func(f *Fix)
+		name     string
+		merge    MergeState
+		want     []string
+		wantFix  bool
+		giveUp   bool
+		noMerge  bool
+		notOwnPR bool
+	}{
+		{name: "red", change: red, want: []string{"send_fix/1/1"}, wantFix: true},
+		{name: "conflict", change: conflict, want: []string{"send_fix/1/1"}, wantFix: true},
+		{name: "changes requested", change: reviewed, want: []string{"send_fix/1/1"}, wantFix: true},
+		{name: "red, second attempt", change: red, fix: func(f *Fix) { f.Attempts = 1 }, want: []string{"send_fix/1/2"}, wantFix: true},
+		{name: "red after two fixes", change: red, fix: func(f *Fix) { f.Attempts = 2 }, want: []string{"give_up/1"}, giveUp: true},
+		{name: "conflict after two fixes", change: conflict, fix: func(f *Fix) { f.Attempts = 2 }, want: []string{"give_up/1"}, giveUp: true},
+		{name: "behind", change: behind, want: []string{"send_fix/1/behind-1"}, wantFix: true},
+		{
+			name: "behind after two fixes uses no attempt", change: behind, fix: func(f *Fix) { f.Attempts, f.Behind = 2, 3 },
+			want: []string{"send_fix/1/behind-4"}, wantFix: true,
+		},
+		{name: "closed", change: closedByUser, want: []string{"give_up/1"}, giveUp: true},
+		{name: "pending", change: pending},
+		{name: "draft", change: func(o *GateObserved) { o.Draft = true }},
+		{name: "in the merge queue", change: func(o *GateObserved) { red(o); queued(o) }},
+		{name: "dropped from the merge queue", change: red, merge: MergeDropped},
+		{name: "without merging", change: red, noMerge: true},
+		{name: "not the worker's", change: red, notOwnPR: true},
+		{name: "not the worker's, closed", change: closedByUser, notOwnPR: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := merging(t)
+			s.state.Run.Config.NoMerge = tt.noMerge
+
+			if tt.fix != nil {
+				s.withFix(tt.fix)
+			}
+
+			w := s.state.Workers[1]
+			w.Merge.State = tt.merge
+			s.state.Workers[1] = w
+
+			cmds := s.sees(0, func(o *GateObserved) {
+				tt.change(o)
+
+				if tt.notOwnPR {
+					o.OtherAuthor = true
+				}
+			})
+
+			w = s.state.Workers[1]
+
+			assert.Equal(t, tt.want, nilIfEmpty(cmds))
+			assert.Equal(t, tt.wantFix, w.Fix.Wanted)
+			assert.Equal(t, tt.giveUp, w.Fix.GiveUp)
+		})
+	}
+}
+
+// nilIfEmpty returns nil for an empty slice, so that no commands compare equal however they are made.
+func nilIfEmpty(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+
+	return ids
+}
+
+func TestSendFixCommand(t *testing.T) {
+	s := merging(t)
+	s.state.Run.Config.Repo = "o/r"
+	w := s.state.Workers[1]
+	w.Worktree = "issue-1"
+	s.state.Workers[1] = w
+
+	raw, err := json.Marshal(passing(red))
+	require.NoError(t, err)
+
+	_, cmds, err := Reduce(s.state, Event{Type: EventGateObserved, Time: startTime, Payload: raw})
+	require.NoError(t, err)
+	require.Len(t, cmds, 1)
+
+	var p SendFix
+	require.NoError(t, json.Unmarshal(cmds[0].Payload, &p))
+	assert.Equal(t, SendFix{
+		Issue: 1, ID: "aaaa", Worktree: "issue-1", Repo: "o/r", URL: "https://x/1", Kind: VerdictRed, Detail: "test",
+		Attempt: 1, Max: MaxFixes, File: "merge-fix-1.md", Aside: "result.1.md",
+	}, p)
+}
+
+// A pull request that fails is sent back twice, and given up on the third time. The worker counts as working while it
+// fixes it.
+func TestMerge_FixLoop(t *testing.T) {
+	s := merging(t)
+
+	require.Equal(t, []string{"send_fix/1/1"}, s.sees(0, red))
+	assert.Empty(t, s.do(0, EventFixStarted, fixStarted))
+
+	w := s.state.Workers[1]
+	assert.Equal(t, PhaseStarted, w.Phase, "the worker is back at work")
+	assert.Nil(t, w.Result)
+	assert.Zero(t, w.Gate)
+	assert.Empty(t, w.PullRequest)
+	assert.True(t, w.Active())
+	assert.False(t, w.WaitsForMerge())
+	assert.Equal(t, ActivityWorker, Remaining(&s.state))
+	assert.Equal(t, 1, w.Fix.Attempts)
+	assert.True(t, w.Fix.Sending)
+	assert.Equal(t, FixMessage("https://x/1", VerdictRed, 1, fixFile), w.Fix.Text)
+
+	assert.Empty(t, s.do(time.Minute, EventFixDelivered, FixDelivered{Issue: 1, ID: "aaaa"}))
+	assert.Equal(t, startTime.Add(time.Minute), s.state.Workers[1].Fix.DeliveredAt)
+	assert.False(t, s.state.Workers[1].Fix.Sending)
+
+	s.refinish(time.Hour)
+
+	w = s.state.Workers[1]
+	assert.True(t, w.WaitsForMerge())
+
+	again := func(o *GateObserved) { red(o); o.Head = "def" }
+	assert.Equal(t, []string{"send_fix/1/2"}, s.sees(time.Hour, again), "the same verdict as before the fix is news")
+
+	second := fixStarted
+	second.Attempt, second.File = 2, "/notes/merge-fix-2.md"
+	s.do(time.Hour, EventFixStarted, second)
+	s.do(time.Hour, EventFixDelivered, FixDelivered{Issue: 1, ID: "aaaa"})
+	s.refinish(2 * time.Hour)
+
+	assert.Equal(t, []string{"give_up/1"}, s.sees(2*time.Hour, red))
+	assert.Equal(t, []string{"finish_run"}, func() []string {
+		s.do(2*time.Hour, EventGaveUp, GaveUp{Issue: 1, Kind: VerdictRed, Detail: "test", URL: "https://x/1"})
+
+		return s.do(3*time.Hour, EventBacklogObserved, BacklogObserved{Repo: "o/r", Tasks: []int{}})
+	}(), "the run does not wait for a pull request it gave up on")
+
+	w = s.state.Workers[1]
+	assert.Equal(t, VerdictRed, w.Fix.GaveUp)
+	assert.Equal(t, "test", w.Fix.GaveUpDetail)
+	assert.Equal(t, CleanupSkipped, w.Cleanup, "the worker and its worktree stay")
+	assert.False(t, w.WaitsForMerge())
+	assert.Empty(t, WaitingPRs(&s.state))
+}
+
+// An issue whose pull request was given up on is not waited for, also while that is open and closes the issue.
+func TestRemaining_GaveUp(t *testing.T) {
+	s := queueState(TaskObserved{Number: 1, ClosingPRs: []PullRef{{Number: 1, Open: true}}}, blockedBy(2, 1))
+	w := withPR(1, PullRequestOpen)
+	w.Fix.GaveUp = VerdictRed
+	s.Workers = map[int]Worker{1: w}
+
+	assert.Equal(t, ActivityNone, Remaining(&s))
+	assert.Empty(t, WaitingPRs(&s))
+
+	w.Fix.GaveUp = ""
+	s.Workers = map[int]Worker{1: w}
+	assert.Equal(t, ActivityPullRequest, Remaining(&s))
+}
+
+func TestMerge_FixNotPrepared(t *testing.T) {
+	s := merging(t)
+
+	require.Equal(t, []string{"send_fix/1/1"}, s.sees(0, red))
+	assert.Empty(t, s.do(0, EventFixFailed, fixFailedNotSent))
+
+	w := s.state.Workers[1]
+	assert.Equal(t, PhaseFinished, w.Phase, "nothing was sent")
+	assert.False(t, w.Fix.Wanted)
+	assert.Zero(t, w.Fix.Attempts)
+	assert.True(t, w.FixNotStarted())
+
+	opened, _ := AttentionChanges(&s.state, startTime)
+	assert.Equal(t, []AttentionOpened{{Kind: AttentionFixUndelivered, Issue: 1, Worker: "aaaa", Text: "no job directory"}}, opened)
+
+	assert.Empty(t, s.sees(time.Minute, red), "not tried again for the same verdict")
+	assert.Empty(t, s.sees(2*time.Minute, pending))
+	assert.Equal(t, []string{"send_fix/1/1"}, s.sees(3*time.Minute, red), "tried again once the verdict changed")
+
+	s.do(3*time.Minute, EventFixStarted, fixStarted)
+	assert.Empty(t, s.state.Workers[1].Fix.Failure)
+
+	t.Run("resumed", func(t *testing.T) {
+		s := merging(t)
+		s.sees(0, red)
+		s.do(0, EventFixFailed, fixFailedNotSent)
+		s.do(time.Hour, EventRunResumed, RunResumed{Config: s.state.Run.Config})
+
+		assert.Equal(t, []string{"send_fix/1/1"}, s.sees(time.Hour, red), "tried again by the next run")
+	})
+}
+
+// A fix that may not have reached the worker is for the user to paste. The attempt counts all the same.
+func TestMerge_FixUndelivered(t *testing.T) {
+	s := merging(t)
+
+	s.sees(0, red)
+	s.do(0, EventFixStarted, fixStarted)
+	s.do(time.Minute, EventFixFailed, fixDeliveryFailed)
+
+	w := s.state.Workers[1]
+	assert.Equal(t, fixDeliveryFailed.Reason, w.Fix.Failure)
+	assert.False(t, w.FixNotStarted())
+	assert.Equal(t, 1, w.Fix.Attempts)
+
+	item := AttentionOpened{Kind: AttentionFixUndelivered, Issue: 1, Worker: "aaaa", Since: startTime, Text: fixDeliveryFailed.Reason}
+	opened, _ := AttentionChanges(&s.state, startTime.Add(time.Hour))
+	assert.Equal(t, []AttentionOpened{item}, opened, "and not stalled")
+
+	s.do(2*time.Minute, EventWorkerObserved, WorkerObserved{Issue: 1, ID: "aaaa", State: WorkerIdle})
+	assert.NotEmpty(t, s.state.Workers[1].Fix.Failure, "an idle worker did not get it")
+
+	s.do(3*time.Minute, EventWorkerObserved, WorkerObserved{Issue: 1, ID: "aaaa", State: WorkerWorking})
+	assert.Empty(t, s.state.Workers[1].Fix.Failure, "the user pasted it")
+
+	s.do(4*time.Minute, EventWorkerFinished, WorkerFinished{Issue: 1, ID: "aaaa", Status: ResultPROpen, PRURL: "https://x/1"})
+	assert.Equal(t, []string{"send_fix/1/2"}, s.sees(5*time.Minute, red))
+}
+
+func TestReduce_FixInvalid(t *testing.T) {
+	tests := []struct {
+		payload any
+		prepare func(s *story)
+		name    string
+		typ     EventType
+	}{
+		{name: "not wanted", typ: EventFixStarted, payload: fixStarted},
+		{
+			name: "another kind", typ: EventFixStarted, prepare: func(s *story) { s.sees(0, red) },
+			payload: FixStarted{Issue: 1, ID: "aaaa", Kind: VerdictConflict, Attempt: 1, URL: "https://x/1", File: fixFile},
+		},
+		{
+			name: "another attempt", typ: EventFixStarted, prepare: func(s *story) { s.sees(0, red) },
+			payload: FixStarted{Issue: 1, ID: "aaaa", Kind: VerdictRed, Attempt: 2, URL: "https://x/1", File: fixFile},
+		},
+		{
+			name: "no file", typ: EventFixStarted, prepare: func(s *story) { s.sees(0, red) },
+			payload: FixStarted{Issue: 1, ID: "aaaa", Kind: VerdictRed, Attempt: 1, URL: "https://x/1"},
+		},
+		{
+			name: "another worker", typ: EventFixStarted, prepare: func(s *story) { s.sees(0, red) },
+			payload: FixStarted{Issue: 1, ID: "bbbb", Kind: VerdictRed, Attempt: 1, URL: "https://x/1", File: fixFile},
+		},
+		{name: "delivered, nothing sent", typ: EventFixDelivered, payload: FixDelivered{Issue: 1, ID: "aaaa"}},
+		{name: "failed, nothing wanted", typ: EventFixFailed, payload: fixFailedNotSent},
+		{
+			name: "failed without a reason", typ: EventFixFailed, prepare: func(s *story) { s.sees(0, red) },
+			payload: FixFailed{Issue: 1, ID: "aaaa"},
+		},
+		{
+			name: "delivered twice", typ: EventFixDelivered, payload: FixDelivered{Issue: 1, ID: "aaaa"},
+			prepare: func(s *story) {
+				s.sees(0, red)
+				s.do(0, EventFixStarted, fixStarted)
+				s.do(0, EventFixDelivered, FixDelivered{Issue: 1, ID: "aaaa"})
+			},
+		},
+		{name: "gave up, not wanted", typ: EventGaveUp, payload: GaveUp{Issue: 1, Kind: VerdictRed, URL: "https://x/1"}},
+		{
+			name: "gave up for another verdict", typ: EventGaveUp, payload: GaveUp{Issue: 1, Kind: VerdictRed, URL: "https://x/1"},
+			prepare: func(s *story) { s.sees(0, closedByUser) },
+		},
+		{name: "gave up, no worker", typ: EventGaveUp, payload: GaveUp{Issue: 2, Kind: VerdictClosed}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := merging(t)
+			if tt.prepare != nil {
+				tt.prepare(s)
+			}
+
+			raw, err := json.Marshal(tt.payload)
+			require.NoError(t, err)
+
+			_, _, err = Reduce(s.state, Event{Type: tt.typ, Time: startTime, Payload: raw})
+			require.ErrorIs(t, err, ErrInvalidEvent)
+		})
+	}
+}
+
+func TestReduce_FixResumed(t *testing.T) {
+	t.Run("while it was sent", func(t *testing.T) {
+		s := merging(t)
+		s.sees(0, red)
+		s.do(0, EventFixStarted, fixStarted)
+
+		assert.Empty(t, s.do(time.Hour, EventRunResumed, RunResumed{Config: s.state.Run.Config}), "not sent again")
+
+		f := s.state.Workers[1].Fix
+		assert.False(t, f.Sending)
+		assert.Equal(t, "muster ended while it was sending the fix", f.Failure)
+		assert.Equal(t, 1, f.Attempts)
+	})
+
+	t.Run("before it was sent", func(t *testing.T) {
+		s := merging(t)
+		s.sees(0, red)
+
+		assert.Empty(t, s.do(time.Hour, EventRunResumed, RunResumed{Config: s.state.Run.Config}))
+		assert.False(t, s.state.Workers[1].Fix.Wanted, "the gate looks anew")
+		assert.Equal(t, []string{"send_fix/1/1"}, s.sees(time.Hour, red))
+	})
+
+	t.Run("before it was given up", func(t *testing.T) {
+		s := merging(t)
+		s.sees(0, closedByUser)
+
+		assert.Equal(t, []string{"give_up/1"}, s.do(time.Hour, EventRunResumed, RunResumed{Config: s.state.Run.Config}),
+			"a closed pull request is not looked at again")
+		s.do(time.Hour, EventGaveUp, GaveUp{Issue: 1, Kind: VerdictClosed, URL: "https://x/1"})
+		assert.Equal(t, VerdictClosed, s.state.Workers[1].Fix.GaveUp)
+	})
+}
+
+func TestAttentionChanges_Fix(t *testing.T) {
+	gaveUp := changeWorker(workerState(PhaseFinished), func(w *Worker) {
+		w.Result = &WorkerFinished{Status: ResultPROpen, PRURL: "https://x/1"}
+		w.Fix = Fix{GaveUp: VerdictRed, GaveUpAt: askedTime, Attempts: 2}
+	})
+	sentBack := changeWorker(workerState(PhaseIdle), func(w *Worker) { w.Since, w.Fix.StartedAt = askedTime, askedTime })
+	sentBack.Backlog.Tasks = map[int]TaskObserved{1: {Number: 1, ClosingPRs: []PullRef{{Number: 9, Open: true}}}}
+
+	tests := []struct {
+		now   time.Time
+		name  string
+		want  []AttentionOpened
+		state State
+	}{
+		{
+			name: "gave up", state: gaveUp, now: askedTime,
+			want: []AttentionOpened{{Kind: AttentionGaveUp, Issue: 1, Worker: "aaaa0001", Since: askedTime, Text: "https://x/1"}},
+		},
+		{name: "sent back and idle with its pull request open", state: sentBack, now: askedTime.Add(time.Minute)},
+		{
+			name: "sent back and idle for long", state: sentBack, now: askedTime.Add(StallAfter),
+			want: []AttentionOpened{{Kind: AttentionStalled, Issue: 1, Worker: "aaaa0001", Since: askedTime, Text: "#9"}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opened, _ := AttentionChanges(&tt.state, tt.now)
+			assert.Equal(t, tt.want, opened)
+		})
+	}
+}
+
+func TestFixMessage(t *testing.T) {
+	tests := []struct {
+		name    string
+		kind    VerdictKind
+		want    string
+		attempt int
+	}{
+		{
+			name: "red", kind: VerdictRed, attempt: 1,
+			want: "PR https://x/1 failed the merge gate (red, attempt 1/2). Details: /n/merge-fix-1.md. Fix it, push (no " +
+				"force-push), wait for CI, then write result.md again as your last step.",
+		},
+		{
+			name: "behind", kind: VerdictBehind, attempt: 1,
+			want: "PR https://x/1 is behind its base branch (behind, no attempt used, 1/2 so far). Details: /n/merge-fix-1.md. " +
+				"Bring it up to date, push (no force-push), wait for CI, then write result.md again as your last step.",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, FixMessage("https://x/1", tt.kind, tt.attempt, "/n/merge-fix-1.md"))
+		})
+	}
+}
+
+func TestFixDetails(t *testing.T) {
+	tests := []struct {
+		name   string
+		kind   VerdictKind
+		detail string
+		want   []string
+	}{
+		{name: "red", kind: VerdictRed, detail: "a,b", want: []string{"Attempt 1 of 2.", "Failed checks: a, b", "gh pr checks https://x/1"}},
+		{name: "conflict", kind: VerdictConflict, detail: "main", want: []string{"conflicts with main", "Merge origin/main", "no force-push"}},
+		{name: "conflict without a base", kind: VerdictConflict, want: []string{"conflicts with the base branch"}},
+		{name: "behind", kind: VerdictBehind, detail: "dev", want: []string{"No attempt used: 1 of 2 so far.", "behind dev", "origin/dev"}},
+		{name: "changes requested", kind: VerdictChangesRequested, want: []string{"gh pr view https://x/1 --comments"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := FixDetails(&SendFix{URL: "https://x/1", Kind: tt.kind, Detail: tt.detail, Attempt: 1, Max: MaxFixes})
+
+			assert.Contains(t, got, "# Merge gate failed for PR https://x/1: "+string(tt.kind)+"\n")
+			assert.Contains(t, got, "then write result.md again as your last step.\n")
+
+			for _, want := range tt.want {
+				assert.Contains(t, got, want)
+			}
+		})
+	}
+}

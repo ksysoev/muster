@@ -117,7 +117,8 @@ func hasFiles(dir string, since time.Time) (bool, error) {
 }
 
 // result returns the result that w reported, or nil when there is none yet. A result in the kept notes
-// that was written before w was asked for is that of an earlier worker for the issue, whatever else is there.
+// that was written before w was asked for is that of an earlier worker for the issue, whatever else is there, and one
+// written before w was sent back to fix its pull request is the one that the fix is for.
 func (r *Runtime) result(w *core.Worker) (*core.WorkerFinished, error) {
 	dir, err := r.notesDir(w.Issue, w.ID, w.RequestedAt)
 	if err != nil || dir == "" {
@@ -136,6 +137,10 @@ func (r *Runtime) result(w *core.Worker) (*core.WorkerFinished, error) {
 	}
 
 	if dir == r.keptNotes(w.Issue) && info.ModTime().Before(w.RequestedAt.Add(-startSlack)) {
+		return nil, nil
+	}
+
+	if !w.Fix.StartedAt.IsZero() && info.ModTime().Before(w.Fix.StartedAt.Add(-startSlack)) {
 		return nil, nil
 	}
 

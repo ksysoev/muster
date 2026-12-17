@@ -108,6 +108,13 @@ func (r *Runtime) observe(w *core.Worker, agents []agent) (core.WorkerObserved, 
 			}
 		}
 
+		// Likewise a worker that was stopped for a fix that did not reach it waits for the user to paste it.
+		if w.Fix.Failure != "" {
+			o.State = core.WorkerIdle
+
+			return o, nil
+		}
+
 		o.State, o.EndState = core.WorkerEnded, core.EndStopped
 
 		return o, nil
@@ -142,7 +149,7 @@ func (r *Runtime) observe(w *core.Worker, agents []agent) (core.WorkerObserved, 
 		return o, err
 	case last.isQuestion():
 		return ask(&o, core.BlockedOnQuestion, &last, last.question()), nil
-	case row.State == stateDone && row.PID == 0:
+	case row.State == stateDone && row.PID == 0 && w.Fix.Failure == "":
 		// An idle session that is stopped stays done and only loses its process.
 		o.State, o.EndState = core.WorkerEnded, core.EndStopped
 

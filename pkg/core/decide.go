@@ -32,7 +32,7 @@ func commands(s *State, e *Event) ([]Command, error) {
 		return decide(s)
 	case EventPullRequestObserved, EventGateObserved, EventMergeFinished:
 		return mergeNext(s, e)
-	case EventWorkerFinished, EventNotesKept, EventWorkerRemoved, EventWorkerRemoveFailed:
+	case EventWorkerFinished, EventNotesKept, EventWorkerRemoved, EventWorkerRemoveFailed, EventGaveUp:
 		return cleanUpNext(s, e)
 	case EventAnswerGiven:
 		return sendAnswer(s, e)
@@ -41,8 +41,8 @@ func commands(s *State, e *Event) ([]Command, error) {
 	}
 }
 
-// resume returns what an earlier process may have left undone: starts that were cut short, branches of merged pull
-// requests and cleanups.
+// resume returns what an earlier process may have left undone: starts that were cut short, pull requests to give up
+// on, branches of merged pull requests and cleanups.
 func resume(s *State) ([]Command, error) {
 	starting, err := findStarting(s)
 	if err != nil {

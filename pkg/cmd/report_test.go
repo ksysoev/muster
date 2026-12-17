@@ -239,6 +239,11 @@ func TestReporter_Merge(t *testing.T) {
 	passed := gate(core.VerdictPass, "", "abc")
 	wanted := passed
 	wanted.Merge.Wanted = true
+	fixed := func(w core.Worker, giveUp bool) core.Worker {
+		w.Fix.Wanted, w.Fix.GiveUp = !giveUp, giveUp
+
+		return w
+	}
 
 	tests := []struct {
 		name    string
@@ -264,6 +269,18 @@ func TestReporter_Merge(t *testing.T) {
 			want: "#7: pull request is behind main and must be brought up to date" + left,
 		},
 		{name: "changes", worker: gate(core.VerdictChangesRequested, "", ""), want: "#7: pull request has changes requested" + left},
+		{
+			name: "red, sent back", worker: fixed(gate(core.VerdictRed, "", "a"), false),
+			want: "#7: pull request failed its checks: a — muster sends it back to its worker\n",
+		},
+		{
+			name: "behind, sent back", worker: fixed(gate(core.VerdictBehind, "", "main"), false),
+			want: "#7: pull request is behind main and must be brought up to date — muster sends it back to its worker\n",
+		},
+		{
+			name: "red, given up", worker: fixed(gate(core.VerdictRed, "", "a"), true),
+			want: "#7: pull request failed its checks: a — muster gives up on it\n",
+		},
 		{
 			name: "draft", worker: gate(core.VerdictDraft, "", ""),
 			want: "#7: pull request is a draft, it is merged once it is ready for review and passes\n",
@@ -337,6 +354,69 @@ func TestReporter_Merge(t *testing.T) {
 				r.event(e, &s)
 				assert.Equal(t, tt.want, out.String(), "said once")
 			}
+		})
+	}
+}
+
+func TestReporter_Fix(t *testing.T) {
+	sent := core.Worker{Phase: core.PhaseStarted, Fix: core.Fix{
+		Kind: core.VerdictRed, Detail: "a", Attempt: 1, URL: "https://x/1", File: "/n/merge-fix-1.md",
+	}}
+	behind := core.Worker{Phase: core.PhaseStarted, Fix: core.Fix{Kind: core.VerdictBehind, Detail: "main", URL: "https://x/1"}}
+	notPrepared := core.Worker{Phase: core.PhaseFinished, Fix: core.Fix{Failure: "no job directory"}}
+	gaveUp := core.Worker{Phase: core.PhaseFinished, Fix: core.Fix{GaveUp: core.VerdictRed, GaveUpDetail: "a,b"}}
+	closed := core.Worker{Phase: core.PhaseFinished, Fix: core.Fix{GaveUp: core.VerdictClosed}}
+
+	tests := []struct {
+		name    string
+		typ     core.EventType
+		payload string
+		want    string
+		worker  core.Worker
+	}{
+		{
+			name: "sent back", typ: core.EventFixStarted, worker: sent,
+			want: "#7: pull request sent back to worker aaaa0007: red, attempt 1/2 (https://x/1)\n",
+		},
+		{
+			name: "behind", typ: core.EventFixStarted, worker: behind,
+			want: "#7: pull request is behind main, sent back to worker aaaa0007 to bring it up to date, no attempt used (https://x/1)\n",
+		},
+		{name: "delivered", typ: core.EventFixDelivered, worker: sent, want: "#7: worker aaaa0007 got the fix, details in /n/merge-fix-1.md\n"},
+		{
+			name: "not delivered", typ: core.EventFixFailed, worker: sent, payload: `{"issue":7,"id":"aaaa0007","reason":"not woken"}`,
+			want: "#7: the fix may not have reached worker aaaa0007 (not woken), paste it yourself: claude attach aaaa0007\n",
+		},
+		{
+			name: "not prepared", typ: core.EventFixFailed, worker: notPrepared,
+			payload: `{"issue":7,"id":"aaaa0007","reason":"no job directory","not_sent":true}`,
+			want:    "#7: the fix could not be prepared (no job directory), nothing was sent to worker aaaa0007\n",
+		},
+		{
+			name: "gave up", typ: core.EventGaveUp, worker: gaveUp, payload: `{"issue":7,"kind":"red","url":"https://x/1"}`,
+			want: "#7: gave up on https://x/1 (red a, b after 2 fixes), worker aaaa0007 kept: claude attach aaaa0007\n",
+		},
+		{
+			name: "closed", typ: core.EventGaveUp, worker: closed, payload: `{"issue":7,"kind":"closed","url":"https://x/1"}`,
+			want: "#7: gave up on https://x/1 (closed without merging), worker aaaa0007 kept: claude attach aaaa0007\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+
+			payload := tt.payload
+			if payload == "" {
+				payload = `{"issue":7,"id":"aaaa0007"}`
+			}
+
+			tt.worker.Issue, tt.worker.ID = 7, "aaaa0007"
+			s := core.State{Workers: map[int]core.Worker{7: tt.worker}}
+
+			r := reporter{w: &out}
+			r.event(core.Event{Type: tt.typ, Payload: json.RawMessage(payload)}, &s)
+			assert.Equal(t, tt.want, out.String())
 		})
 	}
 }

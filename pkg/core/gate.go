@@ -312,12 +312,13 @@ func awaitsChecks(o *GateObserved, now time.Time) bool {
 }
 
 // GateNews reports whether o, seen at the time now, is worth an event: the verdict is another one, the pull request is
-// not the worker's, something about a merge that was asked for changed, or it is time to ask for one.
+// not the worker's, something about a merge that was asked for changed, or it is time to ask for one, to send the pull
+// request back to its worker or to give up on it.
 func GateNews(s *State, o *GateObserved, now time.Time) bool {
 	w := s.Workers[o.Issue]
 	next := w.gated(o, s.Run.Config.NoMerge, now)
 
-	return !next.Gate.same(&w.Gate) || next.Merge != w.Merge || next.PullRequest != w.PullRequest
+	return !next.Gate.same(&w.Gate) || next.Merge != w.Merge || next.Fix != w.Fix || next.PullRequest != w.PullRequest
 }
 
 // applyGateObserved records what the merge gate says about a pull request that waits to be merged.

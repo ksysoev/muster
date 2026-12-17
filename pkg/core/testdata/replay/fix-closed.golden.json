@@ -1,0 +1,122 @@
+{
+  "steps": [
+    {
+      "commands": [
+        {
+          "id": "start_worker/7",
+          "type": "start_worker",
+          "payload": {
+            "repo": "ksysoev/muster",
+            "name": "muster-7",
+            "worktree": "issue-7",
+            "permission_mode": "auto",
+            "issue": 7
+          }
+        }
+      ],
+      "seq": 3
+    },
+    {
+      "commands": [
+        {
+          "id": "give_up/7",
+          "type": "give_up",
+          "payload": {
+            "kind": "closed",
+            "url": "https://github.com/ksysoev/muster/pull/40",
+            "issue": 7
+          }
+        }
+      ],
+      "seq": 7
+    },
+    {
+      "commands": [
+        {
+          "id": "finish_run",
+          "type": "finish_run",
+          "payload": {
+            "reason": "done"
+          }
+        }
+      ],
+      "seq": 11
+    }
+  ],
+  "state": {
+    "workers": {
+      "7": {
+        "requested_at": "2026-12-17T10:02:00Z",
+        "started_at": "2026-12-17T10:03:00Z",
+        "gate": {
+          "kind": "closed"
+        },
+        "result": {
+          "id": "aaaa0007",
+          "status": "pr_open",
+          "pr_url": "https://github.com/ksysoev/muster/pull/40",
+          "ci": "green",
+          "issue": 7
+        },
+        "id": "aaaa0007",
+        "name": "muster-7",
+        "worktree": "issue-7",
+        "phase": "finished",
+        "pull_request": "closed",
+        "cleanup": "skipped",
+        "fix": {
+          "gave_up_at": "2026-12-17T10:21:00Z",
+          "gave_up": "closed"
+        },
+        "issue": 7
+      }
+    },
+    "seen": {
+      "7": "ready"
+    },
+    "attention": [
+      {
+        "opened_at": "2026-12-17T10:21:00Z",
+        "since": "2026-12-17T10:21:00Z",
+        "kind": "gave_up",
+        "worker": "aaaa0007",
+        "text": "https://github.com/ksysoev/muster/pull/40",
+        "issue": 7,
+        "id": 9
+      }
+    ],
+    "backlog": {
+      "observed_at": "2026-12-17T10:22:00Z",
+      "tasks": {
+        "7": {
+          "title": "Issue 7",
+          "number": 7
+        }
+      },
+      "repo": "ksysoev/muster",
+      "viewer": "ksysoev",
+      "open_issues": [
+        7
+      ],
+      "scope": [
+        7
+      ],
+      "observed": true
+    },
+    "run": {
+      "started_at": "2026-12-17T10:00:00Z",
+      "finished_at": "2026-12-17T10:22:00Z",
+      "finish_reason": "done",
+      "config": {
+        "repo": "ksysoev/muster",
+        "permission_mode": "auto",
+        "parallel": 1,
+        "update_every": 10,
+        "idle_exit": 0,
+        "no_merge": false
+      },
+      "started": true,
+      "finished": true
+    }
+  }
+}

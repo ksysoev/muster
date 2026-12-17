@@ -160,8 +160,14 @@ func mergeStory(t *testing.T, s core.Store) []string {
 			text = "merging"
 		case core.EventMergeFinished:
 			text = "merge " + p.State
-		case core.EventBranchDeleted, core.EventWorkerRemoved:
+		case core.EventBranchDeleted, core.EventWorkerRemoved, core.EventFixDelivered:
 			text = string(e.Type)
+		case core.EventGaveUp:
+			text = "gave up " + p.Kind
+		case core.EventFixStarted:
+			text = fmt.Sprintf("fix %s %d/%d", p.Kind, w.Fix.Attempt, core.MaxFixes)
+		case core.EventFixFailed:
+			text = "fix failed: " + p.Reason
 		case core.EventAttentionOpened:
 			text = p.Kind
 		case core.EventPullRequestObserved:
@@ -201,6 +207,7 @@ func TestEngine_Run_Merges(t *testing.T) {
 			},
 		},
 		{
+			// The world cannot send a pull request back, so the fix for red is not prepared, and the user is told.
 			name: "verdicts that change", issues: map[int][]int{1: nil},
 			change: func(m *merger) {
 				m.gate[1] = func(look int, o *core.GateObserved) error {
@@ -217,7 +224,8 @@ func TestEngine_Run_Merges(t *testing.T) {
 				}
 			},
 			want: []string{
-				"1: #1 started", "3: #1 pending ci a", "5: #1 unknown no network, look 3", "7: #1 red a",
+				"1: #1 started", "3: #1 pending ci a", "5: #1 unknown no network, look 3", "7: #1 red a", "7: #1 fix failed: nothing is sent back here",
+				"7: #1 fix_undelivered",
 				"8: #1 pass head-1", "8: #1 merging", "8: #1 merge merged", "8: #1 branch_deleted", "8: #1 worker_removed", "9: done",
 			},
 		},
@@ -272,7 +280,8 @@ func TestEngine_Run_Merges(t *testing.T) {
 			},
 			want: []string{
 				"1: #1 started", "3: #1 pass head-1", "3: #1 merging", "3: #1 merge queued",
-				"4: #1 pass head-1", "6: #1 pass head-1", "6: #1 merge_dropped", "22: #1 closed", "23: done",
+				"4: #1 pass head-1", "6: #1 pass head-1", "6: #1 merge_dropped", "22: #1 closed", "22: #1 gave up closed", "22: #1 gave_up",
+				"23: done",
 			},
 		},
 		{
