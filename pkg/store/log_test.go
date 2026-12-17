@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -604,10 +605,10 @@ func TestLineError(t *testing.T) {
 	assert.ErrorIs(t, err, ErrSequence)
 }
 
-// TestOpen_LockedByOtherProcess starts a copy of the test binary that holds the lock and checks that Open names
-// that process.
-func TestOpen_LockedByOtherProcess(t *testing.T) {
-	dir := t.TempDir()
+// holdLock starts a copy of the test binary that opens the log in dir and holds its lock until the returned stdin is
+// closed or the process is killed.
+func holdLock(t *testing.T, dir string) (*exec.Cmd, io.Closer) {
+	t.Helper()
 
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestHelperHoldLock$") //nolint:gosec // the test binary itself
 
@@ -630,7 +631,15 @@ func TestOpen_LockedByOtherProcess(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "locked\n", ready)
 
-	_, err = Open(dir, newFakeClock())
+	return cmd, stdin
+}
+
+// TestOpen_LockedByOtherProcess checks that Open names another process that holds the lock.
+func TestOpen_LockedByOtherProcess(t *testing.T) {
+	dir := t.TempDir()
+	cmd, stdin := holdLock(t, dir)
+
+	_, err := Open(dir, newFakeClock())
 
 	var locked *LockedError
 	require.ErrorAs(t, err, &locked)
@@ -645,7 +654,90 @@ func TestOpen_LockedByOtherProcess(t *testing.T) {
 	assert.NotNil(t, l)
 }
 
-// TestHelperHoldLock is not a test: TestOpen_LockedByOtherProcess runs it in a child process to hold the lock
+func TestInUse(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "run")
+
+	check := func(want bool, msg string) {
+		t.Helper()
+
+		got, err := InUse(dir)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, msg)
+	}
+
+	check(false, "no run directory")
+	assert.NoDirExists(t, dir, "asking creates nothing")
+
+	l, err := Open(dir, newFakeClock())
+	require.NoError(t, err)
+	check(true, "open in this process")
+
+	// Asking does not release the lock either.
+	_, err = Open(dir, newFakeClock())
+
+	var locked *LockedError
+	require.ErrorAs(t, err, &locked)
+
+	require.NoError(t, l.Close())
+	check(false, "closed")
+
+	cmd, _ := holdLock(t, dir)
+
+	check(true, "open in another process")
+
+	require.NoError(t, cmd.Process.Kill())
+	require.Error(t, cmd.Wait(), "killed")
+	assert.FileExists(t, filepath.Join(dir, LockFile))
+	check(false, "the other process was killed")
+}
+
+func TestInUse_Error(t *testing.T) {
+	// The run directory is a file, so the lock file cannot be opened.
+	dir := filepath.Join(t.TempDir(), "run")
+	require.NoError(t, os.WriteFile(dir, nil, 0o600))
+
+	_, err := InUse(dir)
+
+	assert.ErrorContains(t, err, "failed to open lock file")
+}
+
+// TestInUse_NeverBlocksOpen opens the log again and again while others ask for its lock all the time.
+func TestInUse_NeverBlocksOpen(t *testing.T) {
+	dir := t.TempDir()
+	stop := make(chan struct{})
+
+	var wg sync.WaitGroup
+
+	for range 4 {
+		wg.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+
+				if _, err := InUse(dir); !assert.NoError(t, err) {
+					return
+				}
+			}
+		})
+	}
+
+	for range 200 {
+		l, err := Open(dir, newFakeClock())
+		if !assert.NoError(t, err) {
+			break
+		}
+
+		assert.NoError(t, l.Close())
+	}
+
+	close(stop)
+	wg.Wait()
+}
+
+// TestHelperHoldLock is not a test: holdLock runs it in a child process to hold the lock
 // until its stdin is closed.
 func TestHelperHoldLock(t *testing.T) {
 	dir := os.Getenv("MUSTER_TEST_LOCK_DIR")

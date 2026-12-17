@@ -30,7 +30,8 @@ func newStatusCommand(flags *cmdFlags) *cobra.Command {
 			"directory is used. A run is identified by its repository and milestone; the milestone is read like\n" +
 			"\"muster run\" reads it: --milestone, then MUSTER_MILESTONE, then the config file.\n" +
 			"A milestone given by number is looked up on GitHub through gh; its title needs no lookup.\n\n" +
-			"The run's event log is only read, so status works while the run is going.",
+			"The run's event log is only read, so status works while the run is going. A run whose process died\n" +
+			"without finishing it is shown as stopped; \"muster run\" resumes it.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true
@@ -71,14 +72,14 @@ func runStatus(ctx context.Context, w io.Writer, titler milestoneTitler, configP
 		return err
 	}
 
-	events, err := store.Load(filepath.Join(store.RunDir(stateHome, key.Repo, key.Milestone), store.LogFile))
+	view, err := readRun(store.RunDir(stateHome, key.Repo, key.Milestone), store.InUse)
 	if err != nil {
-		return fmt.Errorf("failed to read the run's event log: %w", err)
+		return err
 	}
 
 	// Runs are only ever stored under titles, so a log found here belongs to the milestone titled like the number.
 	if keyErr != nil {
-		if len(events) == 0 {
+		if view.lastEvent.IsZero() {
 			return keyErr
 		}
 
@@ -86,14 +87,81 @@ func runStatus(ctx context.Context, w io.Writer, titler milestoneTitler, configP
 			slog.String("milestone", key.Milestone), slog.Any("error", keyErr))
 	}
 
-	state, err := replay(events)
-	if err != nil {
-		return fmt.Errorf("failed to replay the run's event log: %w", err)
-	}
-
-	printStatus(w, key.Repo, key.Milestone, &state.Run)
+	printStatus(w, key.Repo, key.Milestone, &view)
 
 	return nil
+}
+
+// writerState says whether a process is working on a run. The event log cannot tell: a process that is killed
+// leaves it as it was.
+type writerState int
+
+const (
+	// writerUnknown means the run's lock could not be checked.
+	writerUnknown writerState = iota
+	// writerAlive means a process holds the run's lock.
+	writerAlive
+	// writerGone means no process holds the run's lock.
+	writerGone
+)
+
+// runView is what status shows of a run.
+type runView struct {
+	// lastEvent is the time of the last event, zero for an empty log.
+	lastEvent time.Time
+	run       core.Run
+	// writer is only set for a run that is started and not finished.
+	writer writerState
+}
+
+// readRun replays the event log in the run directory dir and, for a run that has not finished, asks inUse whether a
+// process still works on it. A lock that cannot be checked is logged and leaves the writer unknown.
+func readRun(dir string, inUse func(dir string) (bool, error)) (runView, error) {
+	seen := -1
+
+	for {
+		events, err := store.Load(filepath.Join(dir, store.LogFile))
+		if err != nil {
+			return runView{}, fmt.Errorf("failed to read the run's event log: %w", err)
+		}
+
+		state, err := replay(events)
+		if err != nil {
+			return runView{}, fmt.Errorf("failed to replay the run's event log: %w", err)
+		}
+
+		view := runView{run: state.Run}
+		if len(events) > 0 {
+			view.lastEvent = events[len(events)-1].Time
+		}
+
+		if !view.run.Started || view.run.Finished {
+			return view, nil
+		}
+
+		alive, err := inUse(dir)
+
+		switch {
+		case err != nil:
+			slog.Warn("Cannot tell whether the run is still going", slog.Any("error", err))
+
+			view.writer = writerUnknown
+
+			return view, nil
+		case alive:
+			view.writer = writerAlive
+
+			return view, nil
+		case len(events) == seen:
+			view.writer = writerGone
+
+			return view, nil
+		}
+
+		// The run may have finished between reading the log and checking the lock, so the log is read again: only a
+		// log that did not grow was left behind.
+		seen = len(events)
+	}
 }
 
 // resolveRepo returns the repository named by args or, without one, the GitHub repository of the origin remote of
@@ -202,9 +270,11 @@ func replay(events []core.Event) (core.State, error) {
 	return state, nil
 }
 
-// printStatus writes the header of run, the run of repo and milestone, to w, or says there is no run yet.
+// printStatus writes the header of view, the run of repo and milestone, to w, or says there is no run yet.
 // A started run shows the repository as recorded in its configuration, falling back to repo.
-func printStatus(w io.Writer, repo, milestone string, run *core.Run) {
+func printStatus(w io.Writer, repo, milestone string, view *runView) {
+	run := &view.run
+
 	scope := "all open issues"
 	if milestone != "" {
 		scope = fmt.Sprintf("milestone %q", milestone)
@@ -221,14 +291,6 @@ func printStatus(w io.Writer, repo, milestone string, run *core.Run) {
 		return
 	}
 
-	status := "running"
-	if run.Finished {
-		status = "finished at " + formatTime(run.FinishedAt)
-		if run.FinishReason != "" {
-			status += " (" + run.FinishReason + ")"
-		}
-	}
-
 	if run.Config.Repo != "" {
 		repo = run.Config.Repo
 	}
@@ -236,7 +298,30 @@ func printStatus(w io.Writer, repo, milestone string, run *core.Run) {
 	_, _ = fmt.Fprintf(w, "repo: %s\n", repo)
 	_, _ = fmt.Fprintf(w, "scope: %s\n", scope)
 	_, _ = fmt.Fprintf(w, "started: %s\n", formatTime(run.StartedAt))
-	_, _ = fmt.Fprintf(w, "status: %s\n", status)
+	_, _ = fmt.Fprintf(w, "status: %s\n", statusText(view))
+}
+
+// statusText says whether the started run of view is running, finished, or left behind by a process that died.
+func statusText(view *runView) string {
+	if view.run.Finished {
+		status := "finished at " + formatTime(view.run.FinishedAt)
+		if view.run.FinishReason != "" {
+			status += " (" + view.run.FinishReason + ")"
+		}
+
+		return status
+	}
+
+	lastEvent := "last event at " + formatTime(view.lastEvent)
+
+	switch view.writer {
+	case writerAlive:
+		return "running"
+	case writerGone:
+		return "stopped without finishing, " + lastEvent + " (muster run resumes it)"
+	default:
+		return "unknown, not finished but its lock cannot be checked, " + lastEvent
+	}
 }
 
 // formatTime formats t as RFC 3339 in UTC, to the second.

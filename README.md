@@ -38,7 +38,7 @@ Not there yet: merging pull requests (so `--no-merge` is required), several work
 muster status [owner/repo] [--milestone <title or number>]
 ```
 
-`muster status` shows the state of a run: its repository, its scope, when it started and whether it is still running. Without a repository it uses the origin remote of the current directory. A milestone given by number is looked up through `gh`, so its number and its title show the same run; its title works offline.
+`muster status` shows the state of a run: its repository, its scope, when it started and whether it is still running. A run whose process was killed before it could finish is shown as `stopped without finishing`; `muster run` resumes it. Without a repository it uses the origin remote of the current directory. A milestone given by number is looked up through `gh`, so its number and its title show the same run; its title works offline.
 
 ## Development
 

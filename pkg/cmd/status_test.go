@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -103,11 +104,11 @@ func TestStatus(t *testing.T) {
 			want:      "No run yet for ksysoev/muster (milestone \"v1\").\n",
 		},
 		{
-			name:   "running",
+			name:   "left unfinished",
 			args:   []string{"ksysoev/muster"},
 			events: []core.EventType{core.EventRunStarted},
 			want: "repo: ksysoev/muster\nscope: all open issues\nstarted: 2026-12-17T10:00:00Z\n" +
-				"status: running\n",
+				"status: stopped without finishing, last event at 2026-12-17T10:00:00Z (muster run resumes it)\n",
 		},
 		{
 			name:      "finished with milestone",
@@ -128,7 +129,7 @@ func TestStatus(t *testing.T) {
 			args:   []string{"KSysoev/Muster"},
 			events: []core.EventType{core.EventRunStarted},
 			want: "repo: ksysoev/muster\nscope: all open issues\nstarted: 2026-12-17T10:00:00Z\n" +
-				"status: running\n",
+				"status: stopped without finishing, last event at 2026-12-17T10:00:00Z (muster run resumes it)\n",
 		},
 	}
 
@@ -240,6 +241,104 @@ func TestStatus_ReadsWhileRunIsLocked(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Contains(t, out, "status: running\n")
+
+	// The writer is gone without a run_finished event, like a killed process.
+	require.NoError(t, l.Close())
+
+	out, err = statusCmd(t, "o/r")
+
+	require.NoError(t, err)
+	assert.Contains(t, out, "status: stopped without finishing, last event at 2026-12-17T10:00:00Z (muster run resumes it)\n")
+}
+
+func TestReadRun(t *testing.T) {
+	checkErr := errors.New("no locks here")
+
+	tests := []struct {
+		// inUse answers the nth check, counted from 1, of the run directory dir.
+		inUse      func(t *testing.T, dir string, n int) (bool, error)
+		name       string
+		wantStatus string
+		events     []core.EventType
+		wantChecks int
+	}{
+		{
+			name:       "writer alive",
+			events:     []core.EventType{core.EventRunStarted},
+			inUse:      func(*testing.T, string, int) (bool, error) { return true, nil },
+			wantStatus: "running",
+			wantChecks: 1,
+		},
+		{
+			name:       "writer gone",
+			events:     []core.EventType{core.EventRunStarted},
+			inUse:      func(*testing.T, string, int) (bool, error) { return false, nil },
+			wantStatus: "stopped without finishing, last event at 2026-12-17T10:00:00Z (muster run resumes it)",
+			wantChecks: 2,
+		},
+		{
+			name:   "finishes during the check",
+			events: []core.EventType{core.EventRunStarted},
+			inUse: func(t *testing.T, dir string, _ int) (bool, error) {
+				t.Helper()
+				appendRunFinished(t, dir)
+
+				return false, nil
+			},
+			wantStatus: "finished at 2026-12-17T10:00:00Z (done)",
+			wantChecks: 1,
+		},
+		{
+			name:       "resumed after the first check",
+			events:     []core.EventType{core.EventRunStarted},
+			inUse:      func(_ *testing.T, _ string, n int) (bool, error) { return n > 1, nil },
+			wantStatus: "running",
+			wantChecks: 2,
+		},
+		{
+			name:       "lock cannot be checked",
+			events:     []core.EventType{core.EventRunStarted},
+			inUse:      func(*testing.T, string, int) (bool, error) { return false, checkErr },
+			wantStatus: "unknown, not finished but its lock cannot be checked, last event at 2026-12-17T10:00:00Z",
+			wantChecks: 1,
+		},
+		{
+			name:       "finished run needs no check",
+			events:     []core.EventType{core.EventRunStarted, core.EventRunFinished},
+			wantStatus: "finished at 2026-12-17T11:00:00Z (done)",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			writeRun(t, home, "o/r", "", tt.events...)
+
+			checks := 0
+
+			view, err := readRun(store.RunDir(home, "o/r", ""), func(dir string) (bool, error) {
+				checks++
+
+				return tt.inUse(t, dir, checks)
+			})
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantStatus, statusText(&view))
+			assert.Equal(t, tt.wantChecks, checks)
+		})
+	}
+}
+
+// appendRunFinished ends the run in the run directory dir.
+func appendRunFinished(t *testing.T, dir string) {
+	t.Helper()
+
+	l, err := store.Open(dir, &fixedClock{})
+	require.NoError(t, err)
+
+	_, err = l.Append(t.Context(), core.EventRunFinished, json.RawMessage(`{"reason":"done"}`))
+	require.NoError(t, err)
+	require.NoError(t, l.Close())
 }
 
 func TestStatus_RepoFromGitRemote(t *testing.T) {
