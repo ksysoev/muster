@@ -589,3 +589,70 @@ func TestEngine_Run_TimeBetweenLooks(t *testing.T) {
 		assert.GreaterOrEqual(t, w.observedAt[i].Sub(w.observedAt[i-1]), engine.PollInterval)
 	}
 }
+
+// Several events of one look may lead to the same start. It is made once.
+func TestEngine_Run_SameDecisionTwice(t *testing.T) {
+	w := newWorld(map[int][]int{1: nil, 2: nil, 3: nil, 4: nil})
+	w.unknown = 3
+
+	s := store.NewMemory(fixedClock{})
+	engine := w.config(s)
+	engine.BacklogInterval = time.Hour
+	engine.Tracker = &awayOnce{world: w}
+	cfg := testConfig()
+	cfg.Parallel = 4
+
+	finds := 0
+	w.find = func(int) (bool, error) {
+		finds++
+
+		if finds == 1 {
+			return false, errors.New("no list")
+		}
+
+		return true, nil
+	}
+
+	require.NoError(t, New(engine).Run(t.Context(), cfg))
+	assert.Equal(t, []int{1, 2, 4}, w.started)
+}
+
+// awayOnce is a world whose second read of the backlog fails.
+type awayOnce struct{ *world }
+
+func (a *awayOnce) ReadBacklog(ctx context.Context, repo, milestone string) (core.BacklogRead, error) {
+	if a.reads == 1 {
+		a.reads++
+
+		return core.BacklogRead{}, errors.New("no network")
+	}
+
+	return a.world.ReadBacklog(ctx, repo, milestone)
+}
+
+// Starts that stay unclear do not keep each other's run alive.
+func TestEngine_Run_OnlyUnclearStarts(t *testing.T) {
+	w := newWorld(map[int][]int{1: nil, 2: nil, 3: nil})
+	w.outcome[1] = core.ResultStopped
+	w.find = func(int) (bool, error) { return false, errors.New("no list") }
+
+	s := store.NewMemory(fixedClock{})
+	engine := w.config(s)
+	engine.Runtime = unclear{world: w}
+	cfg := testConfig()
+	cfg.Parallel = 3
+
+	require.ErrorContains(t, New(engine).Run(t.Context(), cfg), "no list")
+	assert.Equal(t, []int{1}, w.started)
+}
+
+// unclear is a world in which only the start of issue 1 has a clear outcome.
+type unclear struct{ *world }
+
+func (u unclear) StartWorker(ctx context.Context, cmd core.StartWorker) (core.WorkerRef, error) { //nolint:gocritic // hugeParam: the signature is core.Runtime's
+	if cmd.Issue != 1 {
+		return core.WorkerRef{}, core.ErrStartUnknown
+	}
+
+	return u.world.StartWorker(ctx, cmd)
+}

@@ -26,6 +26,10 @@ const (
 	DefaultBacklogInterval = 5 * time.Minute
 )
 
+// pullRequestsTimeout limits one look at all waiting pull requests, so that a GitHub that hangs does not keep the run from
+// watching its workers.
+const pullRequestsTimeout = time.Minute
+
 // maxBacklogFailures is how many reads of the backlog may fail in a row before a run with nothing to watch gives up. At
 // one try a minute that is enough for a network that comes back.
 const maxBacklogFailures = 15
@@ -222,7 +226,13 @@ func (e *Engine) sync(ctx context.Context) error {
 		}
 
 		e.state, e.seq = state, events[i].Seq
-		e.pending = append(e.pending, cmds...)
+
+		for _, cmd := range cmds {
+			// Several events recorded one after the other can lead to the same decision.
+			if !slices.ContainsFunc(e.pending, func(c core.Command) bool { return c.ID == cmd.ID }) {
+				e.pending = append(e.pending, cmd)
+			}
+		}
 
 		if e.cfg.OnEvent != nil {
 			e.cfg.OnEvent(events[i], &e.state)
@@ -338,7 +348,7 @@ func (e *Engine) lookForWorker(ctx context.Context, p *core.FindWorker) error {
 // leaveStarting returns err, which says why it is not known whether the worker of issue was started, unless the run has
 // other workers or pull requests to watch. Then the worker stays starting, and takes up its slot, until it is known.
 func (e *Engine) leaveStarting(ctx context.Context, issue int, err error) error {
-	if ctx.Err() != nil || !e.watching(issue) {
+	if ctx.Err() != nil || !e.watching() {
 		return err
 	}
 
@@ -347,19 +357,15 @@ func (e *Engine) leaveStarting(ctx context.Context, issue int, err error) error 
 	}
 
 	e.startUnknown = true
+	// Another slot may be free. No event says so, hence a fresh backlog leads to the next decision.
+	e.nextBacklog = time.Time{}
 
 	return nil
 }
 
-// watching reports whether the run has an active worker, other than that of issue, or a pull request that waits.
-func (e *Engine) watching(issue int) bool {
-	for n := range e.state.Workers {
-		if w := e.state.Workers[n]; n != issue && (w.Active() || w.WaitsForMerge()) {
-			return true
-		}
-	}
-
-	return false
+// watching reports whether the run has an active worker with a session or a pull request that waits.
+func (e *Engine) watching() bool {
+	return len(e.activeWorkers()) > 0 || len(core.WaitingPRs(&e.state)) > 0
 }
 
 // recordStarted records the session ref of the worker for issue.
@@ -462,7 +468,7 @@ func (e *Engine) observeBacklog(ctx context.Context) error {
 
 	e.backlogFailures++
 
-	if !e.watching(0) && (!e.state.Backlog.Observed || e.backlogFailures >= maxBacklogFailures) {
+	if !e.watching() && (!e.state.Backlog.Observed || e.backlogFailures >= maxBacklogFailures) {
 		return err
 	}
 
@@ -484,6 +490,9 @@ func (e *Engine) observePullRequests(ctx context.Context) error {
 
 	var unreadable error
 
+	lookCtx, cancel := context.WithTimeout(ctx, pullRequestsTimeout)
+	defer cancel()
+
 	for _, issue := range slices.Sorted(maps.Keys(e.state.Workers)) {
 		w := e.state.Workers[issue]
 		if !w.WaitsForMerge() {
@@ -491,7 +500,7 @@ func (e *Engine) observePullRequests(ctx context.Context) error {
 		}
 
 		p := core.PullRequestObserved{Issue: issue, URL: w.Result.PRURL}
-		state, err := e.cfg.Forge.PullRequestState(ctx, e.state.Run.Config.Repo, p.URL)
+		state, err := e.cfg.Forge.PullRequestState(lookCtx, e.state.Run.Config.Repo, p.URL)
 
 		switch {
 		case ctx.Err() != nil:

@@ -146,11 +146,11 @@ func applyPullRequestObserved(s *State, e *Event) error {
 			w.Cleanup = CleanupKeepNotes
 		}
 	case PullRequestMerged:
-		switch w.Cleanup {
-		case CleanupCheckPR:
+		switch {
+		case w.Cleanup == CleanupCheckPR && w.PullRequest == "":
 			w.Cleanup = CleanupSkipped
-		case CleanupFailed:
-			// The last event of this pull request, and so the last chance in this run.
+		case w.Cleanup.unfinished():
+			// The cleanup had begun before and failed or was cut short, also in an earlier process.
 			w.Cleanup = CleanupKeepNotes
 		default:
 		}

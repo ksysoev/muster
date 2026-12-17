@@ -232,6 +232,24 @@ func TestReduce_CleanupResumed(t *testing.T) {
 	}
 }
 
+// A cleanup that failed goes on when the pull request was merged while muster was not running.
+func TestReduce_CleanupMergedWhileAway(t *testing.T) {
+	in := cleaningState(CleanupFailed)
+	w := in.Workers[1]
+	w.PullRequest = PullRequestOpen
+	in.Workers[1] = w
+
+	s, cmds, err := Reduce(in, event(9, EventRunResumed, finishTime, `{"config":{"no_merge":true}}`))
+	require.NoError(t, err)
+	require.Len(t, cmds, 1)
+	assert.Equal(t, "check_pull_request/1", cmds[0].ID)
+
+	_, cmds, err = Reduce(s, event(10, EventPullRequestObserved, finishTime, `{"issue":1,"state":"merged"}`))
+	require.NoError(t, err)
+	require.Len(t, cmds, 1)
+	assert.Equal(t, "keep_notes/1", cmds[0].ID)
+}
+
 // A cleanup that failed again after the merge goes on from the notes, as the state of the pull request is final.
 func TestReduce_CleanupResumedAfterMerge(t *testing.T) {
 	in := cleaningState(CleanupFailed)

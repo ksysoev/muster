@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // ErrGHNotFound is returned when the gh executable cannot be found.
@@ -57,7 +58,10 @@ func (e *CommandError) Error() string {
 	return msg
 }
 
-// ExecRunner runs the gh executable. The zero value runs "gh" from PATH.
+// callTimeout limits one call of gh, so that a connection that hangs does not hold up a run.
+const callTimeout = time.Minute
+
+// ExecRunner runs the gh executable. No call takes longer than a minute. The zero value runs "gh" from PATH.
 type ExecRunner struct {
 	// Path is the gh executable to run, "gh" when empty.
 	Path string
@@ -69,6 +73,9 @@ func (r ExecRunner) Run(ctx context.Context, args ...string) ([]byte, error) {
 	if path == "" {
 		path = "gh"
 	}
+
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
 
 	var stderr bytes.Buffer
 

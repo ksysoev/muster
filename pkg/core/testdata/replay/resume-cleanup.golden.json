@@ -100,6 +100,34 @@
         }
       ],
       "seq": 18
+    },
+    {
+      "commands": [
+        {
+          "id": "keep_notes/7",
+          "type": "keep_notes",
+          "payload": {
+            "requested_at": "2026-12-17T10:06:00Z",
+            "id": "aaaa0007",
+            "issue": 7
+          }
+        }
+      ],
+      "seq": 19
+    },
+    {
+      "commands": [
+        {
+          "id": "keep_notes/7",
+          "type": "keep_notes",
+          "payload": {
+            "requested_at": "2026-12-17T10:06:00Z",
+            "id": "aaaa0007",
+            "issue": 7
+          }
+        }
+      ],
+      "seq": 21
     }
   ],
   "state": {
@@ -120,7 +148,7 @@
         "worktree": "issue-7",
         "phase": "finished",
         "pull_request": "merged",
-        "cleanup": "skipped",
+        "cleanup": "keep_notes",
         "issue": 7
       }
     },
