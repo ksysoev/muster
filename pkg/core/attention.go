@@ -148,6 +148,13 @@ func (s *State) isOpen(o *AttentionOpened) bool {
 	return slices.ContainsFunc(s.Attention, func(a Attention) bool { return a.same(o) })
 }
 
+// hasItem reports whether an item of one of kinds is open for the session id worker, "" for items about no worker.
+func (s *State) hasItem(worker string, kinds ...AttentionKind) bool {
+	return slices.ContainsFunc(s.Attention, func(a Attention) bool {
+		return a.Worker == worker && slices.Contains(kinds, a.Kind)
+	})
+}
+
 // wantedAttention returns everything that needs the user at the time now.
 func wantedAttention(s *State, now time.Time) []AttentionOpened {
 	var wanted []AttentionOpened

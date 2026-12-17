@@ -229,8 +229,7 @@ func (w *Worker) WaitsForMerge() bool {
 }
 
 // Changed reports whether o tells something new about the worker, so that it is worth an event. Another question, or
-// another prompt of the same kind, is new as well: one with another time or, as prompts of subagents share their time, with
-// another content. A time or a content that is not known says nothing.
+// another prompt of the same kind, is new as well.
 func (w *Worker) Changed(o *WorkerObserved) bool {
 	if phaseOf(o.State) != w.Phase || o.BlockedOn != w.BlockedOn {
 		return true
@@ -240,7 +239,26 @@ func (w *Worker) Changed(o *WorkerObserved) bool {
 		return false
 	}
 
-	return (!o.AskedAt.IsZero() && !o.AskedAt.Equal(w.AskedAt)) || (o.Ask != "" && o.Ask != w.Ask)
+	return w.asksAnew(o)
+}
+
+// asksAnew reports whether o, which is blocked on the same kind of thing as w, asks something else than w. A time or a
+// content that is not known says nothing.
+//
+// A prompt is told by its content alone when that is known: the session may go on writing while a subagent waits, which
+// moves the time. So the same command asked for again between two looks is not noticed. A question is the last thing a
+// session writes, so its time counts as well.
+func (w *Worker) asksAnew(o *WorkerObserved) bool {
+	if o.Ask != "" && o.Ask != w.Ask {
+		return true
+	}
+
+	sameText := o.Ask != "" && o.Ask == w.Ask
+	if sameText && (o.BlockedOn != BlockedOnQuestion || w.AskedAt.IsZero()) {
+		return false
+	}
+
+	return !o.AskedAt.IsZero() && !o.AskedAt.Equal(w.AskedAt)
 }
 
 // phaseOf returns the phase of a worker observed in state s, or "" when s is not a known state.

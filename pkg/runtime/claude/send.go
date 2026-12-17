@@ -38,6 +38,9 @@ const (
 // copyPattern matches what claude prints when it started a copy of the session: "started a copy as <new-id>".
 var copyPattern = regexp.MustCompile(`started a copy as ([A-Za-z0-9_-]+)`)
 
+// wokePattern matches what claude prints when it woke the session: "woke session <id>".
+var wokePattern = regexp.MustCompile(`woke session ([A-Za-z0-9_-]+)`)
+
 // answerIntro begins the message with the user's answer. With it the message is never taken for a flag or a command.
 const answerIntro = "The user's answer to your question:\n\n"
 
@@ -71,16 +74,15 @@ func (r *Runtime) SendMessage(ctx context.Context, cmd core.SendMessage) error {
 		return errors.Join(fmt.Errorf("%w (%s)", ErrCopied, m[1]), r.removeCopy(ctx, m[1]))
 	}
 
-	// Whatever claude said, the list tells whether the session goes on.
-	grace := resumeGrace
-
-	// claude refused clearly, so nothing is on its way.
-	var refused *CommandError
-	if errors.As(err, &refused) {
-		grace = 0
+	// claude failed and does not say that it woke the session. When the session is back all the same, the user may have
+	// attached to it.
+	var failed *CommandError
+	if errors.As(err, &failed) && !wokeSession(text, cmd.ID) {
+		return fmt.Errorf("failed to resume session %s: %w", cmd.ID, err)
 	}
 
-	woken, lerr := r.awaitRow(ctx, cmd.ID, grace, func(a *agent) bool {
+	// Otherwise the list tells whether the session goes on, also when claude did not answer in time.
+	woken, lerr := r.awaitRow(ctx, cmd.ID, resumeGrace, func(a *agent) bool {
 		return a != nil && a.PID != 0 && isWithin(r.worktreePath(cmd.Worktree), a.Cwd)
 	})
 	if woken {
@@ -92,6 +94,13 @@ func (r *Runtime) SendMessage(ctx context.Context, cmd core.SendMessage) error {
 	}
 
 	return errors.Join(fmt.Errorf("%w: %s", ErrNotWoken, strings.TrimSpace(text)), lerr)
+}
+
+// wokeSession reports whether claude says in text that it woke session id.
+func wokeSession(text, id string) bool {
+	m := wokePattern.FindStringSubmatch(text)
+
+	return len(m) > 1 && m[1] == id
 }
 
 // asking returns the row of the session that cmd is for, or an error unless the session ended its turn with the question

@@ -280,6 +280,46 @@ func TestReduce_RunResumed(t *testing.T) {
 	assert.Len(t, in.Workers, 2, "the input state must not change")
 }
 
+// The time in which muster did not run does not count, unless the user was told before.
+func TestReduce_RunResumed_Attention(t *testing.T) {
+	const id = "aaaa0001"
+
+	in := changeWorker(workerState(PhaseIdle), func(w *Worker) { w.Since = askedTime })
+	in.Unreadable = &Unreadable{Since: askedTime, Reason: "no login"}
+
+	tests := []struct {
+		wantSince      time.Time
+		name           string
+		item           AttentionKind
+		wantUnreadable bool
+	}{
+		{name: "nothing open", wantSince: finishTime},
+		{name: "stalled", item: AttentionStalled, wantSince: askedTime},
+		{name: "no result", item: AttentionNoResult, wantSince: askedTime},
+		{name: "unreadable", item: AttentionUnreadable, wantSince: finishTime, wantUnreadable: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := in
+
+			if tt.item != "" {
+				o := AttentionOpened{Kind: tt.item, Since: askedTime}
+				if tt.item != AttentionUnreadable {
+					o.Issue, o.Worker = 1, id
+				}
+
+				s = withItem(s, o)
+			}
+
+			got, _, err := Reduce(s, event(9, EventRunResumed, finishTime, `{"config":{"repo":"o/r"}}`))
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantSince, got.Workers[1].Since)
+			assert.Equal(t, tt.wantUnreadable, got.Unreadable != nil)
+		})
+	}
+}
+
 func TestDecide(t *testing.T) {
 	start := func(issue string) string {
 		return `{"repo":"o/r","name":"r-` + issue + `","worktree":"issue-` + issue + `","permission_mode":"","issue":` + issue + `}`
@@ -466,6 +506,30 @@ func TestWorker_Changed(t *testing.T) {
 		{
 			name: "new question", worker: blocked, want: true,
 			observed: WorkerObserved{State: WorkerBlocked, BlockedOn: BlockedOnQuestion, AskedAt: finishTime},
+		},
+		{
+			name: "same question, its time known at last", worker: Worker{Phase: PhaseBlocked, BlockedOn: BlockedOnQuestion, Ask: "A?"},
+			observed: WorkerObserved{State: WorkerBlocked, BlockedOn: BlockedOnQuestion, AskedAt: askedTime, Ask: "A?"},
+		},
+		{
+			name: "same question asked again", want: true,
+			worker:   Worker{Phase: PhaseBlocked, BlockedOn: BlockedOnQuestion, AskedAt: askedTime, Ask: "A?"},
+			observed: WorkerObserved{State: WorkerBlocked, BlockedOn: BlockedOnQuestion, AskedAt: finishTime, Ask: "A?"},
+		},
+		{
+			name:     "same prompt while the session goes on writing",
+			worker:   Worker{Phase: PhaseBlocked, BlockedOn: BlockedOnPermission, AskedAt: askedTime, Ask: "approve Bash: ls"},
+			observed: WorkerObserved{State: WorkerBlocked, BlockedOn: BlockedOnPermission, AskedAt: finishTime, Ask: "approve Bash: ls"},
+		},
+		{
+			name:     "same dialog while the session goes on writing",
+			worker:   Worker{Phase: PhaseBlocked, BlockedOn: BlockedOnDialog, AskedAt: askedTime, Ask: "A?"},
+			observed: WorkerObserved{State: WorkerBlocked, BlockedOn: BlockedOnDialog, AskedAt: finishTime, Ask: "A?"},
+		},
+		{
+			name: "prompt of unknown content at another time", want: true,
+			worker:   Worker{Phase: PhaseBlocked, BlockedOn: BlockedOnPermission, AskedAt: askedTime, Ask: "approve Bash: ls"},
+			observed: WorkerObserved{State: WorkerBlocked, BlockedOn: BlockedOnPermission, AskedAt: finishTime},
 		},
 		{
 			name: "another prompt of a subagent at the same time", want: true,

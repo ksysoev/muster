@@ -180,6 +180,14 @@ func marks(t *testing.T, s core.Store) []string {
 	return out
 }
 
+// asksAt is a worker that waits for the same permission while its transcript was last written to after d.
+func asksAt(d time.Duration) core.WorkerObserved {
+	o := asks(core.BlockedOnPermission, "approve Bash: ls")
+	o.AskedAt = startTime.Add(d)
+
+	return o
+}
+
 // sees returns n looks that all see o.
 func sees(n int, o core.WorkerObserved) []look { //nolint:gocritic // hugeParam: called with literals
 	looks := make([]look, n)
@@ -254,6 +262,11 @@ func TestEngine_Run_Attention(t *testing.T) {
 			looks: join(sees(2, asks(core.BlockedOnPermission, "approve Bash: ls")),
 				sees(2, asks(core.BlockedOnPermission, "approve Bash: rm x"))),
 			want: []string{"+permission", "-permission", "+permission", "-permission"},
+		},
+		{
+			name:  "prompt of a subagent while the main session goes on writing",
+			looks: join(sees(1, asksAt(0)), sees(1, asksAt(time.Minute)), sees(1, asksAt(2*time.Minute)), sees(1, working)),
+			want:  []string{"+permission", "-permission"},
 		},
 		{
 			name: "prompt whose text shows up late, then another one at the same time",
@@ -344,6 +357,49 @@ func TestEngine_Run_NotStalledBeforeLook(t *testing.T) {
 
 	require.NoError(t, New(s.config(log)).Run(t.Context(), testConfig()))
 	assert.Empty(t, marks(t, log))
+}
+
+// The time between two runs of muster counts neither as idle nor as unreadable, and an item that is open stays the same.
+func TestEngine_Run_AttentionPause(t *testing.T) {
+	unreadable := join(sees(1, working), fails(2))
+
+	tests := []struct {
+		name   string
+		before []look
+		after  []look
+		want   []string
+	}{
+		{name: "idle", before: sees(2, idle), after: join(sees(10, idle), sees(1, working))},
+		{name: "idle for long after", before: sees(2, idle), after: join(sees(25, idle), sees(1, working)), want: []string{"+stalled", "-stalled"}},
+		{name: "stalled before", before: sees(25, idle), after: join(sees(25, idle), sees(1, working)), want: []string{"+stalled", "-stalled"}},
+		{
+			name: "unreadable", before: unreadable, after: join(fails(2), sees(1, working)),
+			want: []string{"workers_unreadable", "workers_unreadable", "workers_readable"},
+		},
+		{
+			name: "unreadable for long before", before: join(sees(1, working), fails(8)), after: join(fails(2), sees(1, working)),
+			want: []string{"workers_unreadable", "+workers_unreadable", "workers_readable", "-workers_unreadable"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			last := tt.before[len(tt.before)-1]
+			last.before = cancel
+			s := &scene{now: startTime, looks: join(tt.before, []look{last}, tt.after)}
+			log := store.NewMemory(s)
+
+			require.NoError(t, New(s.config(log)).Run(ctx, testConfig()))
+
+			s.now = s.now.Add(time.Hour)
+
+			require.NoError(t, New(s.config(log)).Run(t.Context(), testConfig()))
+			assert.Equal(t, tt.want, marks(t, log))
+		})
+	}
 }
 
 func TestEngine_Run_Answers(t *testing.T) {

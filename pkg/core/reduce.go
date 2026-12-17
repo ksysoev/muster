@@ -125,6 +125,11 @@ func applyRunResumed(s *State, e *Event) error {
 		w := s.Workers[issue]
 		w.startCleanup(&s.Run.Config)
 
+		// Nobody knows how the worker was in between, so the time without muster does not count.
+		if w.Phase == PhaseIdle && !s.hasItem(w.ID, AttentionStalled, AttentionNoResult) {
+			w.Since = e.Time
+		}
+
 		// The process that was sending it is gone.
 		if w.Answer.Sending() {
 			answer := *w.Answer
@@ -133,6 +138,10 @@ func applyRunResumed(s *State, e *Event) error {
 		}
 
 		s.Workers[issue] = w
+	}
+
+	if !s.hasItem("", AttentionUnreadable) {
+		s.Unreadable = nil
 	}
 
 	return nil

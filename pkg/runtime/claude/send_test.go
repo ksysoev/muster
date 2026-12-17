@@ -97,8 +97,16 @@ func TestRuntime_SendMessage(t *testing.T) {
 			removes: true, rmErr: refused, wantErr: ErrCopied, wantText: "remove it with claude rm bbbb0001",
 		},
 		{
-			name: "refused", transcript: question, rows: []string{asking, stopped, stopped}, stop: ok, resume: &Output{}, resumeErr: refused,
-			wantErr: refused,
+			name: "refused", transcript: question, rows: []string{asking, stopped}, stop: ok, resume: &Output{}, resumeErr: refused,
+			wantErr: refused, wantText: "failed to resume session aaaa0007",
+		},
+		{
+			name: "refused, while the user attaches to the session", transcript: question, rows: []string{asking, stopped},
+			stop: ok, resume: &Output{Stderr: []byte("woke session aaaa00071")}, resumeErr: refused, wantErr: refused,
+		},
+		{
+			name: "failed after it woke the session", transcript: question, rows: []string{asking, stopped, working},
+			stop: ok, resume: woke, resumeErr: refused,
 		},
 		{
 			name: "not back in its worktree", transcript: question, stop: ok, resume: woke,
