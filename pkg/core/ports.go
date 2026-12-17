@@ -70,12 +70,24 @@ type AnswerBox interface {
 	Take(ctx context.Context) ([]AnswerRequest, error)
 }
 
-// Forge reads pull requests. It reports facts; what follows from them is decided by Reduce.
+// Forge reads pull requests and merges them. It reports facts; what follows from them is decided by Reduce.
 type Forge interface {
 	// PullRequestState returns the state of the pull request at url, which is open, closed or merged. It returns an
 	// error wrapping ErrNoPullRequest when repo ("owner/repo") surely has no such pull request, and another one when the
 	// state cannot be read.
 	PullRequestState(ctx context.Context, repo, url string) (PullRequestState, error)
+	// ReadGate returns what the merge gate needs to know about the pull request at url, all as of one moment; URL and
+	// Issue are left empty. It returns errors like PullRequestState.
+	ReadGate(ctx context.Context, repo, url string) (GateObserved, error)
+	// MergePullRequest merges a pull request at exactly the commit cmd.Head, with the best method that the repository
+	// allows, or puts it into the repository's merge queue. It looks at the pull request first, so it is safe to repeat
+	// once it is merged. The result has State, which is MergeDone or MergeQueued, and Method; an error means that GitHub
+	// did not take the request, as far as that can be told.
+	MergePullRequest(ctx context.Context, cmd MergePullRequest) (MergeFinished, error)
+	// DeleteBranch deletes the branch of a merged pull request on GitHub. It returns nil when the branch is gone, also
+	// when it was before. It returns an error, and leaves the branch, when that belongs to a fork or has commits that the
+	// pull request does not.
+	DeleteBranch(ctx context.Context, cmd DeleteBranch) error
 }
 
 // ErrStartUnknown is wrapped by the error of Runtime.StartWorker when a session may or may not have been started.

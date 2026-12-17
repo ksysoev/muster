@@ -61,13 +61,18 @@ func (e *CommandError) Error() string {
 // callTimeout limits one call of gh, so that a connection that hangs does not hold up a run.
 const callTimeout = time.Minute
 
+// pipeDelay is how long to wait for gh's output to be closed once gh has exited or was stopped. A program that it started
+// may inherit the pipes and keep them open.
+const pipeDelay = 5 * time.Second
+
 // ExecRunner runs the gh executable. No call takes longer than a minute. The zero value runs "gh" from PATH.
 type ExecRunner struct {
 	// Path is the gh executable to run, "gh" when empty.
 	Path string
 }
 
-// Run runs gh with args and returns its standard output. See Runner.
+// Run runs gh with args and returns its standard output. See Runner. gh gets a process group of its own, so that Ctrl-C in
+// the terminal reaches muster only and never cuts a merge short.
 func (r ExecRunner) Run(ctx context.Context, args ...string) ([]byte, error) {
 	path := r.Path
 	if path == "" {
@@ -81,9 +86,13 @@ func (r ExecRunner) Run(ctx context.Context, args ...string) ([]byte, error) {
 
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Stderr = &stderr
+	cmd.WaitDelay = pipeDelay
+	setProcessGroup(cmd)
 
 	out, err := cmd.Output()
-	if err == nil {
+
+	// ErrWaitDelay means gh itself exited with status 0 and only the pipes stayed open.
+	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
 		return out, nil
 	}
 

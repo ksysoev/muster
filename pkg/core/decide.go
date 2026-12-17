@@ -30,7 +30,9 @@ func commands(s *State, e *Event) ([]Command, error) {
 		return resume(s)
 	case EventBacklogObserved, EventWorkerStarted, EventWorkerStartFailed, EventWorkerObserved:
 		return decide(s)
-	case EventWorkerFinished, EventPullRequestObserved, EventNotesKept, EventWorkerRemoved, EventWorkerRemoveFailed:
+	case EventPullRequestObserved, EventGateObserved, EventMergeFinished:
+		return mergeNext(s, e)
+	case EventWorkerFinished, EventNotesKept, EventWorkerRemoved, EventWorkerRemoveFailed:
 		return cleanUpNext(s, e)
 	case EventAnswerGiven:
 		return sendAnswer(s, e)
@@ -39,9 +41,15 @@ func commands(s *State, e *Event) ([]Command, error) {
 	}
 }
 
-// resume returns what an earlier process may have left undone: starts that were cut short and cleanups.
+// resume returns what an earlier process may have left undone: starts that were cut short, branches of merged pull
+// requests and cleanups.
 func resume(s *State) ([]Command, error) {
 	starting, err := findStarting(s)
+	if err != nil {
+		return nil, err
+	}
+
+	branches, err := mergeAll(s)
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +59,7 @@ func resume(s *State) ([]Command, error) {
 		return nil, err
 	}
 
-	return append(starting, cleanups...), nil
+	return slices.Concat(starting, branches, cleanups), nil
 }
 
 // findStarting returns a command for every worker whose start was cut short: to look for its session, never to start
@@ -89,8 +97,14 @@ func decide(s *State) ([]Command, error) {
 	active, cleaning, refused := countWorkers(s)
 
 	if refused {
-		// No other issue could be started either. The workers that run are still brought to their end.
-		if active > 0 || cleaning {
+		// No other issue could be started either. The workers that run are still brought to their end, and their pull requests
+		// merged, as long as they need nothing from the user.
+		merging := slices.ContainsFunc(WaitingPRs(s), func(pr WaitingPR) bool {
+			w := s.Workers[pr.Issue]
+
+			return !pr.ByUser && w.passesAlone()
+		})
+		if active > 0 || cleaning || merging {
 			return nil, nil
 		}
 

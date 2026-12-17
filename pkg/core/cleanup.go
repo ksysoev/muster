@@ -8,8 +8,8 @@ import (
 	"strconv"
 )
 
-// CleanupPhase is how far muster is with putting away a worker whose pull request is open: check the pull request,
-// keep the worker's notes, remove the worker. Each step is taken only when the one before it went well.
+// CleanupPhase is how far muster is with putting away a worker whose pull request is open, or merged when the run merges
+// pull requests: check the pull request, keep the worker's notes, remove the worker. Each step is taken only when the one before it went well.
 type CleanupPhase string
 
 // Cleanup phases. A worker that is not to be cleaned up has the empty phase.
@@ -25,7 +25,8 @@ const (
 	// CleanupFailed is a worker left in place because a step failed. The cleanup starts again when the run is resumed and
 	// when the pull request is merged.
 	CleanupFailed CleanupPhase = "failed"
-	// CleanupSkipped is a worker left in place for good because its pull request is not open any more.
+	// CleanupSkipped is a worker left in place for good because its pull request was not open any more when the cleanup
+	// was to begin.
 	CleanupSkipped CleanupPhase = "skipped"
 )
 
@@ -47,7 +48,8 @@ const (
 	PullRequestMerged PullRequestState = "merged"
 	// PullRequestUnknown is a pull request that cannot be read.
 	PullRequestUnknown PullRequestState = "unknown"
-	// PullRequestNone is a pull request that the run's repository does not have, so what the worker reported is wrong.
+	// PullRequestNone is a pull request that the run's repository does not have or that is not the worker's, so what the
+	// worker reported is wrong.
 	PullRequestNone PullRequestState = "none"
 )
 
@@ -113,14 +115,14 @@ type WorkerRemoveFailed struct {
 }
 
 // startCleanup makes the pull request check the next step of w when w is to be cleaned up under cfg. While pull
-// requests are merged, a worker may still be needed to fix its own, so it is only cleaned up without merging.
+// requests are merged, a worker may still be needed to fix its own, so it is only cleaned up once that is merged.
 // A cleanup that came to its end is left alone.
 func (w *Worker) startCleanup(cfg *RunConfig) {
 	switch {
 	case w.Cleanup == CleanupDone || w.Cleanup == CleanupSkipped:
 	case cfg.NoMerge && w.WaitsForMerge():
 		w.Cleanup = CleanupCheckPR
-	case cfg.NoMerge && w.Cleanup.unfinished() && w.PullRequest == PullRequestMerged:
+	case w.Cleanup.unfinished() && w.PullRequest == PullRequestMerged:
 		w.Cleanup = CleanupKeepNotes
 	default:
 		w.Cleanup = ""
@@ -259,19 +261,29 @@ func cleanUpAll(s *State) ([]Command, error) {
 // cleanUpNext returns the next cleanup step of the worker that event e is about, or what the run does next when that
 // worker has none. Only its own step is returned: those of other workers were asked for already.
 func cleanUpNext(s *State, e *Event) ([]Command, error) {
+	issue, err := issueOf(e)
+	if err != nil {
+		return nil, err
+	}
+
+	if cmds, err := cleanUp(s, issue); err != nil || len(cmds) > 0 {
+		return cmds, err
+	}
+
+	return decide(s)
+}
+
+// issueOf returns the issue that e is about.
+func issueOf(e *Event) (int, error) {
 	var p struct {
 		Issue int `json:"issue"`
 	}
 
 	if err := json.Unmarshal(e.Payload, &p); err != nil {
-		return nil, fmt.Errorf("failed to decode %s: %w", e.Type, err)
+		return 0, fmt.Errorf("failed to decode %s: %w", e.Type, err)
 	}
 
-	if cmds, err := cleanUp(s, p.Issue); err != nil || len(cmds) > 0 {
-		return cmds, err
-	}
-
-	return decide(s)
+	return p.Issue, nil
 }
 
 // cleanUp returns the next cleanup step of the worker of issue, if it has one.

@@ -93,11 +93,19 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 		Use:   "run [owner/repo|URL]",
 		Short: "Work through a repository's backlog",
 		Long: "Work through a repository's backlog: start a Claude Code worker on every ready issue, up to --parallel at\n" +
-			"once, each as a background session in its own git worktree, watch them and report the pull requests they open.\n" +
+			"once, each as a background session in its own git worktree, watch them and merge the pull requests they open.\n" +
 			"A worker whose pull request is open makes room for the next issue.\n\n" +
-			"Merging is not implemented yet, so --no-merge is required: merge the pull requests yourself. muster looks at\n" +
-			"them every minute and at the backlog every 5 minutes, and starts the issues that a merge unblocks. The run\n" +
-			"ends when no worker is active, no issue is ready and no pull request of the run waits to be merged or closed.\n" +
+			"muster looks at the pull requests every minute and merges one when its checks passed (the required ones, or all\n" +
+			"of them when none is required), no reviewer requests changes and GitHub does not block it: squashed, else with\n" +
+			"a merge commit, else rebased, as the repository allows, at the commit that passed. Then it deletes the branch\n" +
+			"on GitHub and starts the issues that the merge unblocks. A repository with a merge queue gets the request\n" +
+			"once. A merge that fails is tried again every 10 minutes. A pull request that fails its checks, has conflicts,\n" +
+			"is behind its base branch or has changes requested is reported and left to you; once it passes it is merged.\n" +
+			"When no check is required, none is merged within 2 minutes of its last change, as more checks may come. One\n" +
+			"that cannot be the worker's own, such as one that someone else opened, is reported and never merged.\n" +
+			"With --no-merge muster merges nothing and waits for you to do it.\n\n" +
+			"The backlog is read every 5 minutes and after each merge. The run ends when no worker is active, no issue is\n" +
+			"ready and no pull request of the run waits to be merged or closed.\n" +
 			"Its last line says why it ended and which issues are left.\n\n" +
 			"With --idle-exit the run does not end then but watches for new issues for that many minutes. One that can\n" +
 			"start ends the wait, and the full time counts again once its work is done. An issue that waits for you does\n" +
@@ -105,9 +113,9 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 			"After each read of the backlog muster prints what changed in it: \"new #n <status>\", \"changed #n <status>\",\n" +
 			"\"gone #n\" for an issue that was closed or left the milestone, and \"gone #n <session>\" when a worker is still\n" +
 			"on it. That worker keeps running. Other issues that had a worker are not mentioned.\n\n" +
-			"When the worker's pull request is open, muster copies the worker's notes to implement-issue/<n> in the git\n" +
-			"directory and removes the worker, session and worktree. A worker whose notes cannot be kept, and one without\n" +
-			"an open pull request, is left in place.\n\n" +
+			"When the worker's pull request is merged, or open with --no-merge, muster copies the worker's notes to\n" +
+			"implement-issue/<n> in the git directory and removes the worker, session and worktree. A worker whose notes\n" +
+			"cannot be kept, and one without such a pull request, is left in place.\n\n" +
 			"Run it in a local clone of the repository. gh must be logged in, and Claude Code must have the\n" +
 			"implement-issue skill. The workers use your Claude subscription; when an API key is configured, which they\n" +
 			"would bill instead, muster asks first (--yes answers for you).\n\n" +
@@ -116,7 +124,8 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 			"reported and not touched.\n\n" +
 			"What needs you is printed once, and \"muster status\" lists it until it is settled: a worker that waits for a\n" +
 			"permission, asks a question, waits in a dialog or is idle with no result, an issue labelled needs-triage or\n" +
-			"needs-review, and claude agents failing for 5 minutes. Answer a question with \"muster answer <issue> <text>\".\n" +
+			"needs-review, an issue that its merged pull request did not close, a pull request that GitHub dropped from its\n" +
+			"merge queue, and claude agents failing for 5 minutes. Answer a question with \"muster answer <issue> <text>\".\n" +
 			"muster never answers a permission prompt: claude attach <id>.\n\n" +
 			"The repository is given as owner/repo or a GitHub URL. Without one, the origin remote of the current\n" +
 			"directory is used. A run is identified by its repository and milestone; a milestone given by number is looked\n" +
@@ -141,10 +150,6 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 				return err
 			}
 
-			if err := checkImplemented(cfg); err != nil {
-				return err
-			}
-
 			printRunConfig(cmd.OutOrStdout(), cfg)
 
 			return runRun(cmd, tracker, cfg, yes)
@@ -166,15 +171,6 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 	f.BoolVarP(&yes, "yes", "y", false, "start without asking when the workers would bill an API key")
 
 	return cmd
-}
-
-// checkImplemented refuses settings that muster does not support yet, rather than doing something else than asked.
-func checkImplemented(cfg *runConfig) error {
-	if !cfg.NoMerge {
-		return errors.New("merging pull requests is not implemented yet: pass --no-merge")
-	}
-
-	return nil
 }
 
 // runRun runs the engine on the event log of the run that cfg names, once everything a run needs is checked.

@@ -21,7 +21,7 @@ var (
 	// ErrOtherRepository means a URL names a pull request of another repository.
 	ErrOtherRepository = fmt.Errorf("%w: pull request of another repository", core.ErrNoPullRequest)
 	// ErrBadResponse means gh answered with something muster cannot read.
-	ErrBadResponse = errors.New("unexpected output of gh pr view")
+	ErrBadResponse = errors.New("unexpected output of gh")
 	// ErrUnexpectedState means gh reported a state muster does not know.
 	ErrUnexpectedState = errors.New("unexpected pull request state")
 )
@@ -45,7 +45,7 @@ type Runner interface {
 	Run(ctx context.Context, args ...string) ([]byte, error)
 }
 
-// Forge reads pull requests on GitHub through gh. It implements core.Forge.
+// Forge reads and merges pull requests on GitHub through gh. It implements core.Forge.
 type Forge struct {
 	gh Runner
 }
@@ -62,21 +62,17 @@ func New(gh Runner) *Forge {
 // outside repo, core.ErrNoPullRequest, like these two, when gh finds no such pull request, ErrBadResponse or ErrUnexpectedState when gh's answer makes no sense, and gh's error when the pull
 // request cannot be read.
 func (f *Forge) PullRequestState(ctx context.Context, repo, url string) (core.PullRequestState, error) {
-	m := pullRequestPattern.FindStringSubmatch(url)
-	if m == nil {
-		return "", fmt.Errorf("%w: %q", ErrNotPullRequest, url)
+	named, number, err := parsePullRequest(url)
+	if err != nil {
+		return "", err
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, viewTimeout)
 	defer cancel()
 
-	out, err := f.gh.Run(ctx, "pr", "view", m[2], "--repo", repo, "--json", "state,url")
+	out, err := f.gh.Run(ctx, "pr", "view", number, "--repo", repo, "--json", "state,url")
 	if err != nil {
-		if strings.Contains(err.Error(), notFoundText) {
-			return "", fmt.Errorf("%w: %w", core.ErrNoPullRequest, err)
-		}
-
-		return "", fmt.Errorf("failed to read the pull request: %w", err)
+		return "", readError(err)
 	}
 
 	var pr struct {
@@ -88,14 +84,49 @@ func (f *Forge) PullRequestState(ctx context.Context, repo, url string) (core.Pu
 		return "", fmt.Errorf("%w: %w", ErrBadResponse, err)
 	}
 
-	if !strings.EqualFold(m[1], repo) {
-		found := pullRequestPattern.FindStringSubmatch(pr.URL)
-		if len(found) == 0 || !strings.EqualFold(m[1], found[1]) {
-			return "", fmt.Errorf("%w: %s is not in %s", ErrOtherRepository, url, repo)
-		}
+	if err := checkRepository(repo, named, pr.URL); err != nil {
+		return "", err
 	}
 
-	switch pr.State {
+	return parseState(pr.State)
+}
+
+// parsePullRequest returns the repository and the number in the URL of a pull request.
+func parsePullRequest(url string) (repo, number string, err error) {
+	m := pullRequestPattern.FindStringSubmatch(url)
+	if m == nil {
+		return "", "", fmt.Errorf("%w: %q", ErrNotPullRequest, url)
+	}
+
+	return m[1], m[2], nil
+}
+
+// readError adds to err, gh's error when it read a pull request, what it means.
+func readError(err error) error {
+	if strings.Contains(err.Error(), notFoundText) {
+		return fmt.Errorf("%w: %w", core.ErrNoPullRequest, err)
+	}
+
+	return fmt.Errorf("failed to read the pull request: %w", err)
+}
+
+// checkRepository returns an error unless named, the repository in the URL a worker reported, is repo or the one in
+// found, the URL of the pull request of repo with the same number.
+func checkRepository(repo, named, found string) error {
+	if strings.EqualFold(named, repo) {
+		return nil
+	}
+
+	if m := pullRequestPattern.FindStringSubmatch(found); len(m) == 0 || !strings.EqualFold(named, m[1]) {
+		return fmt.Errorf("%w: it is in %s and not in %s", ErrOtherRepository, named, repo)
+	}
+
+	return nil
+}
+
+// parseState returns the state that GitHub calls s.
+func parseState(s string) (core.PullRequestState, error) {
+	switch s {
 	case "OPEN":
 		return core.PullRequestOpen, nil
 	case "CLOSED":
@@ -103,6 +134,6 @@ func (f *Forge) PullRequestState(ctx context.Context, repo, url string) (core.Pu
 	case "MERGED":
 		return core.PullRequestMerged, nil
 	default:
-		return "", fmt.Errorf("%w %q", ErrUnexpectedState, pr.State)
+		return "", fmt.Errorf("%w %q", ErrUnexpectedState, s)
 	}
 }

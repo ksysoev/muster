@@ -23,6 +23,8 @@ import (
 // world is a repository with its workers and its user, as the ports see them. Nothing in it needs a real time: things
 // happen after a number of looks.
 type world struct {
+	// Forge is nil: only runs that merge use more of it than PullRequestState, see merger.
+	core.Forge
 	// blockers are the issues that block each open issue.
 	blockers map[int][]int
 	// outcome is what the worker of an issue reports, ResultPROpen when there is none.
@@ -569,7 +571,7 @@ func TestEngine_Run_NoSuchPullRequest(t *testing.T) {
 }
 
 // noPullRequest is a forge without pull requests.
-type noPullRequest struct{}
+type noPullRequest struct{ core.Forge }
 
 func (noPullRequest) PullRequestState(context.Context, string, string) (core.PullRequestState, error) {
 	return "", core.ErrNoPullRequest

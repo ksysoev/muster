@@ -1,0 +1,18 @@
+{"v":1,"seq":1,"time":"2026-12-17T10:00:00Z","type":"run_started","payload":{"config":{"repo":"ksysoev/muster","parallel":1,"update_every":10,"idle_exit":0,"permission_mode":"auto","no_merge":false}}}
+{"v":1,"seq":2,"time":"2026-12-17T10:01:00Z","type":"task_observed","payload":{"number":7,"title":"Issue 7"}}
+{"v":1,"seq":3,"time":"2026-12-17T10:01:00Z","type":"task_observed","payload":{"number":8,"title":"Issue 8","blocked_by":[{"repo":"ksysoev/muster","number":7,"open":true}]}}
+{"v":1,"seq":4,"time":"2026-12-17T10:01:00Z","type":"backlog_observed","payload":{"repo":"ksysoev/muster","viewer":"ksysoev","open_issues":[7,8],"tasks":[7,8]}}
+{"v":1,"seq":5,"time":"2026-12-17T10:02:00Z","type":"worker_starting","payload":{"issue":7,"name":"muster-7","worktree":"issue-7"}}
+{"v":1,"seq":6,"time":"2026-12-17T10:03:00Z","type":"worker_started","payload":{"issue":7,"id":"aaaa0007"}}
+{"v":1,"seq":7,"time":"2026-12-17T10:04:00Z","type":"worker_finished","payload":{"issue":7,"id":"aaaa0007","status":"pr_open","pr_url":"https://github.com/ksysoev/muster/pull/40","ci":"green"}}
+{"v":1,"seq":8,"time":"2026-12-17T10:05:00Z","type":"gate_observed","payload":{"url":"https://github.com/ksysoev/muster/pull/40","issue":7,"state":"open","mergeable":"mergeable","merge_status":"clean","base":"main","head":"c0ffee","head_at":"2026-12-17T10:03:00Z","updated_at":"2026-12-17T10:03:00Z","base_has_checks":true,"checks":[{"name":"tests","state":"pass"}]}}
+{"v":1,"seq":9,"time":"2026-12-17T10:05:00Z","type":"merge_started","payload":{"issue":7,"head":"c0ffee"}}
+{"v":1,"seq":10,"time":"2026-12-17T11:00:00Z","type":"run_resumed","payload":{"config":{"repo":"ksysoev/muster","parallel":1,"update_every":10,"idle_exit":0,"permission_mode":"auto","no_merge":false}}}
+{"v":1,"seq":11,"time":"2026-12-17T11:01:00Z","type":"task_observed","payload":{"number":7,"title":"Issue 7"}}
+{"v":1,"seq":12,"time":"2026-12-17T11:01:00Z","type":"task_observed","payload":{"number":8,"title":"Issue 8","blocked_by":[{"repo":"ksysoev/muster","number":7,"open":true}]}}
+{"v":1,"seq":13,"time":"2026-12-17T11:01:00Z","type":"backlog_observed","payload":{"repo":"ksysoev/muster","viewer":"ksysoev","open_issues":[7,8],"tasks":[7,8]}}
+{"v":1,"seq":14,"time":"2026-12-17T11:01:00Z","type":"gate_observed","payload":{"url":"https://github.com/ksysoev/muster/pull/40","issue":7,"state":"open","mergeable":"mergeable","merge_status":"clean","base":"main","head":"c0ffee","head_at":"2026-12-17T10:03:00Z","updated_at":"2026-12-17T10:03:00Z","base_has_checks":true,"checks":[{"name":"tests","state":"pass"}],"queued":true}}
+{"v":1,"seq":15,"time":"2026-12-17T11:05:00Z","type":"gate_observed","payload":{"url":"https://github.com/ksysoev/muster/pull/40","issue":7,"state":"merged","mergeable":"unknown","merge_status":"unknown","base":"main","head":"c0ffee","head_at":"2026-12-17T10:03:00Z","updated_at":"2026-12-17T10:03:00Z","base_has_checks":true}}
+{"v":1,"seq":16,"time":"2026-12-17T11:05:00Z","type":"branch_delete_failed","payload":{"issue":7,"reason":"protected"}}
+{"v":1,"seq":17,"time":"2026-12-17T11:06:00Z","type":"notes_kept","payload":{"issue":7,"id":"aaaa0007","outcome":"none"}}
+{"v":1,"seq":18,"time":"2026-12-17T11:06:00Z","type":"worker_removed","payload":{"issue":7,"id":"aaaa0007"}}

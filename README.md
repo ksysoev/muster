@@ -23,14 +23,24 @@ muster plan [owner/repo] [--milestone <title or number>] [--parallel <1-5>]
 `muster plan` reads the open issues of a repository (one milestone, or all open issues) through `gh` and prints the work queue: how many issues have each status, the ready issues in the order muster would start them and how many would run at once with `--parallel`, the blocked issues with their blockers, the issues waiting for you (`needs-triage`, `needs-review`, never started) and the issues left out and why (`has-pr`, `assigned`, `tracking`, `skipped`). It starts nothing and writes nothing. Without a repository it uses the origin remote of the current directory.
 
 ```sh
-muster run --no-merge [owner/repo] [--milestone <title or number>] [--parallel <1-5>] [--rounds <n>] [--idle-exit <min>] [--permission-mode <mode>] [--yes]
+muster run [owner/repo] [--milestone <title or number>] [--parallel <1-5>] [--rounds <n>] [--no-merge] [--idle-exit <min>] [--permission-mode <mode>] [--yes]
 ```
 
 `muster run`, started in a local clone of the repository, works through the queue: it starts a Claude Code worker on each ready issue, in the order `muster plan` shows, with at most `--parallel` at once (1 by default). A worker is a background session named `<repo>-<n>` that runs `/implement-issue` in the worktree `.claude/worktrees/issue-<n>`. muster watches the workers, tells you what [needs you](#what-needs-you) and prints each one's pull request, as `#n → <url>`, or the reason there is none.
 
-The pull requests stay open for you to merge. A worker whose pull request is open takes up no slot, so the next issue starts. muster looks at the open pull requests every minute. It reads the backlog again every 5 minutes, after each worker's end and after each merge, so an issue starts once all its blockers are closed.
+A worker whose pull request is open takes up no slot, so the next issue starts. muster looks at the open pull requests every minute and merges each one that passes, one at a time:
 
-The run goes on while a worker is active, an issue is ready, or a pull request of the run is neither merged nor closed. When only pull requests are left it says which ones it waits for; Ctrl-C ends the wait. The last line says why the run ended: `done` when no issue is left to work on, or `nothing ready` with the issues that are left, for example those blocked by an issue that failed or is not in the queue.
+- It passes when its checks passed (the required ones, or all of them when none is required), no reviewer's latest review requests changes, it has no conflicts and GitHub does not block it. When no check is required, it waits until 2 minutes after its last change, as more checks may come; one without any checks waits up to 15 minutes for them when its base branch has some.
+- muster merges it at exactly the commit that passed, squashed, else with a merge commit, else rebased, as the repository allows, and deletes the branch on GitHub unless other open pull requests are based on it or come from it. It says `#n merged → unblocks #a, #b`, or `unblocks nothing`.
+- In a repository with a merge queue the request is made once. GitHub does the rest, and muster tells you when the pull request is merged or was dropped from the queue.
+- A merge that fails is reported and tried again every 10 minutes while the pull request passes.
+- One that waits for checks or a review, is a draft or cannot be read is looked at again a minute later. One that failed its checks, has conflicts, is behind its base branch or has changes requested is reported and left to you. It is merged once it passes.
+
+With `--no-merge` muster merges nothing, and the pull requests stay open for you to merge. A pull request that a worker did not report is always yours. So is one that a worker reported and that cannot be its own, because someone else opened it, it closes other issues than the worker's or it is older than the worker: muster says so once, does not wait for it and leaves the worker in place.
+
+muster reads the backlog again every 5 minutes, after each worker's end and after each merge, so an issue starts once all its blockers are closed.
+
+The run goes on while a worker is active, an issue is ready, or a pull request of the run is neither merged nor closed. After a merge it also waits up to 5 minutes for GitHub to close the issue. When only pull requests are left it says which ones it waits for; Ctrl-C ends the wait. The last line says why the run ended: `done` when no issue is left to work on, or `nothing ready` with the issues that are left, for example those blocked by an issue that failed or is not in the queue.
 
 After each read of the backlog muster prints what changed in it since the one before:
 
@@ -43,16 +53,16 @@ Otherwise issues that had a worker, or whose worker could not be started, are no
 
 With `--idle-exit <min>` the run does not end when nothing is left to do: it prints `queue empty, watching for new issues (<min> min left)` and goes on reading the backlog for that many minutes (up to 720). An issue that starts ends the wait, and the full time counts again once that work is done; so does a pull request that the run has to wait for. An issue that waits for you (`needs-triage`, `needs-review`) does not. When the time runs out, muster reads the backlog once more and the last line says `no new work for <min> min`. The same command continues the same wait after Ctrl-C or a crash; with another `--idle-exit` a new one begins.
 
-When the pull request is open, muster cleans up: it copies the worker's notes (`brief.md`, `plan.md`, `log.md`, `result.md`) to `implement-issue/<n>` in the repository's git directory and then removes the worker, session and worktree, with `claude rm`. Notes of an earlier attempt that are there already are renamed to `<n>.prev-<timestamp>`, never deleted.
+When the pull request is merged, or open with `--no-merge`, muster cleans up: it copies the worker's notes (`brief.md`, `plan.md`, `log.md`, `result.md`) to `implement-issue/<n>` in the repository's git directory and then removes the worker, session and worktree, with `claude rm`. Notes of an earlier attempt that are there already are renamed to `<n>.prev-<timestamp>`, never deleted.
 
-- If the notes cannot be kept, muster says `#n: notes not kept (<reason>), worker <id> left in place` and goes on. The same happens when `claude` refuses to remove a worktree, for example because of unpushed commits. muster tries again when the pull request is merged and at the next `muster run`. When the pull request cannot be checked, the cleanup goes on as soon as it can.
-- A worker whose pull request is closed or merged by then, and one that stopped, failed or ended without a pull request, stays in place. Remove it with `claude rm <id>` when you no longer need it.
+- If the notes cannot be kept, muster says `#n: notes not kept (<reason>), worker <id> left in place` and goes on. The same happens when `claude` refuses to remove a worktree, for example because of unpushed commits. muster tries again at the next `muster run` and, with `--no-merge`, when the pull request is merged. When the pull request cannot be checked, the cleanup goes on as soon as it can.
+- A worker whose pull request is closed, or with `--no-merge` also merged, by then, and one that stopped, failed or ended without a pull request, stays in place. Remove it with `claude rm <id>` when you no longer need it.
 
 - Before anything starts, muster checks that `claude agents --json` works, `gh` is logged in and the `implement-issue` skill is installed. It warns when the Claude login expires within two days, and asks first when an API key is configured, which the workers would bill instead of your subscription (`--yes` skips the question).
 - Ctrl-C stops muster only; the workers keep going. The same command resumes the run from its event log: it watches the workers that still run, reports those whose session is gone, and checks the open pull requests.
 - An issue that had a worker is never started again in the same run log, whatever came out of it. A worktree left from an earlier run is reported and not touched, and the next ready issue is taken.
 
-Not there yet: merging pull requests (so `--no-merge` is required) and progress updates. `muster run --help` describes every option; the settings for what is missing are accepted and have no effect.
+Not there yet: sending a pull request that does not pass back to its worker, and progress updates. `muster run --help` describes every option; the settings for what is missing are accepted and have no effect.
 
 ```sh
 muster status [owner/repo] [--milestone <title or number>]

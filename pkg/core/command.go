@@ -16,6 +16,11 @@ const (
 	CommandFindWorker CommandType = "find_worker"
 	// CommandCheckPullRequest reads the state of a finished worker's pull request. Its payload is CheckPullRequest.
 	CommandCheckPullRequest CommandType = "check_pull_request"
+	// CommandMergePullRequest merges a finished worker's pull request that passed the merge gate. Its payload is
+	// MergePullRequest.
+	CommandMergePullRequest CommandType = "merge_pull_request"
+	// CommandDeleteBranch deletes the branch of a pull request that muster merged. Its payload is DeleteBranch.
+	CommandDeleteBranch CommandType = "delete_branch"
 	// CommandKeepNotes copies a finished worker's notes to where they outlive the worker. Its payload is KeepNotes.
 	CommandKeepNotes CommandType = "keep_notes"
 	// CommandRemoveWorker removes a finished worker's session and worktree. Its payload is RemoveWorker.
@@ -72,6 +77,28 @@ type CheckPullRequest struct {
 	// Repo is the repository as "owner/repo". A pull request of another one is not the worker's.
 	Repo string `json:"repo"`
 	// URL is the pull request, as the worker reported it.
+	URL string `json:"url"`
+	// Issue is the issue number.
+	Issue int `json:"issue"`
+}
+
+// MergePullRequest is the payload of CommandMergePullRequest.
+type MergePullRequest struct {
+	// Repo is the repository as "owner/repo". A pull request of another one is not the worker's.
+	Repo string `json:"repo"`
+	// URL is the pull request, as the worker reported it.
+	URL string `json:"url"`
+	// Head is the commit that passed. Nothing is merged when the pull request has another one by now.
+	Head string `json:"head"`
+	// Issue is the issue number.
+	Issue int `json:"issue"`
+}
+
+// DeleteBranch is the payload of CommandDeleteBranch.
+type DeleteBranch struct {
+	// Repo is the repository as "owner/repo". A pull request of another one is not the worker's.
+	Repo string `json:"repo"`
+	// URL is the merged pull request, as the worker reported it.
 	URL string `json:"url"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`

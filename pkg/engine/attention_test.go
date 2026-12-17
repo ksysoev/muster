@@ -18,6 +18,8 @@ import (
 
 // scene is a run of o/r with one worker, for issue 7, in which a look at the worker takes some minutes of a fake clock.
 type scene struct {
+	// Forge is nil, as nothing is merged.
+	core.Forge
 	now time.Time
 	// sendErr is what sending an answer leads to.
 	sendErr error

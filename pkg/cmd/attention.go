@@ -45,6 +45,12 @@ func attentionText(item *core.Attention, s *core.State) string {
 	case core.AttentionNeedsReview:
 		what = ref + " needs review" + detail(item.Text)
 		action = "review it, with /review-issues " + ref[1:] + " or by hand, and remove the label needs-review" + notBefore
+	case core.AttentionNotClosed:
+		what = ref + " is still open although its pull request was merged (" + item.Text + ")"
+		action = "close it if it is done; what it blocks stays blocked until then"
+	case core.AttentionMergeDropped:
+		what = ref + ": GitHub took the pull request off its merge queue and did not merge it (" + item.Text + ")"
+		action = "merge or close it yourself, muster does not ask again"
 	case core.AttentionUnreadable:
 		what = "cannot read the workers' states for " + minutes(core.UnreadableAfter) + detail(item.Text)
 		action = "check claude agents --json"

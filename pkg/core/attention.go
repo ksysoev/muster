@@ -39,13 +39,17 @@ const (
 	AttentionNeedsTriage AttentionKind = "needs_triage"
 	// AttentionNeedsReview is an issue that waits for review.
 	AttentionNeedsReview AttentionKind = "needs_review"
+	// AttentionNotClosed is an issue that is still open closeGrace after its pull request was merged.
+	AttentionNotClosed AttentionKind = "not_closed"
+	// AttentionMergeDropped is a pull request that GitHub took off its merge queue without merging it.
+	AttentionMergeDropped AttentionKind = "merge_dropped"
 	// AttentionUnreadable is a run that has not been able to read its workers' states for UnreadableAfter.
 	AttentionUnreadable AttentionKind = "workers_unreadable"
 )
 
 // known reports whether k is one of the attention kinds.
 func (k AttentionKind) known() bool {
-	return k.ofIssue() || k.ofWorker() || k == AttentionUnreadable
+	return k.ofIssue() || k.ofWorker() || k == AttentionUnreadable || k == AttentionNotClosed || k == AttentionMergeDropped
 }
 
 // ofWorker reports whether an item of kind k is about a worker.
@@ -71,7 +75,8 @@ type AttentionOpened struct {
 	Kind AttentionKind `json:"kind"`
 	// Worker is the short id of the worker's session, empty when the item is not about a worker.
 	Worker string `json:"worker,omitempty"`
-	// Text is what the worker asks, the open pull requests as "#n", the issue's title or the error, by kind. It is empty
+	// Text is what the worker asks, the open pull requests as "#n", the URL of the pull request, the issue's title or the
+	// error, by kind. It is empty
 	// when there is nothing to say or it is not known. In State.Attention it is added once it is known.
 	Text string `json:"text,omitempty"`
 	// Why says what a worker that waits for a permission is doing. It may be empty.
@@ -177,6 +182,9 @@ func wantedAttention(s *State, now time.Time) []AttentionOpened {
 
 		switch {
 		case !w.Active():
+			if item, ok := mergeAttention(s, &w); ok {
+				wanted = append(wanted, item)
+			}
 		case s.Unreadable != nil:
 			wanted = append(wanted, s.openItems(func(a *Attention) bool { return a.Kind.ofWorker() && a.Worker == w.ID })...)
 		default:
@@ -234,6 +242,34 @@ func workerAttention(s *State, w *Worker, now time.Time) (AttentionOpened, bool)
 		item.Kind = AttentionStalled
 
 		return item, now.Sub(w.Since) >= StallAfter
+	default:
+		return AttentionOpened{}, false
+	}
+}
+
+// mergeAttention returns the item about the pull request of the finished worker w, if it needs the user.
+func mergeAttention(s *State, w *Worker) (AttentionOpened, bool) {
+	if w.Result == nil {
+		return AttentionOpened{}, false
+	}
+
+	item := AttentionOpened{Issue: w.Issue, Text: w.Result.PRURL}
+
+	switch {
+	case w.PullRequest == PullRequestMerged:
+		item.Kind, item.Since = AttentionNotClosed, w.MergedAt
+
+		if !s.Backlog.Observed {
+			open := s.isOpen(&item)
+
+			return item, open
+		}
+
+		return item, !closing(&s.Backlog, w) && slices.Contains(s.Backlog.OpenIssues, w.Issue)
+	case w.WaitsForMerge() && w.Merge.State == MergeDropped:
+		item.Kind, item.Since = AttentionMergeDropped, w.Merge.AskedAt
+
+		return item, true
 	default:
 		return AttentionOpened{}, false
 	}
