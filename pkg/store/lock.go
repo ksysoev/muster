@@ -44,13 +44,16 @@ func readPID(f *os.File) int {
 	return pid
 }
 
-// writePID replaces the content of the lock file f with the process ID of this process.
+// writePID replaces the content of the lock file f with the process ID of this process. It overwrites the old
+// content and then cuts what is left of it, so a process reading the file never finds it empty.
 func writePID(f *os.File) error {
-	if err := f.Truncate(0); err != nil {
+	pid := []byte(strconv.Itoa(os.Getpid()) + "\n")
+
+	if _, err := f.WriteAt(pid, 0); err != nil {
 		return fmt.Errorf("failed to write lock file: %w", err)
 	}
 
-	if _, err := f.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0); err != nil {
+	if err := f.Truncate(int64(len(pid))); err != nil {
 		return fmt.Errorf("failed to write lock file: %w", err)
 	}
 

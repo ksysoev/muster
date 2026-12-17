@@ -2,6 +2,7 @@ package store
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -48,11 +49,26 @@ func TestRunDir_Format(t *testing.T) {
 		},
 		{name: "milestone without letters", repo: "o/r", milestone: "!!!", want: `^/s/muster/o-r-[0-9a-f]{8}$`},
 		{name: "dots and underscores", repo: "My_Org/my.repo", want: `^/s/muster/my-org-my-repo-[0-9a-f]{8}$`},
+		{
+			name: "long milestone is cut", repo: "o/r", milestone: strings.Repeat("a", 300),
+			want: `^/s/muster/o-r-a{64}-[0-9a-f]{8}$`,
+		},
+		{
+			name: "cut does not end in a dash", repo: "o/r", milestone: strings.Repeat("a", 63) + " b",
+			want: `^/s/muster/o-r-a{63}-[0-9a-f]{8}$`,
+		},
+		{
+			name: "long repo and milestone", repo: strings.Repeat("o", 100) + "/" + strings.Repeat("r", 100),
+			milestone: strings.Repeat("Milestone ", 100), want: `^/s/muster/o{64}-(milestone-){6}mile-[0-9a-f]{8}$`,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Regexp(t, tt.want, RunDir("/s", tt.repo, tt.milestone))
+			dir := RunDir("/s", tt.repo, tt.milestone)
+
+			assert.Regexp(t, tt.want, dir)
+			assert.LessOrEqual(t, len(filepath.Base(dir)), 255)
 		})
 	}
 }
@@ -87,6 +103,10 @@ func TestRunDir_DifferentRuns(t *testing.T) {
 		{name: "no milestone vs milestone", repoA: "o/r", repoB: "o/r", milestoneB: "v1"},
 		{name: "milestone in repo", repoA: "o/r-v1", repoB: "o/r", milestoneB: "v1"},
 		{name: "other repo", repoA: "o/r", repoB: "o/s"},
+		{
+			name: "milestones that differ after the cut", repoA: "o/r", milestoneA: strings.Repeat("a", 100) + "1",
+			repoB: "o/r", milestoneB: strings.Repeat("a", 100) + "2",
+		},
 	}
 
 	for _, tt := range tests {

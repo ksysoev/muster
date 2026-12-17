@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,8 +48,8 @@ type Log struct {
 // appending, creating the log if needed. Event times are read from clock.
 //
 // It fails at once with a *LockedError if another process holds the lock. It loads the existing events like Load
-// does; a truncated last line is cut off the file, and a last line that lacks only its newline gets one, so the
-// next event starts on a line of its own and continues the sequence.
+// does; an incomplete last line, one that is not valid JSON, is cut off the file with a warning, and a last line
+// that lacks only its newline gets one, so the next event starts on a line of its own and continues the sequence.
 func Open(dir string, clock core.Clock) (*Log, error) {
 	if err := createDir(dir); err != nil {
 		return nil, err
@@ -142,6 +143,9 @@ func (l *Log) load(dir string) error {
 	l.size = p.end
 
 	if p.dropped {
+		slog.Warn("Cutting incomplete last line off event log",
+			slog.String("file", l.path), slog.Int("line", p.droppedLine), slog.Int("bytes", p.droppedBytes))
+
 		if err := l.file.Truncate(p.end); err != nil {
 			return fmt.Errorf("failed to cut truncated line off event log: %w", err)
 		}

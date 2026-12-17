@@ -17,6 +17,10 @@ const (
 	LockFile = "lock"
 )
 
+// maxSlugLen is the most bytes a slug in a run directory name may have. With two slugs, the dashes and the hash the
+// name stays well under the 255-byte limit of common file systems.
+const maxSlugLen = 64
+
 // StateHome returns the base directory for muster's state: $XDG_STATE_HOME when it is set to an absolute path,
 // otherwise ~/.local/state, as the XDG Base Directory specification says.
 // It returns an error if the home directory cannot be determined.
@@ -36,8 +40,9 @@ func StateHome() (string, error) {
 // RunDir returns the directory of the run of repo ("owner/repo") limited to milestone (empty for none), under
 // stateHome: stateHome/muster/<slug(repo)>[-<slug(milestone)>]-<hash8>.
 //
-// The slugs keep the name readable. hash8, the first 8 hex digits of the SHA-256 of the lower-cased repo and the
-// milestone, keeps it unique where slugs collide, as "a-b/c" and "a/b-c" do. GitHub names are case-insensitive,
+// The slugs keep the name readable; each is cut to its first 64 bytes so that long milestone titles still make a valid
+// file name. hash8, the first 8 hex digits of the SHA-256 of the lower-cased repo and the full milestone, keeps the
+// name unique where slugs collide, as "a-b/c" and "a/b-c" do, or are cut to the same prefix. GitHub names are case-insensitive,
 // so the repo is compared ignoring case; the milestone is compared exactly after trimming spaces.
 func RunDir(stateHome, repo, milestone string) string {
 	repo = strings.ToLower(strings.TrimSpace(repo))
@@ -58,8 +63,8 @@ func RunDir(stateHome, repo, milestone string) string {
 	return filepath.Join(stateHome, "muster", name+hash)
 }
 
-// slug lower-cases s, turns every run of characters other than a-z and 0-9 into a single "-" and trims "-" from
-// both ends.
+// slug lower-cases s, turns every run of characters other than a-z and 0-9 into a single "-", trims "-" from both
+// ends and cuts the result to maxSlugLen bytes, without a trailing "-".
 func slug(s string) string {
 	var b strings.Builder
 
@@ -81,5 +86,10 @@ func slug(s string) string {
 		dash = true
 	}
 
-	return b.String()
+	out := b.String()
+	if len(out) > maxSlugLen {
+		out = strings.TrimRight(out[:maxSlugLen], "-")
+	}
+
+	return out
 }

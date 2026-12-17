@@ -20,8 +20,9 @@ var (
 	ErrCorrupt = errors.New("corrupt event")
 	// ErrVersion means a line has a schema version this build does not know.
 	ErrVersion = errors.New("unknown schema version")
-	// ErrSequence means a line's sequence number does not follow the previous line's.
-	ErrSequence = errors.New("sequence gap")
+	// ErrSequence means a line's sequence number is not the one after the previous line's: a gap, a repeat or a
+	// step back.
+	ErrSequence = errors.New("unexpected sequence number")
 )
 
 // LineError is returned when a line of the log cannot be loaded. Loading stops at the first such line.
@@ -52,9 +53,10 @@ func (e *LineError) Unwrap() error {
 // Load reads the event log at path without taking the lock, so it can be used while a writer holds it.
 // A missing file is an empty log: Load returns no events and no error.
 //
-// A last line that has no trailing newline and is not valid JSON is a write cut short by a crash: it is dropped
-// with a warning. Any other line that is not a valid event, has an unknown schema version or breaks the sequence
-// 1, 2, 3... stops loading with a *LineError naming the line.
+// A last line that is not valid JSON, with or without a trailing newline, is a write cut short by a crash: it is
+// ignored with a warning. Any other line that is not a valid event, has an unknown schema version or breaks the
+// sequence 1, 2, 3... stops loading with a *LineError naming the line; so does a last line that is valid JSON but
+// not a valid event.
 func Load(path string) ([]core.Event, error) {
 	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -72,6 +74,11 @@ func Load(path string) ([]core.Event, error) {
 		return nil, err
 	}
 
+	if p.dropped {
+		slog.Warn("Ignoring incomplete last line of event log",
+			slog.String("file", path), slog.Int("line", p.droppedLine), slog.Int("bytes", p.droppedBytes))
+	}
+
 	return p.events, nil
 }
 
@@ -82,8 +89,12 @@ type parsed struct {
 	end int64
 	// missingNewline is true when the last kept line has no trailing newline.
 	missingNewline bool
-	// dropped is true when a truncated last line was dropped.
+	// dropped is true when an incomplete last line, one that is not valid JSON, was left out.
 	dropped bool
+	// droppedLine is the 1-based number of the line left out, when dropped is true.
+	droppedLine int
+	// droppedBytes is the length of the line left out, its newline included, when dropped is true.
+	droppedBytes int
 }
 
 // parse reads events from r, the log file at path, line by line. Lines may be of any length.
@@ -103,16 +114,24 @@ func parse(r io.Reader, path string) (parsed, error) {
 		}
 
 		complete := b[len(b)-1] == '\n'
-		if !complete && !json.Valid(b) {
-			slog.Warn("Dropping truncated last line of event log",
-				slog.String("file", path), slog.Int("line", line), slog.Int("bytes", len(b)))
+		content := bytes.TrimSuffix(b, []byte("\n"))
 
-			p.dropped = true
+		last := !complete
+		if complete {
+			if last, err = atEOF(br); err != nil {
+				return parsed{}, fmt.Errorf("failed to read event log %s: %w", path, err)
+			}
+		}
+
+		// A crash can cut a write short anywhere, even after its newline reached the disk, so a last line that is
+		// not JSON is a lost write, not a corrupt log.
+		if last && !json.Valid(content) {
+			p.dropped, p.droppedLine, p.droppedBytes = true, line, len(b)
 
 			return p, nil
 		}
 
-		e, err := decodeLine(bytes.TrimSuffix(b, []byte("\n")), uint64(len(p.events))+1)
+		e, err := decodeLine(content, uint64(len(p.events))+1)
 		if err != nil {
 			return parsed{}, newLineError(path, line, err)
 		}
@@ -128,18 +147,32 @@ func parse(r io.Reader, path string) (parsed, error) {
 	}
 }
 
+// atEOF reports whether br has nothing more to read.
+func atEOF(br *bufio.Reader) (bool, error) {
+	_, err := br.Peek(1)
+	if errors.Is(err, io.EOF) {
+		return true, nil
+	}
+
+	return false, err
+}
+
 // decodeLine decodes one line of the log and checks it is the event with sequence number wantSeq.
 func decodeLine(b []byte, wantSeq uint64) (core.Event, error) {
 	var head struct {
-		Version int `json:"v"`
+		Version *int `json:"v"`
 	}
 
 	if err := json.Unmarshal(b, &head); err != nil {
 		return core.Event{}, fmt.Errorf("%w: %w", ErrCorrupt, err)
 	}
 
-	if head.Version != core.SchemaVersion {
-		return core.Event{}, fmt.Errorf("%w %d (want %d)", ErrVersion, head.Version, core.SchemaVersion)
+	if head.Version == nil {
+		return core.Event{}, fmt.Errorf("%w: missing schema version", ErrCorrupt)
+	}
+
+	if *head.Version != core.SchemaVersion {
+		return core.Event{}, fmt.Errorf("%w %d (want %d)", ErrVersion, *head.Version, core.SchemaVersion)
 	}
 
 	var e core.Event
@@ -160,7 +193,7 @@ func decodeLine(b []byte, wantSeq uint64) (core.Event, error) {
 	}
 
 	if e.Seq != wantSeq {
-		return core.Event{}, fmt.Errorf("%w: want seq %d, got %d", ErrSequence, wantSeq, e.Seq)
+		return core.Event{}, fmt.Errorf("%w: want %d, got %d", ErrSequence, wantSeq, e.Seq)
 	}
 
 	return e, nil

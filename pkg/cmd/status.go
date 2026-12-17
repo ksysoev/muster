@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -88,6 +89,13 @@ func statusRepo(ctx context.Context, args []string) (string, error) {
 
 	out, err := exec.CommandContext(ctx, "git", "remote", "get-url", "origin").Output()
 	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			if msg := strings.TrimSpace(string(exitErr.Stderr)); msg != "" {
+				err = fmt.Errorf("%w: %s", err, msg)
+			}
+		}
+
 		return "", fmt.Errorf("no repository given and none found in the current directory (git remote get-url origin): %w", err)
 	}
 
@@ -179,6 +187,7 @@ func replay(events []core.Event) (core.State, error) {
 }
 
 // printStatus writes the header of run, the run of repo and milestone, to w, or says there is no run yet.
+// A started run shows the repository as recorded in its configuration, falling back to repo.
 func printStatus(w io.Writer, repo, milestone string, run *core.Run) {
 	scope := "all open issues"
 	if milestone != "" {
@@ -202,6 +211,10 @@ func printStatus(w io.Writer, repo, milestone string, run *core.Run) {
 		if run.FinishReason != "" {
 			status += " (" + run.FinishReason + ")"
 		}
+	}
+
+	if run.Config.Repo != "" {
+		repo = run.Config.Repo
 	}
 
 	_, _ = fmt.Fprintf(w, "repo: %s\n", repo)

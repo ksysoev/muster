@@ -127,7 +127,7 @@ func TestStatus(t *testing.T) {
 			name:   "repo case does not matter",
 			args:   []string{"KSysoev/Muster"},
 			events: []core.EventType{core.EventRunStarted},
-			want: "repo: KSysoev/Muster\nscope: all open issues\nstarted: 2026-12-17T10:00:00Z\n" +
+			want: "repo: ksysoev/muster\nscope: all open issues\nstarted: 2026-12-17T10:00:00Z\n" +
 				"status: running\n",
 		},
 	}
@@ -188,7 +188,12 @@ func TestStatus_Errors(t *testing.T) {
 		wantErr string
 		args    []string
 	}{
-		{name: "corrupt log", content: "{broken\n", args: []string{"o/r"}, wantErr: "events.jsonl line 1: corrupt event"},
+		{
+			name:    "corrupt log",
+			content: "{broken\n" + `{"v":1,"seq":1,"time":"2026-12-17T10:00:00Z","type":"run_started","payload":{}}` + "\n",
+			args:    []string{"o/r"},
+			wantErr: "events.jsonl line 1: corrupt event",
+		},
 		{
 			name:    "rejected event",
 			content: `{"v":1,"seq":1,"time":"2026-12-17T10:00:00Z","type":"run_finished","payload":{}}` + "\n",
@@ -264,6 +269,18 @@ func TestStatus_RepoFromGitRemote(t *testing.T) {
 		_, err := statusCmd(t)
 
 		require.ErrorContains(t, err, "no repository given and none found in the current directory")
+		assert.ErrorContains(t, err, "No such remote 'origin'")
+	})
+
+	t.Run("not a git repository", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+		t.Chdir(dir)
+
+		_, err := statusCmd(t)
+
+		require.ErrorContains(t, err, "no repository given and none found in the current directory")
+		assert.ErrorContains(t, err, "not a git repository")
 	})
 }
 

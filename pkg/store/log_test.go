@@ -354,24 +354,20 @@ func TestLoad_Errors(t *testing.T) {
 			wantIs: ErrCorrupt, wantMsg: "events.jsonl line 2: corrupt event",
 		},
 		{
-			name: "corrupt last line with newline", content: line(1) + "\n{not json\n",
-			wantIs: ErrCorrupt, wantMsg: "line 2: corrupt event",
-		},
-		{
 			name: "blank line", content: line(1) + "\n\n" + line(2) + "\n",
 			wantIs: ErrCorrupt, wantMsg: "line 2: corrupt event",
 		},
 		{
 			name: "sequence gap", content: line(1) + "\n" + line(2) + "\n" + line(4) + "\n",
-			wantIs: ErrSequence, wantMsg: "line 3: sequence gap: want seq 3, got 4",
+			wantIs: ErrSequence, wantMsg: "line 3: unexpected sequence number: want 3, got 4",
 		},
 		{
 			name: "repeated sequence", content: line(1) + "\n" + line(1) + "\n",
-			wantIs: ErrSequence, wantMsg: "line 2: sequence gap: want seq 2, got 1",
+			wantIs: ErrSequence, wantMsg: "line 2: unexpected sequence number: want 2, got 1",
 		},
 		{
 			name: "does not start at 1", content: line(2) + "\n",
-			wantIs: ErrSequence, wantMsg: "line 1: sequence gap: want seq 1, got 2",
+			wantIs: ErrSequence, wantMsg: "line 1: unexpected sequence number: want 1, got 2",
 		},
 		{
 			name: "unknown version", content: line(1) + "\n" + strings.Replace(line(2), `"v":1`, `"v":2`, 1) + "\n",
@@ -379,6 +375,18 @@ func TestLoad_Errors(t *testing.T) {
 		},
 		{
 			name: "missing version", content: strings.Replace(line(1), `"v":1,`, ``, 1) + "\n",
+			wantIs: ErrCorrupt, wantMsg: "line 1: corrupt event: missing schema version",
+		},
+		{
+			name: "null line", content: "null\n" + line(1) + "\n",
+			wantIs: ErrCorrupt, wantMsg: "line 1: corrupt event: missing schema version",
+		},
+		{
+			name: "valid JSON last line with newline that is not an event", content: line(1) + "\nnull\n",
+			wantIs: ErrCorrupt, wantMsg: "line 2: corrupt event: missing schema version",
+		},
+		{
+			name: "explicit version 0", content: strings.Replace(line(1), `"v":1`, `"v":0`, 1) + "\n",
 			wantIs: ErrVersion, wantMsg: "line 1: unknown schema version 0",
 		},
 		{
@@ -411,7 +419,7 @@ func TestLoad_Errors(t *testing.T) {
 		},
 		{
 			name: "valid JSON last line without newline that breaks the sequence", content: line(1) + "\n" + line(3),
-			wantIs: ErrSequence, wantMsg: "line 2: sequence gap",
+			wantIs: ErrSequence, wantMsg: "line 2: unexpected sequence number: want 2, got 3",
 		},
 	}
 
@@ -435,39 +443,60 @@ func TestLoad_Errors(t *testing.T) {
 	}
 }
 
-func TestLoad_DropsTruncatedLastLine(t *testing.T) {
-	logs := captureLogs(t)
-	partial := line(3)[:20]
-	_, path := writeLog(t, line(1)+"\n"+line(2)+"\n"+partial)
-
-	events, err := Load(path)
-
-	require.NoError(t, err)
-	assert.Len(t, events, 2)
-	assert.Contains(t, logs.String(), "level=WARN")
-	assert.Contains(t, logs.String(), "Dropping truncated last line")
-	assert.Contains(t, logs.String(), "line=3")
-
-	// Load never changes the file.
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	assert.Equal(t, line(1)+"\n"+line(2)+"\n"+partial, string(data))
-}
-
-func TestOpen_RepairsTail(t *testing.T) {
+func TestLoad_IgnoresIncompleteLastLine(t *testing.T) {
 	tests := []struct {
-		name    string
-		content string
-		want    string
+		name     string
+		tail     string
+		wantLine string
 	}{
-		{name: "truncated line is cut off", content: line(1) + "\n" + line(2)[:30], want: line(1) + "\n"},
-		{name: "missing newline is added", content: line(1) + "\n" + line(2), want: line(1) + "\n" + line(2) + "\n"},
-		{name: "truncated first line", content: `{"v":1,"se`, want: ""},
+		{name: "cut before the newline", tail: line(3)[:20], wantLine: "line=3"},
+		{name: "cut with the newline on disk", tail: line(3)[:20] + "\n", wantLine: "line=3"},
+		{name: "garbage last line", tail: "{not json\n", wantLine: "line=3"},
+		{name: "blank last line", tail: "\n", wantLine: "line=3"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			captureLogs(t)
+			logs := captureLogs(t)
+			content := line(1) + "\n" + line(2) + "\n" + tt.tail
+			_, path := writeLog(t, content)
+
+			events, err := Load(path)
+
+			require.NoError(t, err)
+			assert.Len(t, events, 2)
+			assert.Contains(t, logs.String(), "level=WARN")
+			assert.Contains(t, logs.String(), "Ignoring incomplete last line of event log")
+			assert.NotContains(t, logs.String(), "Dropping")
+			assert.Contains(t, logs.String(), tt.wantLine)
+
+			// Load never changes the file.
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, content, string(data))
+		})
+	}
+}
+
+func TestOpen_RepairsTail(t *testing.T) {
+	tests := []struct {
+		name     string
+		content  string
+		want     string
+		wantWarn bool
+	}{
+		{name: "truncated line is cut off", content: line(1) + "\n" + line(2)[:30], want: line(1) + "\n", wantWarn: true},
+		{name: "missing newline is added", content: line(1) + "\n" + line(2), want: line(1) + "\n" + line(2) + "\n"},
+		{name: "truncated first line", content: `{"v":1,"se`, want: "", wantWarn: true},
+		{
+			name: "corrupt last line with newline is cut off", content: line(1) + "\n" + line(2)[:30] + "\n",
+			want: line(1) + "\n", wantWarn: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := captureLogs(t)
 
 			dir, path := writeLog(t, tt.content)
 			l := mustOpen(t, dir)
@@ -475,6 +504,12 @@ func TestOpen_RepairsTail(t *testing.T) {
 			data, err := os.ReadFile(path)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, string(data))
+
+			if tt.wantWarn {
+				assert.Contains(t, logs.String(), "Cutting incomplete last line off event log")
+			} else {
+				assert.NotContains(t, logs.String(), "incomplete last line")
+			}
 
 			e := appendEvent(t, l, "next", `{}`)
 
@@ -521,6 +556,30 @@ func TestOpen_SecondWriterFails(t *testing.T) {
 	assert.Equal(t, uint64(2), e.Seq)
 }
 
+func TestOpen_ReplacesStalePID(t *testing.T) {
+	tests := []struct {
+		name  string
+		stale string
+	}{
+		{name: "longer stale content", stale: "123456789012345678901234567890\n"},
+		{name: "shorter stale content", stale: "1\n"},
+		{name: "empty", stale: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, LockFile), []byte(tt.stale), 0o600))
+
+			mustOpen(t, dir)
+
+			pid, err := os.ReadFile(filepath.Join(dir, LockFile))
+			require.NoError(t, err)
+			assert.Equal(t, strconv.Itoa(os.Getpid())+"\n", string(pid))
+		})
+	}
+}
+
 func TestLockedError(t *testing.T) {
 	tests := []struct {
 		name string
@@ -541,7 +600,7 @@ func TestLockedError(t *testing.T) {
 func TestLineError(t *testing.T) {
 	err := newLineError("/x/events.jsonl", 3, ErrSequence)
 
-	assert.EqualError(t, err, "/x/events.jsonl line 3: sequence gap")
+	assert.EqualError(t, err, "/x/events.jsonl line 3: unexpected sequence number")
 	assert.ErrorIs(t, err, ErrSequence)
 }
 

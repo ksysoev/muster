@@ -71,7 +71,7 @@ func TestReplay(t *testing.T) {
 }
 
 func TestGolden_Errors(t *testing.T) {
-	_, err := Golden(writeFile(t, "corrupt.jsonl", "{nope\n"))
+	_, err := Golden(writeFile(t, "corrupt.jsonl", "{nope\n"+startedLog))
 	require.ErrorContains(t, err, "line 1")
 
 	_, err = Golden(writeFile(t, "rejected.jsonl", startedLog+
