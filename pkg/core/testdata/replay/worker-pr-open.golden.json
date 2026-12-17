@@ -20,10 +20,11 @@
     {
       "commands": [
         {
-          "id": "finish_run",
-          "type": "finish_run",
+          "id": "check_pull_request/7",
+          "type": "check_pull_request",
           "payload": {
-            "reason": "done"
+            "url": "https://github.com/ksysoev/muster/pull/40",
+            "issue": 7
           }
         }
       ],
@@ -46,6 +47,7 @@
         "name": "muster-7",
         "worktree": "issue-7",
         "phase": "finished",
+        "cleanup": "check_pr",
         "issue": 7
       }
     },

@@ -14,6 +14,12 @@ const (
 	CommandStartWorker CommandType = "start_worker"
 	// CommandFindWorker looks for the session of a worker whose start was cut short. Its payload is FindWorker.
 	CommandFindWorker CommandType = "find_worker"
+	// CommandCheckPullRequest reads the state of a finished worker's pull request. Its payload is CheckPullRequest.
+	CommandCheckPullRequest CommandType = "check_pull_request"
+	// CommandKeepNotes copies a finished worker's notes to where they outlive the worker. Its payload is KeepNotes.
+	CommandKeepNotes CommandType = "keep_notes"
+	// CommandRemoveWorker removes a finished worker's session and worktree. Its payload is RemoveWorker.
+	CommandRemoveWorker CommandType = "remove_worker"
 	// CommandFinishRun ends the run. Its payload is FinishRun.
 	CommandFinishRun CommandType = "finish_run"
 )
@@ -51,6 +57,32 @@ type FindWorker struct {
 	RequestedAt time.Time `json:"requested_at"`
 	// Name is the name of the worker's session.
 	Name string `json:"name"`
+	// Worktree is the name of the worker's git worktree, not its path.
+	Worktree string `json:"worktree"`
+	// Issue is the issue number.
+	Issue int `json:"issue"`
+}
+
+// CheckPullRequest is the payload of CommandCheckPullRequest.
+type CheckPullRequest struct {
+	// URL is the pull request, as the worker reported it.
+	URL string `json:"url"`
+	// Issue is the issue number.
+	Issue int `json:"issue"`
+}
+
+// KeepNotes is the payload of CommandKeepNotes.
+type KeepNotes struct {
+	// ID is the short id of the worker's session.
+	ID string `json:"id"`
+	// Issue is the issue number.
+	Issue int `json:"issue"`
+}
+
+// RemoveWorker is the payload of CommandRemoveWorker.
+type RemoveWorker struct {
+	// ID is the short id of the worker's session.
+	ID string `json:"id"`
 	// Worktree is the name of the worker's git worktree, not its path.
 	Worktree string `json:"worktree"`
 	// Issue is the issue number.

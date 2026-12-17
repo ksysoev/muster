@@ -49,6 +49,20 @@ type Runtime interface {
 	// ObserveWorkers reports on each worker. Workers whose state cannot be read are left out, and then an error is
 	// returned next to the observations that could be made.
 	ObserveWorkers(ctx context.Context, workers []Worker) ([]Observation, error)
+	// KeepNotes copies the notes of a finished worker to a place that outlives the worker and reports what became of
+	// them. It returns an error when the notes are not safe there; the worker must not be removed then. It is safe to
+	// repeat, also once the worker is gone, and never deletes notes of an earlier worker for the same issue.
+	KeepNotes(ctx context.Context, cmd KeepNotes) (NotesKept, error)
+	// RemoveWorker removes the session and the worktree of a finished worker. It returns nil when both are gone, also
+	// when they were before, and an error when either is left. It never discards work that exists only in the worktree.
+	RemoveWorker(ctx context.Context, cmd RemoveWorker) error
+}
+
+// Forge reads pull requests. It reports facts; what follows from them is decided by Reduce.
+type Forge interface {
+	// PullRequestState returns the state of the pull request at url, which is never PullRequestUnknown. It returns an
+	// error when the state cannot be read, also because there is no such pull request.
+	PullRequestState(ctx context.Context, url string) (PullRequestState, error)
 }
 
 // ErrStartUnknown is wrapped by the error of Runtime.StartWorker when a session may or may not have been started.

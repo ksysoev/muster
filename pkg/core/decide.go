@@ -23,16 +23,33 @@ const (
 	ReasonError = "error"
 )
 
-// commands returns what is to be done after an event of type typ led to state s.
-func commands(s *State, typ EventType) ([]Command, error) {
-	switch typ {
+// commands returns what is to be done after event e led to state s.
+func commands(s *State, e *Event) ([]Command, error) {
+	switch e.Type {
 	case EventRunResumed:
-		return findStarting(s)
-	case EventBacklogObserved, EventWorkerStartFailed, EventWorkerObserved, EventWorkerFinished:
+		return resume(s)
+	case EventBacklogObserved, EventWorkerStartFailed, EventWorkerObserved:
 		return decide(s)
+	case EventWorkerFinished, EventPullRequestObserved, EventNotesKept, EventWorkerRemoved, EventWorkerRemoveFailed:
+		return cleanUpNext(s, e)
 	default:
 		return nil, nil
 	}
+}
+
+// resume returns what an earlier process may have left undone: starts that were cut short and cleanups.
+func resume(s *State) ([]Command, error) {
+	starting, err := findStarting(s)
+	if err != nil {
+		return nil, err
+	}
+
+	cleanups, err := cleanUpAll(s)
+	if err != nil {
+		return nil, err
+	}
+
+	return append(starting, cleanups...), nil
 }
 
 // findStarting returns a command for every worker whose start was cut short: to look for its session, never to start
@@ -59,8 +76,8 @@ func findStarting(s *State) ([]Command, error) {
 	return cmds, nil
 }
 
-// decide returns what a run does next: wait for its worker, start one for the first ready issue that has none, or
-// finish. A run brings one worker to its end.
+// decide returns what a run does next: wait for its worker or a cleanup, start a worker for the first ready issue that
+// has none, or finish. A run brings one worker to its end.
 func decide(s *State) ([]Command, error) {
 	if !s.Run.active() {
 		return nil, nil
@@ -73,7 +90,7 @@ func decide(s *State) ([]Command, error) {
 	}
 
 	for issue := range s.Workers {
-		if w := s.Workers[issue]; w.Active() {
+		if w := s.Workers[issue]; w.Active() || w.Cleanup.pending() {
 			return nil, nil
 		}
 	}

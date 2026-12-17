@@ -15,6 +15,7 @@ mockname: "Mock{{.InterfaceName}}"
 packages:
   github.com/ksysoev/muster/pkg/core:
     interfaces:
+      Forge:
       Runtime:
       Tracker:
   github.com/ksysoev/muster/pkg/tracker/github:
@@ -22,6 +23,11 @@ packages:
       Runner:
         config:
           # One expectation matches every call; tests dispatch on the arguments in RunAndReturn.
+          unroll-variadic: false
+  github.com/ksysoev/muster/pkg/forge/github:
+    interfaces:
+      Runner:
+        config:
           unroll-variadic: false
   github.com/ksysoev/muster/pkg/runtime/claude:
     interfaces:

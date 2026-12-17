@@ -1,0 +1,274 @@
+package core
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+)
+
+// CleanupPhase is how far muster is with putting away a worker whose pull request is open: check the pull request,
+// keep the worker's notes, remove the worker. Each step is taken only when the one before it went well.
+type CleanupPhase string
+
+// Cleanup phases. A worker that is not to be cleaned up has the empty phase.
+const (
+	// CleanupCheckPR is a worker whose pull request is to be checked.
+	CleanupCheckPR CleanupPhase = "check_pr"
+	// CleanupKeepNotes is a worker whose notes are to be kept.
+	CleanupKeepNotes CleanupPhase = "keep_notes"
+	// CleanupRemove is a worker that is to be removed. Its notes are safe.
+	CleanupRemove CleanupPhase = "remove"
+	// CleanupDone is a worker that was removed.
+	CleanupDone CleanupPhase = "done"
+	// CleanupFailed is a worker left in place because a step failed. The cleanup starts again when the run is resumed.
+	CleanupFailed CleanupPhase = "failed"
+	// CleanupSkipped is a worker left in place for good because its pull request is not open any more.
+	CleanupSkipped CleanupPhase = "skipped"
+)
+
+// pending reports whether the cleanup has a step to take.
+func (p CleanupPhase) pending() bool {
+	return p == CleanupCheckPR || p == CleanupKeepNotes || p == CleanupRemove
+}
+
+// PullRequestState is the state of a pull request.
+type PullRequestState string
+
+// Pull request states.
+const (
+	PullRequestOpen   PullRequestState = "open"
+	PullRequestClosed PullRequestState = "closed"
+	PullRequestMerged PullRequestState = "merged"
+	// PullRequestUnknown is a pull request that cannot be read, also because there is none.
+	PullRequestUnknown PullRequestState = "unknown"
+)
+
+// PullRequestObserved is the payload of EventPullRequestObserved.
+type PullRequestObserved struct {
+	// URL is the pull request.
+	URL string `json:"url"`
+	// State is the state of the pull request.
+	State PullRequestState `json:"state"`
+	// Reason says why State is PullRequestUnknown.
+	Reason string `json:"reason,omitempty"`
+	// Issue is the issue number.
+	Issue int `json:"issue"`
+}
+
+// NotesOutcome is what became of a worker's notes.
+type NotesOutcome string
+
+// Notes outcomes.
+const (
+	// NotesAlreadyKept is notes that were in their final place already. Nothing was copied.
+	NotesAlreadyKept NotesOutcome = "kept"
+	// NotesCopied is notes that were copied to their final place.
+	NotesCopied NotesOutcome = "copied"
+	// NotesNone is a worker that left no notes.
+	NotesNone NotesOutcome = "none"
+	// NotesFailed is notes that are not safe. The worker must not be removed.
+	NotesFailed NotesOutcome = "failed"
+)
+
+// NotesKept is the payload of EventNotesKept.
+type NotesKept struct {
+	// ID is the short id of the worker's session.
+	ID string `json:"id"`
+	// Outcome is what became of the notes.
+	Outcome NotesOutcome `json:"outcome"`
+	// Dir is where the notes are, set when Outcome is NotesAlreadyKept or NotesCopied.
+	Dir string `json:"dir,omitempty"`
+	// From is where the notes were copied from, set when Outcome is NotesCopied.
+	From string `json:"from,omitempty"`
+	// Reason says why Outcome is NotesFailed.
+	Reason string `json:"reason,omitempty"`
+	// Issue is the issue number.
+	Issue int `json:"issue"`
+}
+
+// WorkerRemoved is the payload of EventWorkerRemoved.
+type WorkerRemoved struct {
+	// ID is the short id of the worker's session.
+	ID string `json:"id"`
+	// Issue is the issue number.
+	Issue int `json:"issue"`
+}
+
+// WorkerRemoveFailed is the payload of EventWorkerRemoveFailed.
+type WorkerRemoveFailed struct {
+	// ID is the short id of the worker's session.
+	ID string `json:"id"`
+	// Reason is the runtime's message.
+	Reason string `json:"reason"`
+	// Issue is the issue number.
+	Issue int `json:"issue"`
+}
+
+// startCleanup makes the pull request check the next step of w when w is to be cleaned up under cfg. While pull
+// requests are merged, a worker may still be needed to fix its own, so it is only cleaned up without merging.
+// A cleanup that came to its end is left alone.
+func (w *Worker) startCleanup(cfg *RunConfig) {
+	switch {
+	case w.Cleanup == CleanupDone || w.Cleanup == CleanupSkipped:
+	case cfg.NoMerge && w.Result != nil && w.Result.Status == ResultPROpen:
+		w.Cleanup = CleanupCheckPR
+	default:
+		w.Cleanup = ""
+	}
+}
+
+// applyPullRequestObserved records whether the pull request of a worker that is cleaned up is open.
+func applyPullRequestObserved(s *State, e *Event) error {
+	var p PullRequestObserved
+	if err := decodePayload(e, &p); err != nil {
+		return err
+	}
+
+	w, err := cleaningWorker(s, e, p.Issue, CleanupCheckPR)
+	if err != nil {
+		return err
+	}
+
+	switch p.State {
+	case PullRequestOpen:
+		w.Cleanup = CleanupKeepNotes
+	case PullRequestClosed, PullRequestMerged:
+		w.Cleanup = CleanupSkipped
+	case PullRequestUnknown:
+		w.Cleanup = CleanupFailed
+	default:
+		return invalidEvent(e, fmt.Sprintf("unknown state %q", p.State))
+	}
+
+	s.setWorker(&w)
+
+	return nil
+}
+
+// applyNotesKept records what became of the notes of a worker.
+func applyNotesKept(s *State, e *Event) error {
+	var p NotesKept
+	if err := decodePayload(e, &p); err != nil {
+		return err
+	}
+
+	w, err := cleaningWorker(s, e, p.Issue, CleanupKeepNotes)
+	if err != nil {
+		return err
+	}
+
+	if w.ID != p.ID {
+		return invalidEvent(e, fmt.Sprintf("the worker of issue #%d is not %q", p.Issue, p.ID))
+	}
+
+	switch p.Outcome {
+	case NotesAlreadyKept, NotesCopied, NotesNone:
+		w.Cleanup = CleanupRemove
+	case NotesFailed:
+		w.Cleanup = CleanupFailed
+	default:
+		return invalidEvent(e, fmt.Sprintf("unknown outcome %q", p.Outcome))
+	}
+
+	s.setWorker(&w)
+
+	return nil
+}
+
+// applyWorkerRemoval records that a worker was removed, or that it could not be, and sets its cleanup to phase.
+func applyWorkerRemoval(s *State, e *Event, phase CleanupPhase) error {
+	// Both payloads have these fields.
+	var p WorkerRemoved
+	if err := decodePayload(e, &p); err != nil {
+		return err
+	}
+
+	w, err := cleaningWorker(s, e, p.Issue, CleanupRemove)
+	if err != nil {
+		return err
+	}
+
+	if w.ID != p.ID {
+		return invalidEvent(e, fmt.Sprintf("the worker of issue #%d is not %q", p.Issue, p.ID))
+	}
+
+	w.Cleanup = phase
+	s.setWorker(&w)
+
+	return nil
+}
+
+// cleaningWorker returns the worker of issue, whose cleanup must be in phase.
+func cleaningWorker(s *State, e *Event, issue int, phase CleanupPhase) (Worker, error) {
+	w, ok := s.Workers[issue]
+	if !ok || w.Cleanup != phase {
+		return Worker{}, invalidEvent(e, fmt.Sprintf("the cleanup of issue #%d is not in phase %q", issue, phase))
+	}
+
+	return w, nil
+}
+
+// cleanUpAll returns the next cleanup step of every worker that has one.
+func cleanUpAll(s *State) ([]Command, error) {
+	var cmds []Command
+
+	for _, issue := range slices.Sorted(maps.Keys(s.Workers)) {
+		next, err := cleanUp(s, issue)
+		if err != nil {
+			return nil, err
+		}
+
+		cmds = append(cmds, next...)
+	}
+
+	return cmds, nil
+}
+
+// cleanUpNext returns the next cleanup step of the worker that event e is about, or what the run does next when that
+// worker has none. Only its own step is returned: those of other workers were asked for already.
+func cleanUpNext(s *State, e *Event) ([]Command, error) {
+	var p struct {
+		Issue int `json:"issue"`
+	}
+
+	if err := json.Unmarshal(e.Payload, &p); err != nil {
+		return nil, fmt.Errorf("failed to decode %s: %w", e.Type, err)
+	}
+
+	if cmds, err := cleanUp(s, p.Issue); err != nil || len(cmds) > 0 {
+		return cmds, err
+	}
+
+	return decide(s)
+}
+
+// cleanUp returns the next cleanup step of the worker of issue, if it has one.
+func cleanUp(s *State, issue int) ([]Command, error) {
+	w := s.Workers[issue]
+	if !s.Run.active() || !w.Cleanup.pending() {
+		return nil, nil
+	}
+
+	var (
+		payload any
+		typ     CommandType
+	)
+
+	switch w.Cleanup {
+	case CleanupCheckPR:
+		typ, payload = CommandCheckPullRequest, CheckPullRequest{Issue: issue, URL: w.Result.PRURL}
+	case CleanupKeepNotes:
+		typ, payload = CommandKeepNotes, KeepNotes{Issue: issue, ID: w.ID}
+	default:
+		typ, payload = CommandRemoveWorker, RemoveWorker{Issue: issue, ID: w.ID, Worktree: w.Worktree}
+	}
+
+	cmd, err := newCommand(string(typ)+"/"+strconv.Itoa(issue), typ, payload)
+	if err != nil {
+		return nil, err
+	}
+
+	return []Command{cmd}, nil
+}

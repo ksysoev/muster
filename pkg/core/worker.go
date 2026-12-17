@@ -177,6 +177,8 @@ type Worker struct {
 	BlockedOn BlockedOn `json:"blocked_on,omitempty"`
 	// EndState is set when Phase is PhaseEnded.
 	EndState EndState `json:"end_state,omitempty"`
+	// Cleanup is how far the cleanup of a worker with an open pull request is, empty when there is none.
+	Cleanup CleanupPhase `json:"cleanup,omitempty"`
 	// StartFailure is set when Phase is PhaseStartFailed.
 	StartFailure StartFailure `json:"start_failure,omitempty"`
 	// Reason says why the worker did not start.
@@ -397,6 +399,7 @@ func applyWorkerFinished(s *State, e *Event) error {
 	w.BlockedOn = ""
 	w.AskedAt = time.Time{}
 	w.Result = &p
+	w.startCleanup(&s.Run.Config)
 	s.setWorker(&w)
 	s.Run.Settled = true
 
