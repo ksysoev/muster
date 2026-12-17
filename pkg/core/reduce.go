@@ -14,8 +14,8 @@ var ErrInvalidEvent = errors.New("invalid event")
 // Reduce applies event e to state s and returns the new state and the commands to execute.
 // It is pure: it does no I/O, reads no clock, uses no randomness and does not modify s.
 // It returns an error wrapping ErrInvalidEvent when the event has an unknown type or a payload that cannot be
-// decoded, or does not fit the state, such as a second run_started, a run_finished before the run started or a
-// backlog_observed naming an issue no task_observed event recorded.
+// decoded, or does not fit the state, such as a second run_started, a run_finished before the run started, a
+// backlog_observed naming an issue no task_observed event recorded or a second worker for an issue.
 // On error the returned state is s.
 //
 //nolint:gocritic // s and e are taken by value so that Reduce cannot change the caller's state or event
@@ -28,12 +28,24 @@ func Reduce(s State, e Event) (State, []Command, error) {
 	switch e.Type {
 	case EventRunStarted:
 		err = applyRunStarted(&next.Run, &e)
+	case EventRunResumed:
+		err = applyRunResumed(&next, &e)
 	case EventRunFinished:
 		err = applyRunFinished(&next.Run, &e)
 	case EventTaskObserved:
 		err = applyTaskObserved(&next.Backlog, &e)
 	case EventBacklogObserved:
 		err = applyBacklogObserved(&next.Backlog, &e)
+	case EventWorkerStarting:
+		err = applyWorkerStarting(&next, &e)
+	case EventWorkerStarted:
+		err = applyWorkerStarted(&next, &e)
+	case EventWorkerStartFailed:
+		err = applyWorkerStartFailed(&next, &e)
+	case EventWorkerObserved:
+		err = applyWorkerObserved(&next, &e)
+	case EventWorkerFinished:
+		err = applyWorkerFinished(&next, &e)
 	default:
 		err = invalidEvent(&e, fmt.Sprintf("unknown event type %q", e.Type))
 	}
@@ -42,7 +54,12 @@ func Reduce(s State, e Event) (State, []Command, error) {
 		return s, nil, err
 	}
 
-	return next, nil, nil
+	cmds, err := commands(&next, e.Type)
+	if err != nil {
+		return s, nil, err
+	}
+
+	return next, cmds, nil
 }
 
 // applyRunStarted records the start of the run and its configuration in run.
@@ -59,6 +76,26 @@ func applyRunStarted(run *Run, e *Event) error {
 	run.Started = true
 	run.StartedAt = e.Time
 	run.Config = p.Config
+
+	return nil
+}
+
+// applyRunResumed continues the run with a new configuration. The backlog is forgotten, so that nothing is decided on
+// facts from before the pause, and so are workers that never got a session: their issues may be tried again.
+func applyRunResumed(s *State, e *Event) error {
+	if !s.Run.Started {
+		return invalidEvent(e, "run not started")
+	}
+
+	var p RunResumed
+	if err := decodePayload(e, &p); err != nil {
+		return err
+	}
+
+	s.Run = Run{Started: true, StartedAt: s.Run.StartedAt, Config: p.Config}
+	s.Backlog = Backlog{}
+	s.Workers = maps.Clone(s.Workers)
+	maps.DeleteFunc(s.Workers, func(_ int, w Worker) bool { return w.Phase == PhaseStartFailed })
 
 	return nil
 }

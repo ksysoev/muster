@@ -547,3 +547,67 @@ func TestTracker_ReadBacklog_StopsOnMissingCursor(t *testing.T) {
 	require.ErrorIs(t, err, ErrGraphQL)
 	assert.ErrorContains(t, err, "next page has no new cursor")
 }
+
+func TestTracker_CheckAuth(t *testing.T) {
+	args := []string{"auth", "status", "--hostname", "github.com"}
+	user := []string{"api", "user", "--jq", ".login"}
+	statusErr := newCommandError(args, 1, "The token in keyring is invalid.")
+
+	tests := []struct {
+		runErr   error
+		userErr  error
+		wantErr  error
+		name     string
+		text     string
+		not      string
+		askUser  bool
+		wantFail bool
+	}{
+		{name: "logged in"},
+		{name: "another account is broken", runErr: statusErr, askUser: true},
+		{
+			name: "logged out", runErr: statusErr, askUser: true, wantFail: true,
+			userErr: newCommandError(user, ghExitAuth, "To get started with GitHub CLI, please run: gh auth login"),
+			wantErr: ErrNotLoggedIn, text: "run gh auth login",
+		},
+		{
+			name: "no network", runErr: statusErr, askUser: true, wantFail: true,
+			userErr: newCommandError(user, 1, "error connecting to api.github.com"),
+			text:    "error connecting to api.github.com", not: "not logged in",
+		},
+		{name: "not installed", runErr: ErrGHNotFound, wantFail: true, wantErr: ErrGHNotFound, text: "https://cli.github.com"},
+		{
+			name: "no answer", runErr: context.DeadlineExceeded, wantFail: true,
+			wantErr: context.DeadlineExceeded, text: "GitHub login",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gh := NewMockRunner(t)
+			gh.EXPECT().Run(mock.Anything, args).Return(nil, tt.runErr).Once()
+
+			if tt.askUser {
+				gh.EXPECT().Run(mock.Anything, user).Return([]byte("me\n"), tt.userErr).Once()
+			}
+
+			err := New(gh).CheckAuth(t.Context())
+
+			if !tt.wantFail {
+				require.NoError(t, err)
+
+				return
+			}
+
+			require.ErrorContains(t, err, tt.text)
+
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+			}
+
+			if tt.not != "" {
+				assert.NotContains(t, err.Error(), tt.not)
+			}
+		})
+	}
+}

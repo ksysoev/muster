@@ -1,0 +1,214 @@
+package claude
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ksysoev/muster/pkg/core"
+)
+
+// Errors wrapped by the errors StartWorker returns.
+var (
+	// ErrNotTrusted means Claude Code was never told to trust the checkout.
+	ErrNotTrusted = errors.New("workspace not trusted")
+	// ErrNoSession means claude reported success but no session was found.
+	ErrNoSession = errors.New("no session found after claude --bg")
+)
+
+const (
+	// startTimeout limits the launch of a worker, which includes making its worktree.
+	startTimeout = 2 * time.Minute
+	// launchGrace is how long a session may take to show up after a launch that gave no clear answer.
+	launchGrace = 30 * time.Second
+	// startSlack allows for the times of claude and of muster's log being rounded differently.
+	startSlack = time.Second
+)
+
+// backgroundedPattern matches the line claude --bg prints: "backgrounded · <id> · <name>".
+var backgroundedPattern = regexp.MustCompile(`backgrounded · ([A-Za-z0-9_-]+)`)
+
+// StartWorker starts a background session that runs /implement-issue on the issue of cmd, in a new worktree, and
+// returns it. If claude fails or prints no session id, the session is looked for before giving up: for a while when it
+// may still show up, once when claude refused clearly.
+//
+// It returns a *core.WorktreeExistsError when the worktree is there before the launch, and errors wrapping ErrNotFound
+// and ErrNotTrusted when claude is not installed or does not trust the checkout. It returns an error wrapping
+// core.ErrStartUnknown when the sessions cannot be listed or when claude made the worktree but no session is found.
+//
+//nolint:gocritic // hugeParam: the signature is core.Runtime's
+func (r *Runtime) StartWorker(ctx context.Context, cmd core.StartWorker) (core.WorkerRef, error) {
+	path := r.worktreePath(cmd.Worktree)
+
+	if _, err := os.Lstat(path); err == nil {
+		return core.WorkerRef{}, core.NewWorktreeExistsError(path)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return core.WorkerRef{}, fmt.Errorf("failed to check the worktree: %w", err)
+	}
+
+	find := core.FindWorker{Issue: cmd.Issue, Name: cmd.Name, Worktree: cmd.Worktree, RequestedAt: r.now()}
+
+	out, err := r.launch(ctx, &cmd)
+	text := string(out.Stdout) + "\n" + string(out.Stderr)
+
+	if m := backgroundedPattern.FindStringSubmatch(text); err == nil && m != nil {
+		return core.WorkerRef{ID: m[1]}, nil
+	}
+
+	if errors.Is(err, ErrNotFound) {
+		return core.WorkerRef{}, err
+	}
+
+	if strings.Contains(text, "Workspace not trusted") {
+		return core.WorkerRef{}, fmt.Errorf("%w: run `claude` in %s once and accept the trust prompt", ErrNotTrusted, r.dir)
+	}
+
+	until := r.now()
+
+	var refused *CommandError
+	if !errors.As(err, &refused) || !isGone(path) {
+		until = until.Add(launchGrace)
+	}
+
+	if err == nil {
+		err = fmt.Errorf("%w: %s", ErrNoSession, strings.TrimSpace(text))
+	}
+
+	ref, ok, ferr := r.awaitSession(ctx, &find, until)
+
+	switch {
+	case ferr != nil:
+		return core.WorkerRef{}, fmt.Errorf("%w: %w: %w", core.ErrStartUnknown, err, ferr)
+	case ok:
+		return ref, nil
+	case !isGone(path):
+		return core.WorkerRef{}, fmt.Errorf("%w: worktree %s was made: %w", core.ErrStartUnknown, path, err)
+	default:
+		return core.WorkerRef{}, err
+	}
+}
+
+// isGone reports whether there is surely nothing at path.
+func isGone(path string) bool {
+	_, err := os.Lstat(path)
+
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// launch runs claude --bg for cmd.
+func (r *Runtime) launch(ctx context.Context, cmd *core.StartWorker) (Output, error) {
+	ctx, cancel := context.WithTimeout(ctx, startTimeout)
+	defer cancel()
+
+	return r.runner.Run(ctx, r.dir,
+		"--bg", "--worktree", cmd.Worktree, "--name", cmd.Name, "--permission-mode", cmd.PermissionMode,
+		"--append-system-prompt", workerNote(cmd.Issue), workerPrompt(cmd))
+}
+
+// workerPrompt returns the prompt of the worker: the skill, the issue and the review rounds when they are set.
+func workerPrompt(cmd *core.StartWorker) string {
+	prompt := "/implement-issue https://github.com/" + cmd.Repo + "/issues/" + strconv.Itoa(cmd.Issue)
+	if cmd.Rounds != nil {
+		prompt += " " + strconv.Itoa(*cmd.Rounds)
+	}
+
+	return prompt
+}
+
+// workerNote returns what a worker is told about working under muster. The question line and the place of the notes
+// are what ObserveWorkers looks for.
+func workerNote(issue int) string {
+	return "You are a worker in a muster run. muster watches this session and tells the user when you need them. " +
+		"When you need input from the user, don't use the AskUserQuestion tool: write the question as your final message, " +
+		"starting with the line QUESTION: (then what you need decided, the options, your recommendation first), " +
+		"and end your turn. The answer arrives as a new message; take it as the user's answer and continue. " +
+		"Permission prompts are handled by the user as usual. " +
+		"Keep your /implement-issue notes (NOTES) in $CLAUDE_JOB_DIR/tmp/implement-issue/" + strconv.Itoa(issue) +
+		", written as its absolute path: muster reads brief.md, plan.md, log.md and result.md there."
+}
+
+// FindWorker looks for the session of a start that was cut short. The claude of a muster that was killed may still be
+// starting it, so it keeps looking until a launch begun at cmd.RequestedAt would have timed out. It looks at least once.
+func (r *Runtime) FindWorker(ctx context.Context, cmd core.FindWorker) (core.WorkerRef, bool, error) {
+	until := cmd.RequestedAt.Add(startTimeout)
+
+	// A clock that was set back must not make the wait any longer.
+	if limit := r.now().Add(startTimeout); until.After(limit) {
+		until = limit
+	}
+
+	return r.awaitSession(ctx, &cmd, until)
+}
+
+// awaitSession looks for the session of cmd until it shows up or the time until has passed.
+func (r *Runtime) awaitSession(ctx context.Context, cmd *core.FindWorker, until time.Time) (core.WorkerRef, bool, error) {
+	for {
+		ref, ok, err := r.findSession(ctx, cmd)
+		if err != nil || ok || !r.now().Before(until) {
+			return ref, ok, err
+		}
+
+		select {
+		case <-ctx.Done():
+			return core.WorkerRef{}, false, ctx.Err()
+		case <-time.After(r.sessionPoll):
+		}
+	}
+}
+
+// findSession returns the newest background session with the name of cmd that was started at or after
+// cmd.RequestedAt in the worker's worktree or, as stopped sessions are listed, in the main checkout.
+func (r *Runtime) findSession(ctx context.Context, cmd *core.FindWorker) (core.WorkerRef, bool, error) {
+	agents, err := r.agents(ctx)
+	if err != nil {
+		return core.WorkerRef{}, false, err
+	}
+
+	dir := resolvePath(r.dir)
+	worktree := filepath.Join(dir, ".claude", "worktrees", cmd.Worktree)
+	since := cmd.RequestedAt.Add(-startSlack).UnixMilli()
+
+	var found *agent
+
+	for i := range agents {
+		a := &agents[i]
+		if a.ID == "" || a.Kind != "background" || a.Name != cmd.Name || a.StartedAt < since {
+			continue
+		}
+
+		if cwd := resolvePath(a.Cwd); cwd != dir && cwd != worktree {
+			continue
+		}
+
+		if found == nil || a.StartedAt > found.StartedAt {
+			found = a
+		}
+	}
+
+	if found == nil {
+		return core.WorkerRef{}, false, nil
+	}
+
+	return core.WorkerRef{ID: found.ID, SessionID: found.SessionID}, true, nil
+}
+
+// resolvePath resolves the symlinks in path. Of a path that is gone, the part that still exists is resolved.
+func resolvePath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path
+	}
+
+	return filepath.Join(resolvePath(parent), filepath.Base(path))
+}

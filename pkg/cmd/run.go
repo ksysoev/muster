@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,6 +16,10 @@ import (
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 
+	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/engine"
+	"github.com/ksysoev/muster/pkg/runtime/claude"
+	"github.com/ksysoev/muster/pkg/store"
 	"github.com/ksysoev/muster/pkg/tracker/github"
 )
 
@@ -51,6 +56,9 @@ var knownKeys = []string{
 	keyMilestone, keyParallel, keyRounds, keyUpdateEvery, keyIdleExit, keyPermissionMode, keyNoMerge, keyNotifyCommand,
 }
 
+// pollInterval is the time between two looks at the workers. It is a variable for tests only.
+var pollInterval = engine.DefaultPollInterval
+
 var repoNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // runConfig is the validated configuration of "muster run".
@@ -72,10 +80,21 @@ type runConfig struct {
 
 // newRunCommand creates the "run" subcommand.
 func newRunCommand(flags *cmdFlags) *cobra.Command {
+	var yes bool
+
 	cmd := &cobra.Command{
 		Use:   "run [owner/repo|URL]",
 		Short: "Work through a repository's backlog",
-		Long: "Work through a repository's backlog.\n\n" +
+		Long: "Work through a repository's backlog: take the first ready issue, start a Claude Code worker on it as a\n" +
+			"background session in its own git worktree, watch it and report the pull request it opens.\n\n" +
+			"Merging and parallel workers are not implemented yet, so --no-merge is required and --parallel must be 1.\n" +
+			"One run brings one worker to its end. Run the command again to go on with the next issue.\n\n" +
+			"Run it in a local clone of the repository. gh must be logged in, and Claude Code must have the\n" +
+			"implement-issue skill. The workers use your Claude subscription; when an API key is configured, which they\n" +
+			"would bill instead, muster asks first (--yes answers for you).\n\n" +
+			"Ctrl-C stops muster only, the workers keep going. Running the same command again picks them up from the\n" +
+			"run's event log. An issue that had a worker is never started again. A worktree left from an earlier run is\n" +
+			"reported and not touched. Permission prompts and questions are yours to answer: claude attach <id>.\n\n" +
 			"The repository is given as owner/repo or a GitHub URL. Without one, the origin remote of the current\n" +
 			"directory is used. A run is identified by its repository and milestone; a milestone given by number is looked\n" +
 			"up on GitHub through gh, so its number and its title name the same run.\n\n" +
@@ -91,14 +110,20 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 				return err
 			}
 
-			cfg, err := loadRunConfig(cmd.Context(), github.New(github.ExecRunner{}), flags.ConfigPath, cmd.Flags(), args)
+			tracker := github.New(github.ExecRunner{})
+
+			cfg, err := loadRunConfig(cmd.Context(), tracker, flags.ConfigPath, cmd.Flags(), args)
 			if err != nil {
+				return err
+			}
+
+			if err := checkImplemented(cfg); err != nil {
 				return err
 			}
 
 			printRunConfig(cmd.OutOrStdout(), cfg)
 
-			return nil
+			return runRun(cmd, tracker, cfg, yes)
 		},
 	}
 
@@ -114,8 +139,125 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 	f.String(flagName(keyPermissionMode), defaultPermissionMode,
 		fmt.Sprintf("permission mode of the workers (%s)", strings.Join(permissionModes, ", ")))
 	f.Bool(flagName(keyNoMerge), false, "do not merge pull requests that pass (default: off, passing pull requests are merged)")
+	f.BoolVarP(&yes, "yes", "y", false, "start without asking when the workers would bill an API key")
 
 	return cmd
+}
+
+// checkImplemented refuses settings that muster does not support yet, rather than doing something else than asked.
+func checkImplemented(cfg *runConfig) error {
+	if !cfg.NoMerge {
+		return errors.New("merging pull requests is not implemented yet: pass --no-merge")
+	}
+
+	if cfg.Parallel > 1 {
+		return errors.New("running several workers at once is not implemented yet: use --parallel 1")
+	}
+
+	return nil
+}
+
+// runRun runs the engine on the event log of the run that cfg names, once everything a run needs is checked.
+func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes bool) (err error) {
+	ctx := cmd.Context()
+
+	dir, err := findCheckout(ctx, cfg.Repo)
+	if err != nil {
+		return err
+	}
+
+	configDir, err := claude.ConfigDir()
+	if err != nil {
+		return err
+	}
+
+	stateHome, err := store.StateHome()
+	if err != nil {
+		return err
+	}
+
+	// The log is opened before the checks, so that a second muster on the same run fails at once.
+	log, err := store.Open(store.RunDir(stateHome, cfg.Repo, cfg.Milestone), systemClock{})
+	if err != nil {
+		return fmt.Errorf("failed to open the run's event log: %w", err)
+	}
+
+	defer func() { err = errors.Join(err, log.Close()) }()
+
+	events, err := log.ReadFrom(ctx, 0)
+	if err != nil {
+		return fmt.Errorf("failed to read the run's event log: %w", err)
+	}
+
+	state, err := replay(events)
+	if err != nil {
+		return fmt.Errorf("failed to replay the run's event log: %w", err)
+	}
+
+	runtime := claude.New(claude.ExecRunner{}, dir, configDir)
+
+	if err := preflight(ctx, tracker, runtime); err != nil {
+		return notStarted(ctx, err)
+	}
+
+	billing := billingCheck{
+		source: runtime, in: cmd.InOrStdin(), out: cmd.ErrOrStderr(), now: systemClock{}.Now(),
+		yes: yes, newRun: !state.Run.Started,
+	}
+	if err := billing.run(ctx); err != nil {
+		return notStarted(ctx, err)
+	}
+
+	report := reporter{w: cmd.OutOrStdout()}
+
+	return engine.New(engine.Config{
+		Store: log, Tracker: tracker, Runtime: runtime, OnEvent: report.event, PollInterval: pollInterval,
+	}).Run(ctx, cfg.core())
+}
+
+// errInterrupted is returned when the user interrupts the checks before a run.
+var errInterrupted = errors.New("interrupted, nothing was started")
+
+// notStarted returns err, or errInterrupted when ctx is canceled: checks that were cut short say nothing then.
+func notStarted(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return errInterrupted
+	}
+
+	return err
+}
+
+// authChecker checks the login to the tracker.
+type authChecker interface {
+	// CheckAuth returns an error that says what to do unless the login works.
+	CheckAuth(ctx context.Context) error
+}
+
+// runtimeChecker checks what the workers need.
+type runtimeChecker interface {
+	// CheckAgents returns an error when workers could not be watched.
+	CheckAgents(ctx context.Context) error
+	// CheckSkill returns an error when the skill the workers run is missing.
+	CheckSkill() error
+}
+
+// preflight runs every check a run needs before anything is started and returns all failures together, so that they
+// can be fixed in one go.
+func preflight(ctx context.Context, auth authChecker, rt runtimeChecker) error {
+	err := errors.Join(rt.CheckAgents(ctx), auth.CheckAuth(ctx), rt.CheckSkill())
+	if err != nil {
+		return fmt.Errorf("startup checks failed, nothing was started:\n%w", err)
+	}
+
+	return nil
+}
+
+// core returns the configuration as it is recorded in the run's log.
+func (c *runConfig) core() core.RunConfig {
+	return core.RunConfig{
+		Rounds: c.Rounds, Repo: c.Repo, Milestone: c.Milestone, PermissionMode: c.PermissionMode,
+		Parallel: c.Parallel, UpdateEvery: c.UpdateEvery, IdleExit: c.IdleExit, NoMerge: c.NoMerge,
+	}
 }
 
 // flagName returns the command-line flag for a setting key.

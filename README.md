@@ -23,6 +23,18 @@ muster plan [owner/repo] [--milestone <title or number>] [--parallel <1-5>]
 `muster plan` reads the open issues of a repository (one milestone, or all open issues) through `gh` and prints the work queue: how many issues have each status, the ready issues in the order muster would start them and how many would run at once with `--parallel`, the blocked issues with their blockers, the issues waiting for you (`needs-triage`, `needs-review`, never started) and the issues left out and why (`has-pr`, `assigned`, `tracking`, `skipped`). It starts nothing and writes nothing. Without a repository it uses the origin remote of the current directory.
 
 ```sh
+muster run --no-merge [owner/repo] [--milestone <title or number>] [--rounds <n>] [--permission-mode <mode>] [--yes]
+```
+
+`muster run`, started in a local clone of the repository, takes the first ready issue and starts a Claude Code worker on it: a background session named `<repo>-<n>` that runs `/implement-issue` in the worktree `.claude/worktrees/issue-<n>`. It watches the worker, says when the worker needs a permission or asks a question (`claude attach <id>` opens the session; muster answers nothing itself) and ends with the pull request, as `#n → <url>`, or with the reason there is none. The pull request stays open and the worktree stays in place.
+
+- Before anything starts, muster checks that `claude agents --json` works, `gh` is logged in and the `implement-issue` skill is installed. It warns when the Claude login expires within two days, and asks first when an API key is configured, which the workers would bill instead of your subscription (`--yes` skips the question).
+- Ctrl-C stops muster only; the worker keeps going. The same command resumes the run from its event log and watches the worker again.
+- One run brings one worker to its end. Run the command again for the next issue. An issue that had a worker is never started again in the same run log, whatever came out of it. A worktree left from an earlier run is reported and not touched, and the next ready issue is taken.
+
+Not there yet: merging pull requests (so `--no-merge` is required), several workers at once (`--parallel` above 1), waiting for new work, notifications and removing finished workers. `muster run --help` describes every option; the settings for what is missing are accepted and have no effect.
+
+```sh
 muster status [owner/repo] [--milestone <title or number>]
 ```
 

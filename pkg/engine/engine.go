@@ -1,0 +1,381 @@
+// Package engine runs the loop of a run: it records what the ports observe, lets core.Reduce decide and executes the
+// commands that come back. It decides nothing itself, and everything it did can be replayed from the event log.
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/observe"
+)
+
+// DefaultPollInterval is the time between two looks at the workers.
+const DefaultPollInterval = 30 * time.Second
+
+// Config holds what an Engine needs.
+type Config struct {
+	// Store is the run's event log. It may hold an earlier part of the run, which is resumed then.
+	Store core.Store
+	// Tracker reads the backlog.
+	Tracker core.Tracker
+	// Runtime starts and observes the workers.
+	Runtime core.Runtime
+	// OnEvent, when set, is called for every event the engine records, with the state after it. It is not called for
+	// the events of earlier processes.
+	OnEvent func(core.Event, *core.State)
+	// PollInterval is the time between two looks at the workers, DefaultPollInterval when zero.
+	PollInterval time.Duration
+}
+
+// Engine executes one run. It is used for a single call of Run.
+type Engine struct {
+	// pending are the commands not executed yet, in order.
+	pending []core.Command
+	// ended holds the issues whose worker the last look found ended.
+	ended map[int]bool
+	cfg   Config
+	state core.State
+	// seq is the sequence number of the last event in state.
+	seq uint64
+	// unreadable is true while the workers cannot be read, so that a lasting failure is logged once.
+	unreadable bool
+}
+
+// New returns an Engine for cfg.
+func New(cfg Config) *Engine {
+	if cfg.PollInterval <= 0 {
+		cfg.PollInterval = DefaultPollInterval
+	}
+
+	return &Engine{cfg: cfg}
+}
+
+// Run starts the run, or resumes it when the log has one, and works until it is finished. It brings one worker to its
+// end; workers of an earlier process that still run are watched, not started again.
+//
+// When ctx is canceled the run is recorded as interrupted and Run returns nil. Workers are never stopped. Run returns
+// an error when a worker was refused by the runtime, or when the log, the backlog or an earlier start cannot be read.
+func (e *Engine) Run(ctx context.Context, cfg core.RunConfig) error { //nolint:gocritic // hugeParam: called once per run
+	if err := e.replay(ctx); err != nil {
+		return err
+	}
+
+	var err error
+	if e.state.Run.Started {
+		err = e.record(ctx, core.EventRunResumed, core.RunResumed{Config: cfg})
+	} else {
+		err = e.record(ctx, core.EventRunStarted, core.RunStarted{Config: cfg})
+	}
+
+	if err != nil {
+		return err
+	}
+
+	err = e.work(ctx, &cfg)
+
+	switch {
+	case err == nil && e.state.Run.Finished:
+		return e.refusal()
+	case ctx.Err() != nil && !e.state.Run.Finished:
+		slog.Debug("Run interrupted", slog.Any("error", err))
+
+		return e.finish(ctx, core.ReasonInterrupted)
+	case err != nil && !e.state.Run.Finished:
+		// Without this the run would look like it is still going.
+		return errors.Join(err, e.finish(ctx, core.ReasonError))
+	default:
+		return err
+	}
+}
+
+// replay rebuilds the state from the log. The commands of the past are not executed again: core asks anew for what is
+// still to be done once the run is resumed.
+func (e *Engine) replay(ctx context.Context) error {
+	events, err := e.cfg.Store.ReadFrom(ctx, 0)
+	if err != nil {
+		return fmt.Errorf("failed to read the run's event log: %w", err)
+	}
+
+	for i := range events {
+		if e.state, _, err = core.Reduce(e.state, events[i]); err != nil {
+			return fmt.Errorf("failed to replay the run's event log: %w", err)
+		}
+
+		e.seq = events[i].Seq
+	}
+
+	return nil
+}
+
+// work executes commands and observes until the run is finished or ctx is canceled.
+func (e *Engine) work(ctx context.Context, cfg *core.RunConfig) error {
+	// A start that was cut short is settled first.
+	if err := e.execute(ctx); err != nil {
+		return err
+	}
+
+	// With a worker to watch no issue is chosen, so its result is not held up by a backlog that cannot be read.
+	if len(e.activeWorkers()) == 0 {
+		if err := observe.Backlog(ctx, e.cfg.Tracker, e.cfg.Store, cfg.Repo, cfg.Milestone); err != nil {
+			return err
+		}
+
+		if err := e.sync(ctx); err != nil {
+			return err
+		}
+
+		if err := e.execute(ctx); err != nil {
+			return err
+		}
+	}
+
+	ticker := time.NewTicker(e.cfg.PollInterval)
+	defer ticker.Stop()
+
+	for !e.state.Run.Finished {
+		if err := e.observeWorkers(ctx); err != nil {
+			return err
+		}
+
+		if err := e.execute(ctx); err != nil || e.state.Run.Finished {
+			return err
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+
+	return nil
+}
+
+// record appends an event and applies it. The event is tried on the current state first, because an event that does
+// not fit would make the log impossible to replay. Recording is not cut short when ctx is canceled.
+func (e *Engine) record(ctx context.Context, typ core.EventType, payload any) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("failed to encode %s: %w", typ, err)
+	}
+
+	event := core.Event{Version: core.SchemaVersion, Seq: e.seq + 1, Type: typ, Payload: raw}
+	if _, _, err := core.Reduce(e.state, event); err != nil {
+		return fmt.Errorf("event not recorded: %w", err)
+	}
+
+	if _, err := e.cfg.Store.Append(context.WithoutCancel(ctx), typ, raw); err != nil {
+		return fmt.Errorf("failed to record %s: %w", typ, err)
+	}
+
+	return e.sync(ctx)
+}
+
+// sync applies the events the store has and the state does not.
+func (e *Engine) sync(ctx context.Context) error {
+	events, err := e.cfg.Store.ReadFrom(context.WithoutCancel(ctx), e.seq+1)
+	if err != nil {
+		return fmt.Errorf("failed to read the run's event log: %w", err)
+	}
+
+	for i := range events {
+		state, cmds, err := core.Reduce(e.state, events[i])
+		if err != nil {
+			return err
+		}
+
+		e.state, e.seq = state, events[i].Seq
+		e.pending = append(e.pending, cmds...)
+
+		if e.cfg.OnEvent != nil {
+			e.cfg.OnEvent(events[i], &e.state)
+		}
+	}
+
+	return nil
+}
+
+// execute runs the pending commands, and those that follow from them, until none is left.
+func (e *Engine) execute(ctx context.Context) error {
+	for len(e.pending) > 0 {
+		cmd := e.pending[0]
+		e.pending = e.pending[1:]
+
+		var err error
+
+		switch cmd.Type {
+		case core.CommandStartWorker:
+			err = e.startWorker(ctx, &cmd)
+		case core.CommandFindWorker:
+			err = e.findWorker(ctx, &cmd)
+		case core.CommandFinishRun:
+			var p core.FinishRun
+			if err = decode(&cmd, &p); err == nil {
+				err = e.finish(ctx, p.Reason)
+			}
+		default:
+			err = fmt.Errorf("unknown command type %q", cmd.Type)
+		}
+
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// startWorker starts a worker and records how that went. Once the start is recorded, canceling ctx does not stop it,
+// so that no session is left without its id in the log.
+func (e *Engine) startWorker(ctx context.Context, cmd *core.Command) error {
+	var p core.StartWorker
+	if err := decode(cmd, &p); err != nil {
+		return err
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	err := e.record(ctx, core.EventWorkerStarting, core.WorkerStarting{Issue: p.Issue, Name: p.Name, Worktree: p.Worktree})
+	if err != nil {
+		return err
+	}
+
+	ref, err := e.cfg.Runtime.StartWorker(context.WithoutCancel(ctx), p)
+	if err == nil {
+		return e.recordStarted(ctx, p.Issue, ref)
+	}
+
+	// Nothing is recorded, so the worker stays starting and the next run looks for its session.
+	if errors.Is(err, core.ErrStartUnknown) {
+		return fmt.Errorf("failed to start a worker for issue #%d, run again to look for it: %w", p.Issue, err)
+	}
+
+	failure := core.WorkerStartFailed{Issue: p.Issue, Kind: core.StartFailedRefused, Reason: err.Error()}
+
+	var exists *core.WorktreeExistsError
+	if errors.As(err, &exists) {
+		failure.Kind, failure.Reason = core.StartFailedWorktreeExists, exists.Error()
+	}
+
+	return e.record(ctx, core.EventWorkerStartFailed, failure)
+}
+
+// findWorker looks for the session of a worker whose start was cut short and records whether there is one. When that
+// is not known, or ctx is canceled, nothing is recorded: the worker stays starting and the next run looks again.
+func (e *Engine) findWorker(ctx context.Context, cmd *core.Command) error {
+	var p core.FindWorker
+	if err := decode(cmd, &p); err != nil {
+		return err
+	}
+
+	ref, ok, err := e.cfg.Runtime.FindWorker(ctx, p)
+	if err != nil {
+		return fmt.Errorf("failed to find out whether the worker for issue #%d was started: %w", p.Issue, err)
+	}
+
+	if ok {
+		return e.recordStarted(ctx, p.Issue, ref)
+	}
+
+	return e.record(ctx, core.EventWorkerStartFailed, core.WorkerStartFailed{
+		Issue: p.Issue, Kind: core.StartFailedNoSession, Reason: "the start was cut short and left no session",
+	})
+}
+
+// recordStarted records the session ref of the worker for issue.
+func (e *Engine) recordStarted(ctx context.Context, issue int, ref core.WorkerRef) error {
+	return e.record(ctx, core.EventWorkerStarted, core.WorkerStarted{Issue: issue, ID: ref.ID, SessionID: ref.SessionID})
+}
+
+// finish records the end of the run.
+func (e *Engine) finish(ctx context.Context, reason string) error {
+	return e.record(ctx, core.EventRunFinished, core.RunFinished{Reason: reason})
+}
+
+// observeWorkers looks at the active workers once and records what changed. Workers that cannot be read are left as
+// they are; the next look may work.
+//
+// An end is recorded only when two looks in a row find it: a session can be missing from the list right after its start
+// or while Claude's daemon restarts, and an issue whose worker ended is never started again.
+func (e *Engine) observeWorkers(ctx context.Context) error {
+	observations, err := e.cfg.Runtime.ObserveWorkers(ctx, e.activeWorkers())
+
+	if err != nil && !e.unreadable && ctx.Err() == nil {
+		slog.Warn("Failed to read the workers, trying again", slog.Any("error", err))
+	}
+
+	e.unreadable = err != nil
+
+	endedBefore := e.ended
+	e.ended = make(map[int]bool)
+
+	for i := range observations {
+		o := &observations[i]
+
+		if o.Finished != nil {
+			if err := e.record(ctx, core.EventWorkerFinished, o.Finished); err != nil {
+				return err
+			}
+
+			continue
+		}
+
+		if w := e.state.Workers[o.Observed.Issue]; !w.Changed(&o.Observed) {
+			continue
+		}
+
+		if o.Observed.State == core.WorkerEnded && !endedBefore[o.Observed.Issue] {
+			e.ended[o.Observed.Issue] = true
+
+			continue
+		}
+
+		if err := e.record(ctx, core.EventWorkerObserved, &o.Observed); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// activeWorkers returns the workers that have not reached their end, by issue number.
+func (e *Engine) activeWorkers() []core.Worker {
+	var active []core.Worker
+
+	for _, issue := range slices.Sorted(maps.Keys(e.state.Workers)) {
+		if w := e.state.Workers[issue]; w.Active() {
+			active = append(active, w)
+		}
+	}
+
+	return active
+}
+
+// refusal returns an error when the run ended because the runtime refused to start a worker, otherwise nil.
+func (e *Engine) refusal() error {
+	for issue := range e.state.Workers {
+		if w := e.state.Workers[issue]; w.StartFailure == core.StartFailedRefused {
+			return fmt.Errorf("failed to start a worker for issue #%d: %s", issue, w.Reason)
+		}
+	}
+
+	return nil
+}
+
+// decode decodes the payload of cmd into v.
+func decode(cmd *core.Command, v any) error {
+	if err := json.Unmarshal(cmd.Payload, v); err != nil {
+		return fmt.Errorf("failed to decode command %s: %w", cmd.ID, err)
+	}
+
+	return nil
+}

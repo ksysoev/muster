@@ -1,0 +1,424 @@
+package core
+
+import (
+	"fmt"
+	"maps"
+	"time"
+)
+
+// WorkerPhase is where a worker is in its life.
+type WorkerPhase string
+
+// Worker phases.
+const (
+	// PhaseStarting is a worker the runtime was asked to start; whether its session exists is not known yet.
+	PhaseStarting WorkerPhase = "starting"
+	// PhaseStarted is a worker with a session that was not observed yet.
+	PhaseStarted WorkerPhase = "started"
+	// PhaseWorking is a worker that is working.
+	PhaseWorking WorkerPhase = "working"
+	// PhaseIdle is a worker whose turn ended with no question and no result. It may wait for a background job.
+	PhaseIdle WorkerPhase = "idle"
+	// PhaseBlocked is a worker that waits for the user.
+	PhaseBlocked WorkerPhase = "blocked"
+	// PhaseEnded is a worker whose session is over without a result.
+	PhaseEnded WorkerPhase = "ended"
+	// PhaseFinished is a worker that reported a result.
+	PhaseFinished WorkerPhase = "finished"
+	// PhaseStartFailed is a worker that never got a session.
+	PhaseStartFailed WorkerPhase = "start_failed"
+)
+
+// WorkerState is the state of a worker as observed by the runtime.
+type WorkerState string
+
+// Worker states. See the worker phases of the same name.
+const (
+	WorkerWorking WorkerState = "working"
+	WorkerIdle    WorkerState = "idle"
+	WorkerBlocked WorkerState = "blocked"
+	WorkerEnded   WorkerState = "ended"
+)
+
+// BlockedOn is what a blocked worker waits for.
+type BlockedOn string
+
+// What a blocked worker can wait for.
+const (
+	// BlockedOnPermission is a permission prompt. Only the user answers it.
+	BlockedOnPermission BlockedOn = "permission"
+	// BlockedOnQuestion is a question in plain text that ended the worker's turn.
+	BlockedOnQuestion BlockedOn = "question"
+	// BlockedOnDialog is any other dialog in the worker's session.
+	BlockedOnDialog BlockedOn = "dialog"
+)
+
+// EndState is how a worker's session ended.
+type EndState string
+
+// End states.
+const (
+	// EndStopped is a session that was stopped.
+	EndStopped EndState = "stopped"
+	// EndFailed is a session that failed.
+	EndFailed EndState = "failed"
+	// EndGone is a session the runtime does not know any more.
+	EndGone EndState = "gone"
+)
+
+// ResultStatus is the outcome a worker reported.
+type ResultStatus string
+
+// Result statuses.
+const (
+	// ResultPROpen is a worker that opened a pull request.
+	ResultPROpen ResultStatus = "pr_open"
+	// ResultStopped is a worker that gave up on purpose, for example because the issue needs a decision.
+	ResultStopped ResultStatus = "stopped"
+	// ResultFailed is a worker that failed, or whose result cannot be read.
+	ResultFailed ResultStatus = "failed"
+)
+
+// StartFailure is why a worker got no session.
+type StartFailure string
+
+// Start failures.
+const (
+	// StartFailedWorktreeExists is a worktree left from an earlier run. It concerns this issue only.
+	StartFailedWorktreeExists StartFailure = "worktree_exists"
+	// StartFailedRefused is any other failure. It would hit the next issue as well, so it ends the run.
+	StartFailedRefused StartFailure = "refused"
+	// StartFailedNoSession is a start that was cut short and left no session. The worker is forgotten, so that the
+	// issue is started again if it is still next once the backlog is read.
+	StartFailedNoSession StartFailure = "no_session"
+)
+
+// WorkerStarting is the payload of EventWorkerStarting.
+type WorkerStarting struct {
+	// Name is the name of the worker's session.
+	Name string `json:"name"`
+	// Worktree is the name of the worker's git worktree, not its path.
+	Worktree string `json:"worktree"`
+	// Issue is the issue number.
+	Issue int `json:"issue"`
+}
+
+// WorkerStarted is the payload of EventWorkerStarted.
+type WorkerStarted struct {
+	// ID is the short id of the worker's session.
+	ID string `json:"id"`
+	// SessionID is the full session id, or empty when it is not known.
+	SessionID string `json:"session_id,omitempty"`
+	// Issue is the issue number.
+	Issue int `json:"issue"`
+}
+
+// WorkerStartFailed is the payload of EventWorkerStartFailed.
+type WorkerStartFailed struct {
+	// Kind decides whether the run goes on with the next issue.
+	Kind StartFailure `json:"kind"`
+	// Reason is the runtime's message.
+	Reason string `json:"reason"`
+	// Issue is the issue number.
+	Issue int `json:"issue"`
+}
+
+// WorkerObserved is the payload of EventWorkerObserved.
+type WorkerObserved struct {
+	// AskedAt is when a blocked worker wrote its last message, zero when unknown. It tells one question from the next.
+	AskedAt time.Time `json:"asked_at,omitzero"`
+	// ID is the short id of the worker's session.
+	ID string `json:"id"`
+	// State is the worker's state.
+	State WorkerState `json:"state"`
+	// BlockedOn is set if and only if State is WorkerBlocked.
+	BlockedOn BlockedOn `json:"blocked_on,omitempty"`
+	// EndState is set if and only if State is WorkerEnded.
+	EndState EndState `json:"end_state,omitempty"`
+	// Issue is the issue number.
+	Issue int `json:"issue"`
+}
+
+// WorkerFinished is the payload of EventWorkerFinished.
+type WorkerFinished struct {
+	// ID is the short id of the worker's session.
+	ID string `json:"id"`
+	// Status is the outcome.
+	Status ResultStatus `json:"status"`
+	// PRURL is the pull request, set when Status is ResultPROpen.
+	PRURL string `json:"pr_url,omitempty"`
+	// CI is the state of the pull request's checks as the worker reported it, such as "green". It may be empty.
+	CI string `json:"ci,omitempty"`
+	// Reason is the worker's reason when it stopped or failed.
+	Reason string `json:"reason,omitempty"`
+	// Issue is the issue number.
+	Issue int `json:"issue"`
+}
+
+// Worker is one worker of a run as far as the log tells.
+type Worker struct {
+	// RequestedAt is the time of the worker_starting event.
+	RequestedAt time.Time `json:"requested_at,omitzero"`
+	// StartedAt is the time of the worker_started event, zero before it.
+	StartedAt time.Time `json:"started_at,omitzero"`
+	// AskedAt is when a blocked worker wrote its last message, zero when unknown or not blocked.
+	AskedAt time.Time `json:"asked_at,omitzero"`
+	// Result is the reported result, or nil.
+	Result *WorkerFinished `json:"result,omitempty"`
+	// ID is the short id of the worker's session, empty until it is known.
+	ID string `json:"id,omitempty"`
+	// Name is the name of the worker's session.
+	Name string `json:"name"`
+	// Worktree is the name of the worker's git worktree, not its path.
+	Worktree string `json:"worktree"`
+	// Phase is where the worker is in its life.
+	Phase WorkerPhase `json:"phase"`
+	// BlockedOn is set while Phase is PhaseBlocked.
+	BlockedOn BlockedOn `json:"blocked_on,omitempty"`
+	// EndState is set when Phase is PhaseEnded.
+	EndState EndState `json:"end_state,omitempty"`
+	// StartFailure is set when Phase is PhaseStartFailed.
+	StartFailure StartFailure `json:"start_failure,omitempty"`
+	// Reason says why the worker did not start.
+	Reason string `json:"reason,omitempty"`
+	// Issue is the issue number.
+	Issue int `json:"issue"`
+}
+
+// Active reports whether the worker takes up a slot: it is being started or has not reached its end.
+func (w *Worker) Active() bool {
+	switch w.Phase {
+	case PhaseStarting, PhaseStarted, PhaseWorking, PhaseIdle, PhaseBlocked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Changed reports whether o tells something new about the worker, so that it is worth an event. Another question, or
+// another prompt of the same kind, is new as well.
+func (w *Worker) Changed(o *WorkerObserved) bool {
+	if phaseOf(o.State) != w.Phase || o.BlockedOn != w.BlockedOn {
+		return true
+	}
+
+	return o.State == WorkerBlocked && !o.AskedAt.IsZero() && !o.AskedAt.Equal(w.AskedAt)
+}
+
+// phaseOf returns the phase of a worker observed in state s, or "" when s is not a known state.
+func phaseOf(s WorkerState) WorkerPhase {
+	switch s {
+	case WorkerWorking:
+		return PhaseWorking
+	case WorkerIdle:
+		return PhaseIdle
+	case WorkerBlocked:
+		return PhaseBlocked
+	case WorkerEnded:
+		return PhaseEnded
+	default:
+		return ""
+	}
+}
+
+// setWorker stores w in a copy of the map, so that states made earlier keep theirs.
+func (s *State) setWorker(w *Worker) {
+	workers := maps.Clone(s.Workers)
+	if workers == nil {
+		workers = make(map[int]Worker)
+	}
+
+	workers[w.Issue] = *w
+	s.Workers = workers
+}
+
+// applyWorkerStarting records that a worker for an issue is about to be started.
+func applyWorkerStarting(s *State, e *Event) error {
+	if !s.Run.active() {
+		return invalidEvent(e, "run not active")
+	}
+
+	var p WorkerStarting
+	if err := decodePayload(e, &p); err != nil {
+		return err
+	}
+
+	if p.Issue <= 0 {
+		return invalidEvent(e, fmt.Sprintf("invalid issue number %d", p.Issue))
+	}
+
+	if _, ok := s.Workers[p.Issue]; ok {
+		return invalidEvent(e, fmt.Sprintf("issue #%d already has a worker", p.Issue))
+	}
+
+	s.setWorker(&Worker{
+		Issue: p.Issue, Name: p.Name, Worktree: p.Worktree, Phase: PhaseStarting, RequestedAt: e.Time,
+	})
+
+	return nil
+}
+
+// applyWorkerStarted records the session of a worker that was being started.
+func applyWorkerStarted(s *State, e *Event) error {
+	var p WorkerStarted
+	if err := decodePayload(e, &p); err != nil {
+		return err
+	}
+
+	w, err := startingWorker(s, e, p.Issue)
+	if err != nil {
+		return err
+	}
+
+	if p.ID == "" {
+		return invalidEvent(e, "empty worker id")
+	}
+
+	w.ID = p.ID
+	w.Phase = PhaseStarted
+	w.StartedAt = e.Time
+	s.setWorker(&w)
+
+	return nil
+}
+
+// applyWorkerStartFailed records that a worker that was being started got no session.
+func applyWorkerStartFailed(s *State, e *Event) error {
+	var p WorkerStartFailed
+	if err := decodePayload(e, &p); err != nil {
+		return err
+	}
+
+	w, err := startingWorker(s, e, p.Issue)
+	if err != nil {
+		return err
+	}
+
+	switch p.Kind {
+	case StartFailedNoSession:
+		s.Workers = maps.Clone(s.Workers)
+		delete(s.Workers, p.Issue)
+
+		return nil
+	case StartFailedWorktreeExists, StartFailedRefused:
+	default:
+		return invalidEvent(e, fmt.Sprintf("unknown kind %q", p.Kind))
+	}
+
+	w.Phase = PhaseStartFailed
+	w.StartFailure = p.Kind
+	w.Reason = p.Reason
+	s.setWorker(&w)
+
+	return nil
+}
+
+// applyWorkerObserved records the observed state of a worker.
+func applyWorkerObserved(s *State, e *Event) error {
+	var p WorkerObserved
+	if err := decodePayload(e, &p); err != nil {
+		return err
+	}
+
+	w, err := activeWorker(s, e, p.Issue, p.ID)
+	if err != nil {
+		return err
+	}
+
+	if reason := invalidObservation(&p); reason != "" {
+		return invalidEvent(e, reason)
+	}
+
+	w.Phase = phaseOf(p.State)
+	w.BlockedOn = p.BlockedOn
+	w.AskedAt = p.AskedAt
+	w.EndState = p.EndState
+	s.setWorker(&w)
+
+	if p.State == WorkerEnded {
+		s.Run.Settled = true
+	}
+
+	return nil
+}
+
+// invalidObservation says what is wrong with p, or returns "" when its fields fit together.
+func invalidObservation(p *WorkerObserved) string {
+	if phaseOf(p.State) == "" {
+		return fmt.Sprintf("unknown state %q", p.State)
+	}
+
+	switch p.BlockedOn {
+	case "", BlockedOnPermission, BlockedOnQuestion, BlockedOnDialog:
+	default:
+		return fmt.Sprintf("unknown blocked_on %q", p.BlockedOn)
+	}
+
+	switch p.EndState {
+	case "", EndStopped, EndFailed, EndGone:
+	default:
+		return fmt.Sprintf("unknown end_state %q", p.EndState)
+	}
+
+	if (p.BlockedOn != "") != (p.State == WorkerBlocked) {
+		return fmt.Sprintf("state %q with blocked_on %q", p.State, p.BlockedOn)
+	}
+
+	if (p.EndState != "") != (p.State == WorkerEnded) {
+		return fmt.Sprintf("state %q with end_state %q", p.State, p.EndState)
+	}
+
+	return ""
+}
+
+// applyWorkerFinished records the result of a worker.
+func applyWorkerFinished(s *State, e *Event) error {
+	var p WorkerFinished
+	if err := decodePayload(e, &p); err != nil {
+		return err
+	}
+
+	w, err := activeWorker(s, e, p.Issue, p.ID)
+	if err != nil {
+		return err
+	}
+
+	switch p.Status {
+	case ResultPROpen:
+		if p.PRURL == "" {
+			return invalidEvent(e, "no pull request URL")
+		}
+	case ResultStopped, ResultFailed:
+	default:
+		return invalidEvent(e, fmt.Sprintf("unknown status %q", p.Status))
+	}
+
+	w.Phase = PhaseFinished
+	w.BlockedOn = ""
+	w.AskedAt = time.Time{}
+	w.Result = &p
+	s.setWorker(&w)
+	s.Run.Settled = true
+
+	return nil
+}
+
+// startingWorker returns the worker of issue, which must be waiting for its session.
+func startingWorker(s *State, e *Event, issue int) (Worker, error) {
+	w, ok := s.Workers[issue]
+	if !ok || w.Phase != PhaseStarting {
+		return Worker{}, invalidEvent(e, fmt.Sprintf("no worker is being started for issue #%d", issue))
+	}
+
+	return w, nil
+}
+
+// activeWorker returns the worker of issue, which must have the session id and not have reached its end.
+func activeWorker(s *State, e *Event, issue int, id string) (Worker, error) {
+	w, ok := s.Workers[issue]
+	if !ok || id == "" || w.ID != id || !w.Active() {
+		return Worker{}, invalidEvent(e, fmt.Sprintf("no active worker %q for issue #%d", id, issue))
+	}
+
+	return w, nil
+}

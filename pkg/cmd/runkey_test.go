@@ -204,7 +204,7 @@ func TestRun_SettingsCheckedBeforeGitHub(t *testing.T) {
 func TestRun_CleansMilestoneTitle(t *testing.T) {
 	fakeGH(t, `printf '%s' '{"data":{"repository":{"page":{"nodes":[{"number":3,"title":"v1\u001b[2J"}]}}}}'`)
 
-	out, err := runCmd(t, "o/r", "--milestone", "3")
+	out, err := runConfigCmd(t, "o/r", "--milestone", "3")
 
 	require.NoError(t, err)
 	assert.Contains(t, out, "milestone: v1[2J\n")

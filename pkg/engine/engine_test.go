@@ -1,0 +1,549 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+
+	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/store"
+)
+
+const testID = "aaaa0001"
+
+var startTime = time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+
+type fixedClock struct{}
+
+func (fixedClock) Now() time.Time { return startTime }
+
+// testConfig is the configuration of every run in these tests.
+func testConfig() core.RunConfig {
+	return core.RunConfig{Repo: "o/r", PermissionMode: "auto", Parallel: 1, NoMerge: true}
+}
+
+// fixture is an engine on mocks and the events it reported.
+type fixture struct {
+	store   core.Store
+	tracker *core.MockTracker
+	runtime *core.MockRuntime
+	events  []core.Event
+	state   core.State
+}
+
+// newFixture returns a fixture on s.
+func newFixture(t *testing.T, s core.Store) *fixture {
+	t.Helper()
+
+	return &fixture{store: s, tracker: core.NewMockTracker(t), runtime: core.NewMockRuntime(t)}
+}
+
+// backlog makes the tracker report ready issues with these numbers, for one read.
+func (f *fixture) backlog(numbers ...int) {
+	read := core.BacklogRead{Backlog: core.BacklogObserved{Repo: "o/r", Viewer: "me", OpenIssues: numbers, Tasks: numbers}}
+	for _, n := range numbers {
+		read.Tasks = append(read.Tasks, core.TaskObserved{Number: n, Title: "Issue"})
+	}
+
+	f.tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "").Return(read, nil).Once()
+}
+
+// starts expects one start of a worker for issue.
+func (f *fixture) starts(issue int, ref core.WorkerRef, err error) {
+	f.runtime.EXPECT().StartWorker(mock.Anything, forIssue(issue)).Return(ref, err).Once()
+}
+
+// observes expects one look at the worker of issue.
+func (f *fixture) observes(issue int, err error, obs ...core.Observation) {
+	f.runtime.EXPECT().ObserveWorkers(mock.Anything, mock.MatchedBy(func(ws []core.Worker) bool {
+		return len(ws) == 1 && ws[0].Issue == issue && ws[0].ID == testID
+	})).Return(obs, err).Once()
+}
+
+// run runs a new engine, as a new muster process would.
+func (f *fixture) run(ctx context.Context) error {
+	return New(Config{
+		Store: f.store, Tracker: f.tracker, Runtime: f.runtime, PollInterval: time.Millisecond,
+		OnEvent: func(e core.Event, s *core.State) {
+			f.events = append(f.events, e)
+			f.state = *s
+		},
+	}).Run(ctx, testConfig())
+}
+
+// types returns the types of the reported events without those of the backlog.
+func (f *fixture) types() []core.EventType {
+	var types []core.EventType
+
+	for _, e := range f.events {
+		if e.Type != core.EventTaskObserved && e.Type != core.EventBacklogObserved {
+			types = append(types, e.Type)
+		}
+	}
+
+	return types
+}
+
+// replayed checks that the whole log can be replayed and returns the state it gives.
+func (f *fixture) replayed(t *testing.T) core.State {
+	t.Helper()
+
+	events, err := f.store.ReadFrom(t.Context(), 0)
+	require.NoError(t, err)
+
+	var s core.State
+
+	for _, e := range events {
+		s, _, err = core.Reduce(s, e)
+		require.NoError(t, err)
+	}
+
+	return s
+}
+
+func forIssue(issue int) any {
+	return mock.MatchedBy(func(cmd core.StartWorker) bool { return cmd.Issue == issue })
+}
+
+// state is issue 7's worker observed in state s.
+func state(s core.WorkerState) core.Observation {
+	return core.Observation{Observed: core.WorkerObserved{Issue: 7, ID: testID, State: s}}
+}
+
+func finished(issue int, status core.ResultStatus) core.Observation {
+	return core.Observation{Finished: &core.WorkerFinished{Issue: issue, ID: testID, Status: status, PRURL: "https://x/1", Reason: "why"}}
+}
+
+func TestEngine_Run_OneWorker(t *testing.T) {
+	ref := core.WorkerRef{ID: testID}
+	blocked := core.Observation{Observed: core.WorkerObserved{
+		Issue: 7, ID: testID, State: core.WorkerBlocked, BlockedOn: core.BlockedOnPermission, AskedAt: startTime,
+	}}
+	ended := core.Observation{Observed: core.WorkerObserved{Issue: 7, ID: testID, State: core.WorkerEnded, EndState: core.EndStopped}}
+
+	tests := []struct {
+		setup  func(f *fixture)
+		name   string
+		reason string
+		phase  core.WorkerPhase // of issue 7
+		want   []core.EventType
+	}{
+		{
+			name: "pull request opened",
+			setup: func(f *fixture) {
+				f.starts(7, ref, nil)
+				f.observes(7, nil, state(core.WorkerWorking))
+				f.observes(7, nil, state(core.WorkerWorking)) // nothing new, so no event
+				f.observes(7, nil, finished(7, core.ResultPROpen))
+			},
+			want:   []core.EventType{core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerObserved, core.EventWorkerFinished},
+			reason: core.ReasonDone, phase: core.PhaseFinished,
+		},
+		{
+			name: "stopped",
+			setup: func(f *fixture) {
+				f.starts(7, ref, nil)
+				f.observes(7, nil, finished(7, core.ResultStopped))
+			},
+			want:   []core.EventType{core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerFinished},
+			reason: core.ReasonDone, phase: core.PhaseFinished,
+		},
+		{
+			name: "failed",
+			setup: func(f *fixture) {
+				f.starts(7, ref, nil)
+				f.observes(7, nil, finished(7, core.ResultFailed))
+			},
+			want:   []core.EventType{core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerFinished},
+			reason: core.ReasonDone, phase: core.PhaseFinished,
+		},
+		{
+			name: "blocked, then finished",
+			setup: func(f *fixture) {
+				f.starts(7, ref, nil)
+				f.observes(7, nil, blocked)
+				f.observes(7, nil, blocked)
+				f.observes(7, nil, state(core.WorkerWorking))
+				f.observes(7, nil, finished(7, core.ResultPROpen))
+			},
+			want: []core.EventType{
+				core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerObserved, core.EventWorkerObserved,
+				core.EventWorkerFinished,
+			},
+			reason: core.ReasonDone, phase: core.PhaseFinished,
+		},
+		{
+			name: "ended without a result",
+			setup: func(f *fixture) {
+				f.starts(7, ref, nil)
+				f.observes(7, nil, state(core.WorkerIdle))
+				f.observes(7, nil, ended)
+				f.observes(7, nil, ended)
+			},
+			want:   []core.EventType{core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerObserved, core.EventWorkerObserved},
+			reason: core.ReasonDone, phase: core.PhaseEnded,
+		},
+		{
+			name: "an end has to be seen twice in a row",
+			setup: func(f *fixture) {
+				f.starts(7, ref, nil)
+				f.observes(7, nil, ended)
+				f.observes(7, nil, state(core.WorkerWorking))
+				f.observes(7, nil, ended)
+				f.observes(7, errors.New("no list"))
+				f.observes(7, nil, ended)
+				f.observes(7, nil, state(core.WorkerWorking))
+				f.observes(7, nil, finished(7, core.ResultPROpen))
+			},
+			want:   []core.EventType{core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerObserved, core.EventWorkerFinished},
+			reason: core.ReasonDone, phase: core.PhaseFinished,
+		},
+		{
+			name: "worktree exists, so the next issue",
+			setup: func(f *fixture) {
+				f.starts(7, core.WorkerRef{}, core.NewWorktreeExistsError("/w/issue-7"))
+				f.starts(8, ref, nil)
+				f.observes(8, nil, finished(8, core.ResultPROpen))
+			},
+			want: []core.EventType{
+				core.EventWorkerStarting, core.EventWorkerStartFailed, core.EventWorkerStarting, core.EventWorkerStarted,
+				core.EventWorkerFinished,
+			},
+			reason: core.ReasonDone, phase: core.PhaseStartFailed,
+		},
+		{
+			name: "no worktree free",
+			setup: func(f *fixture) {
+				f.starts(7, core.WorkerRef{}, core.NewWorktreeExistsError("/w/issue-7"))
+				f.starts(8, core.WorkerRef{}, core.NewWorktreeExistsError("/w/issue-8"))
+			},
+			want: []core.EventType{
+				core.EventWorkerStarting, core.EventWorkerStartFailed, core.EventWorkerStarting, core.EventWorkerStartFailed,
+			},
+			reason: core.ReasonNothingReady, phase: core.PhaseStartFailed,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t, store.NewMemory(fixedClock{}))
+			f.backlog(7, 8)
+			tt.setup(f)
+
+			require.NoError(t, f.run(t.Context()))
+
+			want := append([]core.EventType{core.EventRunStarted}, tt.want...)
+			assert.Equal(t, append(want, core.EventRunFinished), f.types())
+			assert.Equal(t, tt.reason, f.state.Run.FinishReason)
+			assert.Equal(t, tt.phase, f.state.Workers[7].Phase)
+			assert.Equal(t, f.state, f.replayed(t))
+		})
+	}
+}
+
+func TestEngine_Run_NothingReady(t *testing.T) {
+	f := newFixture(t, store.NewMemory(fixedClock{}))
+	f.backlog()
+
+	require.NoError(t, f.run(t.Context()))
+	assert.Equal(t, []core.EventType{core.EventRunStarted, core.EventRunFinished}, f.types())
+	assert.Equal(t, core.ReasonNothingReady, f.state.Run.FinishReason)
+}
+
+// A refused start would hit the next issue as well, so the run ends; the next run may try the same issue again.
+func TestEngine_Run_Refused(t *testing.T) {
+	s := store.NewMemory(fixedClock{})
+
+	f := newFixture(t, s)
+	f.backlog(7, 8)
+	f.starts(7, core.WorkerRef{}, errors.New("workspace not trusted"))
+
+	require.ErrorContains(t, f.run(t.Context()), "failed to start a worker for issue #7: workspace not trusted")
+	assert.Equal(t, core.ReasonNotStarted, f.state.Run.FinishReason)
+
+	f = newFixture(t, s)
+	f.backlog(7, 8)
+	f.starts(7, core.WorkerRef{ID: testID}, nil)
+	f.observes(7, nil, finished(7, core.ResultPROpen))
+
+	require.NoError(t, f.run(t.Context()))
+	assert.Equal(t, core.PhaseFinished, f.replayed(t).Workers[7].Phase)
+}
+
+// openLog opens the run's log on disk and closes it with the test or when the returned function is called.
+func openLog(t *testing.T, dir string) (l *store.Log, closeLog func()) {
+	t.Helper()
+
+	l, err := store.Open(dir, fixedClock{})
+	require.NoError(t, err)
+
+	closeLog = func() { require.NoError(t, l.Close()) }
+	t.Cleanup(closeLog)
+
+	return l, closeLog
+}
+
+// The worker keeps going when muster is interrupted, and later runs never start its issue again.
+func TestEngine_Run_InterruptAndResume(t *testing.T) {
+	dir := t.TempDir()
+	log, closeLog := openLog(t, dir)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	f := newFixture(t, log)
+	f.backlog(7, 8)
+	f.starts(7, core.WorkerRef{ID: testID}, nil)
+	f.runtime.EXPECT().ObserveWorkers(mock.Anything, mock.Anything).
+		RunAndReturn(func(context.Context, []core.Worker) ([]core.Observation, error) {
+			cancel()
+
+			return []core.Observation{state(core.WorkerWorking)}, nil
+		})
+
+	require.NoError(t, f.run(ctx))
+	assert.Equal(t, core.ReasonInterrupted, f.state.Run.FinishReason)
+	assert.Equal(t, core.PhaseWorking, f.state.Workers[7].Phase)
+	closeLog()
+
+	// The second run watches the same session: StartWorker is not expected, and neither is a read of the backlog,
+	// so that the result is reported also when GitHub cannot be reached.
+	log, closeLog = openLog(t, dir)
+	f = newFixture(t, log)
+	f.observes(7, nil, state(core.WorkerWorking))
+	f.observes(7, nil, finished(7, core.ResultStopped))
+
+	require.NoError(t, f.run(t.Context()))
+	assert.Equal(t, []core.EventType{core.EventRunResumed, core.EventWorkerFinished, core.EventRunFinished}, f.types())
+	closeLog()
+
+	// The third run leaves the handled issue alone and takes the next one, although it is ready as well.
+	log, _ = openLog(t, dir)
+	f = newFixture(t, log)
+	f.backlog(7, 8)
+	f.starts(8, core.WorkerRef{ID: testID}, nil)
+	f.observes(8, nil, finished(8, core.ResultPROpen))
+
+	require.NoError(t, f.run(t.Context()))
+	assert.Equal(t, core.ResultStopped, f.replayed(t).Workers[7].Result.Status)
+	assert.Equal(t, core.ResultPROpen, f.replayed(t).Workers[8].Result.Status)
+}
+
+func TestEngine_Run_InterruptedEarly(t *testing.T) {
+	t.Run("while reading the backlog", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		f := newFixture(t, store.NewMemory(fixedClock{}))
+		f.tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "").
+			RunAndReturn(func(ctx context.Context, _, _ string) (core.BacklogRead, error) {
+				cancel()
+
+				return core.BacklogRead{}, ctx.Err()
+			})
+
+		require.NoError(t, f.run(ctx))
+		assert.Equal(t, core.ReasonInterrupted, f.state.Run.FinishReason)
+	})
+
+	t.Run("before a start", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		f := newFixture(t, store.NewMemory(fixedClock{}))
+		f.backlog(7)
+
+		e := New(Config{Store: f.store, Tracker: f.tracker, Runtime: f.runtime, OnEvent: func(ev core.Event, _ *core.State) {
+			if ev.Type == core.EventBacklogObserved {
+				cancel()
+			}
+		}})
+
+		require.NoError(t, e.Run(ctx, testConfig()))
+
+		s := f.replayed(t)
+		assert.Equal(t, core.ReasonInterrupted, s.Run.FinishReason)
+		assert.Empty(t, s.Workers)
+	})
+
+	t.Run("during a start", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		f := newFixture(t, store.NewMemory(fixedClock{}))
+		f.backlog(7)
+		f.runtime.EXPECT().StartWorker(mock.Anything, forIssue(7)).
+			RunAndReturn(func(startCtx context.Context, _ core.StartWorker) (core.WorkerRef, error) {
+				cancel()
+
+				return core.WorkerRef{ID: testID}, startCtx.Err()
+			}).Once()
+		f.runtime.EXPECT().ObserveWorkers(mock.Anything, mock.Anything).Return(nil, context.Canceled).Maybe()
+
+		require.NoError(t, f.run(ctx))
+		assert.Equal(t, core.ReasonInterrupted, f.state.Run.FinishReason)
+		assert.Equal(t, testID, f.state.Workers[7].ID, "the session is in the log")
+	})
+}
+
+// crashed returns a log that ends right after worker_starting.
+func crashed(t *testing.T) core.Store {
+	t.Helper()
+
+	s := store.NewMemory(fixedClock{})
+
+	for _, e := range []struct {
+		payload any
+		typ     core.EventType
+	}{
+		{typ: core.EventRunStarted, payload: core.RunStarted{Config: testConfig()}},
+		{typ: core.EventWorkerStarting, payload: core.WorkerStarting{Issue: 7, Name: "r-7", Worktree: "issue-7"}},
+	} {
+		raw, err := json.Marshal(e.payload)
+		require.NoError(t, err)
+
+		_, err = s.Append(t.Context(), e.typ, raw)
+		require.NoError(t, err)
+	}
+
+	return s
+}
+
+func TestEngine_Run_ResumeAfterCrashDuringStart(t *testing.T) {
+	want := core.FindWorker{Issue: 7, Name: "r-7", Worktree: "issue-7", RequestedAt: startTime}
+	ref := core.WorkerRef{ID: testID, SessionID: "full"}
+
+	t.Run("session found", func(t *testing.T) {
+		f := newFixture(t, crashed(t))
+		f.runtime.EXPECT().FindWorker(mock.Anything, want).Return(ref, true, nil).Once()
+		f.observes(7, nil, finished(7, core.ResultPROpen))
+
+		require.NoError(t, f.run(t.Context()))
+		assert.Equal(t, []core.EventType{
+			core.EventRunResumed, core.EventWorkerStarted, core.EventWorkerFinished, core.EventRunFinished,
+		}, f.types())
+	})
+
+	t.Run("no session, issue still ready", func(t *testing.T) {
+		f := newFixture(t, crashed(t))
+		f.backlog(7, 8)
+		f.runtime.EXPECT().FindWorker(mock.Anything, want).Return(core.WorkerRef{}, false, nil).Once()
+		f.starts(7, ref, nil)
+		f.observes(7, nil, finished(7, core.ResultPROpen))
+
+		require.NoError(t, f.run(t.Context()))
+		assert.Equal(t, []core.EventType{
+			core.EventRunResumed, core.EventWorkerStartFailed, core.EventWorkerStarting, core.EventWorkerStarted,
+			core.EventWorkerFinished, core.EventRunFinished,
+		}, f.types())
+	})
+
+	t.Run("no session, issue closed since", func(t *testing.T) {
+		f := newFixture(t, crashed(t))
+		f.backlog(8)
+		f.runtime.EXPECT().FindWorker(mock.Anything, want).Return(core.WorkerRef{}, false, nil).Once()
+		f.starts(8, ref, nil)
+		f.observes(8, nil, finished(8, core.ResultPROpen))
+
+		require.NoError(t, f.run(t.Context()))
+		assert.NotContains(t, f.replayed(t).Workers, 7)
+	})
+
+	t.Run("not known, so nothing is started", func(t *testing.T) {
+		f := newFixture(t, crashed(t))
+		f.runtime.EXPECT().FindWorker(mock.Anything, want).Return(core.WorkerRef{}, false, errors.New("no list")).Once()
+
+		require.ErrorContains(t, f.run(t.Context()), "whether the worker for issue #7 was started: no list")
+		assert.Equal(t, core.ReasonError, f.state.Run.FinishReason)
+		assert.Equal(t, core.PhaseStarting, f.replayed(t).Workers[7].Phase, "the next run looks again")
+	})
+
+	t.Run("interrupted while looking", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		f := newFixture(t, crashed(t))
+		f.runtime.EXPECT().FindWorker(mock.Anything, want).
+			RunAndReturn(func(ctx context.Context, _ core.FindWorker) (core.WorkerRef, bool, error) {
+				cancel()
+
+				return core.WorkerRef{}, false, ctx.Err()
+			}).Once()
+
+		require.NoError(t, f.run(ctx))
+		assert.Equal(t, core.ReasonInterrupted, f.state.Run.FinishReason)
+		assert.Equal(t, core.PhaseStarting, f.replayed(t).Workers[7].Phase)
+	})
+}
+
+// When nobody knows whether the session exists, the worker stays starting and the next run adopts it.
+func TestEngine_Run_StartUnknown(t *testing.T) {
+	s := store.NewMemory(fixedClock{})
+
+	f := newFixture(t, s)
+	f.backlog(7, 8)
+	f.starts(7, core.WorkerRef{}, fmt.Errorf("%w: no list", core.ErrStartUnknown))
+
+	require.ErrorIs(t, f.run(t.Context()), core.ErrStartUnknown)
+	assert.Equal(t, core.ReasonError, f.state.Run.FinishReason)
+	assert.Equal(t, []core.EventType{core.EventRunStarted, core.EventWorkerStarting, core.EventRunFinished}, f.types())
+
+	f = newFixture(t, s)
+	f.runtime.EXPECT().FindWorker(mock.Anything, mock.MatchedBy(func(cmd core.FindWorker) bool { return cmd.Issue == 7 })).
+		Return(core.WorkerRef{ID: testID}, true, nil).Once()
+	f.observes(7, nil, finished(7, core.ResultPROpen))
+
+	require.NoError(t, f.run(t.Context()))
+	assert.Equal(t, core.PhaseFinished, f.replayed(t).Workers[7].Phase)
+}
+
+func TestEngine_Run_WorkersUnreadable(t *testing.T) {
+	var logs bytes.Buffer
+
+	prev := slog.Default()
+
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+
+	broken := errors.New("no list")
+	f := newFixture(t, store.NewMemory(fixedClock{}))
+	f.backlog(7)
+	f.starts(7, core.WorkerRef{ID: testID}, nil)
+	f.observes(7, broken)
+	f.observes(7, broken)
+	f.observes(7, nil, state(core.WorkerWorking))
+	// A result is used even when the list is broken again.
+	f.observes(7, broken, finished(7, core.ResultPROpen))
+
+	require.NoError(t, f.run(t.Context()))
+	assert.Equal(t, core.PhaseFinished, f.state.Workers[7].Phase)
+	assert.Equal(t, 2, strings.Count(logs.String(), "level=WARN"), "one warning per streak")
+}
+
+func TestEngine_Run_BacklogFails(t *testing.T) {
+	f := newFixture(t, store.NewMemory(fixedClock{}))
+	f.tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "").Return(core.BacklogRead{}, errors.New("gh broke"))
+
+	require.ErrorContains(t, f.run(t.Context()), "gh broke")
+	assert.True(t, f.replayed(t).Run.Finished, "the run must not look like it is still going")
+}
+
+// An event that does not fit the state would make the log impossible to replay.
+func TestEngine_Run_InvalidEventIsNotRecorded(t *testing.T) {
+	f := newFixture(t, store.NewMemory(fixedClock{}))
+	f.backlog(7)
+	f.starts(7, core.WorkerRef{}, nil)
+
+	require.ErrorIs(t, f.run(t.Context()), core.ErrInvalidEvent)
+	assert.Equal(t, core.PhaseStarting, f.replayed(t).Workers[7].Phase)
+}
