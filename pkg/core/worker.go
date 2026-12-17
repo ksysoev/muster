@@ -163,6 +163,8 @@ type Worker struct {
 	StartedAt time.Time `json:"started_at,omitzero"`
 	// AskedAt is when a blocked worker wrote its last message, zero when unknown or not blocked.
 	AskedAt time.Time `json:"asked_at,omitzero"`
+	// MergedAt is when the pull request was seen merged, zero before.
+	MergedAt time.Time `json:"merged_at,omitzero"`
 	// Result is the reported result, or nil.
 	Result *WorkerFinished `json:"result,omitempty"`
 	// ID is the short id of the worker's session, empty until it is known.
@@ -177,6 +179,8 @@ type Worker struct {
 	BlockedOn BlockedOn `json:"blocked_on,omitempty"`
 	// EndState is set when Phase is PhaseEnded.
 	EndState EndState `json:"end_state,omitempty"`
+	// PullRequest is the state of the reported pull request as last observed, empty before.
+	PullRequest PullRequestState `json:"pull_request,omitempty"`
 	// Cleanup is how far the cleanup of a worker with an open pull request is, empty when there is none.
 	Cleanup CleanupPhase `json:"cleanup,omitempty"`
 	// StartFailure is set when Phase is PhaseStartFailed.
@@ -195,6 +199,13 @@ func (w *Worker) Active() bool {
 	default:
 		return false
 	}
+}
+
+// WaitsForMerge reports whether the worker reported a pull request that is neither merged nor closed. Such a worker
+// takes up no slot. A pull request that cannot be read counts as waiting.
+func (w *Worker) WaitsForMerge() bool {
+	return w.Phase == PhaseFinished && w.Result != nil && w.Result.Status == ResultPROpen &&
+		w.PullRequest != PullRequestMerged && w.PullRequest != PullRequestClosed
 }
 
 // Changed reports whether o tells something new about the worker, so that it is worth an event. Another question, or
@@ -338,7 +349,7 @@ func applyWorkerObserved(s *State, e *Event) error {
 	s.setWorker(&w)
 
 	if p.State == WorkerEnded {
-		s.Run.Settled = true
+		s.Backlog.Stale = true
 	}
 
 	return nil
@@ -401,7 +412,7 @@ func applyWorkerFinished(s *State, e *Event) error {
 	w.Result = &p
 	w.startCleanup(&s.Run.Config)
 	s.setWorker(&w)
-	s.Run.Settled = true
+	s.Backlog.Stale = true
 
 	return nil
 }

@@ -58,18 +58,6 @@
         }
       ],
       "seq": 11
-    },
-    {
-      "commands": [
-        {
-          "id": "finish_run",
-          "type": "finish_run",
-          "payload": {
-            "reason": "done"
-          }
-        }
-      ],
-      "seq": 12
     }
   ],
   "state": {
@@ -88,6 +76,7 @@
         "name": "muster-7",
         "worktree": "issue-7",
         "phase": "finished",
+        "pull_request": "open",
         "cleanup": "done",
         "issue": 7
       }
@@ -123,7 +112,8 @@
         7,
         8
       ],
-      "observed": true
+      "observed": true,
+      "stale": true
     },
     "run": {
       "started_at": "2026-12-17T10:01:00Z",
@@ -139,8 +129,7 @@
         "no_merge": true
       },
       "started": true,
-      "finished": true,
-      "settled": true
+      "finished": true
     }
   }
 }

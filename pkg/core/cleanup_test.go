@@ -12,7 +12,7 @@ import (
 func cleaningState(phase CleanupPhase) State {
 	s := workerState(PhaseFinished)
 	s.Run.Config.NoMerge = true
-	s.Run.Settled = true
+	s.Backlog.Stale = true
 
 	w := s.Workers[1]
 	w.Result = &WorkerFinished{Issue: 1, ID: w.ID, Status: ResultPROpen, PRURL: "https://x/1"}
@@ -27,13 +27,18 @@ func TestReduce_Cleanup(t *testing.T) {
 		check  = `check_pull_request/1 {"repo":"o/r","url":"https://x/1","issue":1}`
 		keep   = `keep_notes/1 {"requested_at":"2026-12-17T10:00:00Z","id":"aaaa0001","issue":1}`
 		remove = `remove_worker/1 {"id":"aaaa0001","worktree":"issue-1","issue":1}`
-		finish = `finish_run {"reason":"done"}`
 	)
 
 	working := workerState(PhaseWorking)
 	working.Run.Config.NoMerge = true
 
 	merging := workerState(PhaseWorking)
+
+	// retried is a cleanup that failed because the pull request could not be read.
+	retried := cleaningState(CleanupFailed)
+	w := retried.Workers[1]
+	w.PullRequest = PullRequestUnknown
+	retried.Workers[1] = w
 
 	tests := []struct {
 		name    string
@@ -50,11 +55,11 @@ func TestReduce_Cleanup(t *testing.T) {
 		},
 		{
 			name: "pull request reported in a run that merges", in: merging, typ: EventWorkerFinished,
-			payload: `{"issue":1,"id":"aaaa0001","status":"pr_open","pr_url":"https://x/1"}`, wantCmd: finish,
+			payload: `{"issue":1,"id":"aaaa0001","status":"pr_open","pr_url":"https://x/1"}`,
 		},
 		{
 			name: "stopped", in: working, typ: EventWorkerFinished,
-			payload: `{"issue":1,"id":"aaaa0001","status":"stopped","reason":"x"}`, wantCmd: finish,
+			payload: `{"issue":1,"id":"aaaa0001","status":"stopped","reason":"x"}`,
 		},
 		{
 			name: "open", in: cleaningState(CleanupCheckPR), typ: EventPullRequestObserved,
@@ -62,15 +67,31 @@ func TestReduce_Cleanup(t *testing.T) {
 		},
 		{
 			name: "closed", in: cleaningState(CleanupCheckPR), typ: EventPullRequestObserved,
-			payload: `{"issue":1,"state":"closed"}`, want: CleanupSkipped, wantCmd: finish,
+			payload: `{"issue":1,"state":"closed"}`, want: CleanupSkipped,
 		},
 		{
 			name: "merged", in: cleaningState(CleanupCheckPR), typ: EventPullRequestObserved,
-			payload: `{"issue":1,"state":"merged"}`, want: CleanupSkipped, wantCmd: finish,
+			payload: `{"issue":1,"state":"merged"}`, want: CleanupSkipped,
 		},
 		{
 			name: "unknown", in: cleaningState(CleanupCheckPR), typ: EventPullRequestObserved,
-			payload: `{"issue":1,"state":"unknown","reason":"x"}`, want: CleanupFailed, wantCmd: finish,
+			payload: `{"issue":1,"state":"unknown","reason":"x"}`, want: CleanupFailed,
+		},
+		{
+			name: "open after it could not be read", in: retried, typ: EventPullRequestObserved,
+			payload: `{"issue":1,"state":"open"}`, want: CleanupKeepNotes, wantCmd: keep,
+		},
+		{
+			name: "open after another step failed", in: cleaningState(CleanupFailed), typ: EventPullRequestObserved,
+			payload: `{"issue":1,"state":"open"}`, want: CleanupFailed,
+		},
+		{
+			name: "merged after the cleanup", in: cleaningState(CleanupDone), typ: EventPullRequestObserved,
+			payload: `{"issue":1,"state":"merged"}`, want: CleanupDone,
+		},
+		{
+			name: "merged after the cleanup failed", in: cleaningState(CleanupFailed), typ: EventPullRequestObserved,
+			payload: `{"issue":1,"state":"merged"}`, want: CleanupSkipped,
 		},
 		{
 			name: "copied", in: cleaningState(CleanupKeepNotes), typ: EventNotesKept,
@@ -86,15 +107,15 @@ func TestReduce_Cleanup(t *testing.T) {
 		},
 		{
 			name: "notes not kept", in: cleaningState(CleanupKeepNotes), typ: EventNotesKept,
-			payload: `{"issue":1,"id":"aaaa0001","outcome":"failed"}`, want: CleanupFailed, wantCmd: finish,
+			payload: `{"issue":1,"id":"aaaa0001","outcome":"failed"}`, want: CleanupFailed,
 		},
 		{
 			name: "removed", in: cleaningState(CleanupRemove), typ: EventWorkerRemoved,
-			payload: `{"issue":1,"id":"aaaa0001"}`, want: CleanupDone, wantCmd: finish,
+			payload: `{"issue":1,"id":"aaaa0001"}`, want: CleanupDone,
 		},
 		{
 			name: "not removed", in: cleaningState(CleanupRemove), typ: EventWorkerRemoveFailed,
-			payload: `{"issue":1,"id":"aaaa0001","reason":"x"}`, want: CleanupFailed, wantCmd: finish,
+			payload: `{"issue":1,"id":"aaaa0001","reason":"x"}`, want: CleanupFailed,
 		},
 		{
 			name: "pull request in an unknown state", in: cleaningState(CleanupCheckPR), typ: EventPullRequestObserved,
@@ -102,7 +123,7 @@ func TestReduce_Cleanup(t *testing.T) {
 		},
 		{
 			name: "pull request of another issue", in: cleaningState(CleanupCheckPR), typ: EventPullRequestObserved,
-			payload: `{"issue":2,"state":"open"}`, wantErr: `the cleanup of issue #2 is not in phase "check_pr"`,
+			payload: `{"issue":2,"state":"open"}`, wantErr: "the worker of issue #2 waits for no pull request",
 		},
 		{
 			name: "pull request with bad payload", in: cleaningState(CleanupCheckPR), typ: EventPullRequestObserved,
@@ -155,6 +176,13 @@ func TestReduce_Cleanup(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got.Workers[1].Cleanup)
+
+			if tt.wantCmd == "" {
+				assert.Empty(t, cmds)
+
+				return
+			}
+
 			require.Len(t, cmds, 1)
 			assert.Equal(t, tt.wantCmd, cmds[0].ID+" "+string(cmds[0].Payload))
 		})

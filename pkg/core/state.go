@@ -35,6 +35,9 @@ type Backlog struct {
 	Pending []int `json:"pending,omitempty"`
 	// Observed is true once a backlog_observed event has been reduced.
 	Observed bool `json:"observed"`
+	// Stale is true when something happened since the last read that may have changed the backlog: a worker reached its
+	// end, or a pull request was merged or closed. Nothing is decided before the backlog is read again.
+	Stale bool `json:"stale,omitempty"`
 }
 
 // Run is the lifecycle of a run.
@@ -51,8 +54,6 @@ type Run struct {
 	Started bool `json:"started"`
 	// Finished is true once a run_finished event has been reduced, until the run is resumed.
 	Finished bool `json:"finished"`
-	// Settled is true once a worker reached its end since the run was last started or resumed.
-	Settled bool `json:"settled,omitempty"`
 }
 
 // active reports whether the run is started and not finished.

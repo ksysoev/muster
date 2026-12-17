@@ -20,18 +20,6 @@
     {
       "commands": [
         {
-          "id": "finish_run",
-          "type": "finish_run",
-          "payload": {
-            "reason": "done"
-          }
-        }
-      ],
-      "seq": 8
-    },
-    {
-      "commands": [
-        {
           "id": "start_worker/8",
           "type": "start_worker",
           "payload": {

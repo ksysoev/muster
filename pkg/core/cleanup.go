@@ -112,36 +112,50 @@ type WorkerRemoveFailed struct {
 func (w *Worker) startCleanup(cfg *RunConfig) {
 	switch {
 	case w.Cleanup == CleanupDone || w.Cleanup == CleanupSkipped:
-	case cfg.NoMerge && w.Result != nil && w.Result.Status == ResultPROpen:
+	case cfg.NoMerge && w.WaitsForMerge():
 		w.Cleanup = CleanupCheckPR
 	default:
 		w.Cleanup = ""
 	}
 }
 
-// applyPullRequestObserved records whether the pull request of a worker that is cleaned up is open.
+// applyPullRequestObserved records the state of the pull request of a worker that waits for it to be merged, and takes
+// the cleanup of the worker further when it waited to know that state.
 func applyPullRequestObserved(s *State, e *Event) error {
 	var p PullRequestObserved
 	if err := decodePayload(e, &p); err != nil {
 		return err
 	}
 
-	w, err := cleaningWorker(s, e, p.Issue, CleanupCheckPR)
-	if err != nil {
-		return err
+	w, ok := s.Workers[p.Issue]
+	if !ok || !w.WaitsForMerge() {
+		return invalidEvent(e, fmt.Sprintf("the worker of issue #%d waits for no pull request", p.Issue))
 	}
 
 	switch p.State {
 	case PullRequestOpen:
-		w.Cleanup = CleanupKeepNotes
+		if w.Cleanup == CleanupCheckPR || (w.Cleanup == CleanupFailed && w.PullRequest == PullRequestUnknown) {
+			w.Cleanup = CleanupKeepNotes
+		}
 	case PullRequestClosed, PullRequestMerged:
-		w.Cleanup = CleanupSkipped
+		if w.Cleanup != "" && w.Cleanup != CleanupDone {
+			w.Cleanup = CleanupSkipped
+		}
+
+		if p.State == PullRequestMerged {
+			w.MergedAt = e.Time
+		}
+
+		s.Backlog.Stale = true
 	case PullRequestUnknown:
-		w.Cleanup = CleanupFailed
+		if w.Cleanup == CleanupCheckPR {
+			w.Cleanup = CleanupFailed
+		}
 	default:
 		return invalidEvent(e, fmt.Sprintf("unknown state %q", p.State))
 	}
 
+	w.PullRequest = p.State
 	s.setWorker(&w)
 
 	return nil
