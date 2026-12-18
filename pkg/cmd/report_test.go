@@ -366,6 +366,8 @@ func TestReporter_Fix(t *testing.T) {
 	notPrepared := core.Worker{Phase: core.PhaseFinished, Fix: core.Fix{Failure: "no job directory"}}
 	gaveUp := core.Worker{Phase: core.PhaseFinished, Fix: core.Fix{GaveUp: core.VerdictRed, GaveUpDetail: "a,b"}}
 	closed := core.Worker{Phase: core.PhaseFinished, Fix: core.Fix{GaveUp: core.VerdictClosed}}
+	stopped := core.Worker{Phase: core.PhaseFinished, Fix: core.Fix{GaveUp: core.GaveUpStopped, URL: "https://x/1"}}
+	failed := core.Worker{Phase: core.PhaseFinished, Fix: core.Fix{GaveUp: core.GaveUpFailed, URL: "https://x/1"}}
 	ended := core.Worker{Phase: core.PhaseEnded, Worktree: "/w/7", Fix: core.Fix{GaveUp: core.GaveUpEnded, URL: "https://x/1"}}
 
 	tests := []struct {
@@ -404,6 +406,14 @@ func TestReporter_Fix(t *testing.T) {
 		{
 			name: "ended", typ: core.EventGaveUp, worker: ended, payload: `{"issue":7,"kind":"ended","url":"https://x/1"}`,
 			want: "#7: gave up on https://x/1 (its worker ended before it fixed it), worktree kept: /w/7\n",
+		},
+		{
+			name: "stopped", typ: core.EventGaveUp, worker: stopped, payload: `{"issue":7,"kind":"stopped","url":"https://x/1"}`,
+			want: "#7: gave up on https://x/1 (its worker stopped instead of fixing it), worker aaaa0007 kept: claude attach aaaa0007\n",
+		},
+		{
+			name: "failed", typ: core.EventGaveUp, worker: failed, payload: `{"issue":7,"kind":"failed","url":"https://x/1"}`,
+			want: "#7: gave up on https://x/1 (its worker failed to fix it), worker aaaa0007 kept: claude attach aaaa0007\n",
 		},
 	}
 

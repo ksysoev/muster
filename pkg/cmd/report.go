@@ -209,6 +209,10 @@ func gaveUpText(w *core.Worker) string {
 		return "closed without merging"
 	case core.GaveUpEnded:
 		return "its worker ended before it fixed it"
+	case core.GaveUpStopped:
+		return "its worker stopped instead of fixing it"
+	case core.GaveUpFailed:
+		return "its worker failed to fix it"
 	default:
 	}
 

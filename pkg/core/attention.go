@@ -236,12 +236,20 @@ func (s *State) openItems(match func(a *Attention) bool) []AttentionOpened {
 }
 
 // workerAttention returns the item of the active worker w at the time now, if it needs the user. A fix that may not have
-// reached the worker comes first: until it does, the worker has nothing to do.
+// reached the worker comes before all but what the worker asks: until it does, the worker has nothing else to do.
 func workerAttention(s *State, w *Worker, now time.Time) (AttentionOpened, bool) {
-	if w.Fix.Failure != "" {
+	item, ok := phaseAttention(s, w, now)
+
+	// What the worker asks comes first: the user may have pasted the fix already.
+	if w.Fix.Failure != "" && (!ok || !item.Kind.asks()) {
 		return AttentionOpened{Kind: AttentionFixUndelivered, Issue: w.Issue, Worker: w.ID, Since: w.Fix.StartedAt, Text: w.Fix.Failure}, true
 	}
 
+	return item, ok
+}
+
+// phaseAttention returns the item that the phase of w, an active worker, calls for at the time now, if any.
+func phaseAttention(s *State, w *Worker, now time.Time) (AttentionOpened, bool) {
 	item := AttentionOpened{Issue: w.Issue, Worker: w.ID, Since: w.AskedAt, Text: w.Ask}
 
 	switch w.Phase {

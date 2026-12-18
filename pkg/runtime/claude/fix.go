@@ -16,12 +16,22 @@ import (
 // worker counts as working again until it writes a new one. The notes are those that the result is read from; a worker
 // without notes gets the directory of the implement-issue skill in its job directory. It returns the absolute path of
 // the details. A worker whose job directory is gone gets nothing. It first waits, for up to 2 minutes, until the session
-// has ended its turn, as one that still works may not get the message; nothing is written before. It is safe to
-// repeat: a result that is not there any more was set aside before. Its errors wrap core.ErrNotSent, and ErrBusy when
-// the turn did not end in time.
+// has ended its turn, as one that still works may not get the message; nothing is written before. A session that is
+// not listed is not waited for: it cannot be sent the message. It is safe to repeat: a result that is not there any
+// more was set aside before. Its errors wrap core.ErrNotSent, and ErrNotListed or ErrBusy when the turn did not end in
+// time.
 func (r *Runtime) PrepareFix(ctx context.Context, cmd core.PrepareFix) (string, error) {
-	over, err := r.awaitRow(ctx, cmd.ID, turnTimeout, func(a *agent) bool { return a != nil && a.turnEnded() })
-	if !over {
+	missing := false
+	over, err := r.awaitRow(ctx, cmd.ID, turnTimeout, func(a *agent) bool {
+		missing = a == nil || a.State == ""
+
+		return missing || a.turnEnded()
+	})
+
+	switch {
+	case missing:
+		return "", fmt.Errorf("%w: %w: session %s", core.ErrNotSent, ErrNotListed, cmd.ID)
+	case !over:
 		return "", fmt.Errorf("%w: %w", core.ErrNotSent, errors.Join(fmt.Errorf("%w: session %s", ErrBusy, cmd.ID), err))
 	}
 

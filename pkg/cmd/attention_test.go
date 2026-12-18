@@ -23,6 +23,7 @@ func TestAttentionText(t *testing.T) {
 	notPrepared := core.State{Workers: map[int]core.Worker{7: {Phase: core.PhaseFinished, Fix: core.Fix{Failure: "no job directory"}}}}
 	gaveUp := core.State{Workers: map[int]core.Worker{7: {Fix: core.Fix{GaveUp: core.VerdictConflict, GaveUpDetail: "main"}}}}
 	closed := core.State{Workers: map[int]core.Worker{7: {Fix: core.Fix{GaveUp: core.VerdictClosed}}}}
+	stopped := core.State{Workers: map[int]core.Worker{7: {Fix: core.Fix{GaveUp: core.GaveUpStopped, URL: "https://x/1"}}}}
 	ended := core.State{Workers: map[int]core.Worker{7: {Worktree: "/w/7", Fix: core.Fix{GaveUp: core.GaveUpEnded, URL: "https://x/1"}}}}
 	milestone := core.State{Run: core.Run{Config: core.RunConfig{Milestone: "It's 1"}}}
 
@@ -114,6 +115,11 @@ func TestAttentionText(t *testing.T) {
 		{
 			name: "closed", item: itemOf(core.AttentionGaveUp, "https://x/1", ""), state: closed,
 			want: "#7: muster gave up on its pull request https://x/1 (closed without merging) — " +
+				"it is yours now, the worker is kept: claude attach aaaa0007",
+		},
+		{
+			name: "worker stopped", item: itemOf(core.AttentionGaveUp, "https://x/1", ""), state: stopped,
+			want: "#7: muster gave up on its pull request https://x/1 (its worker stopped instead of fixing it) — " +
 				"it is yours now, the worker is kept: claude attach aaaa0007",
 		},
 		{

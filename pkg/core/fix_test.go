@@ -336,6 +336,57 @@ func TestMerge_FixEnded(t *testing.T) {
 	})
 }
 
+// A worker that reports that it stopped or failed instead of its fixed pull request is given up on, and the run does
+// not wait for it.
+func TestMerge_FixStopped(t *testing.T) {
+	tests := []struct {
+		name   string
+		status ResultStatus
+		kind   VerdictKind
+	}{
+		{name: "stopped", status: ResultStopped, kind: GaveUpStopped},
+		{name: "failed", status: ResultFailed, kind: GaveUpFailed},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := merging(t)
+			s.sees(0, red)
+			s.do(0, EventFixStarted, fixStarted)
+			s.do(0, EventFixDelivered, FixDelivered{Issue: 1, ID: "aaaa"})
+
+			cmds := s.do(time.Minute, EventWorkerFinished, WorkerFinished{Issue: 1, ID: "aaaa", Status: tt.status})
+			require.Equal(t, "give_up/1", cmds[0])
+
+			w := s.state.Workers[1]
+			give, err := fixCommands(&s.state, &w)
+			require.NoError(t, err)
+			require.Len(t, give, 1)
+			assert.JSONEq(t, `{"issue":1,"kind":"`+string(tt.kind)+`","url":"https://x/1"}`, string(give[0].Payload))
+
+			s.do(time.Minute, EventGaveUp, GaveUp{Issue: 1, Kind: tt.kind, URL: "https://x/1"})
+			w = s.state.Workers[1]
+			assert.Equal(t, tt.kind, w.Fix.GaveUp)
+			assert.Equal(t, ActivityNone, Remaining(&s.state))
+
+			opened, _ := AttentionChanges(&s.state, startTime.Add(time.Hour))
+			assert.Contains(t, opened, AttentionOpened{
+				Kind: AttentionGaveUp, Issue: 1, Worker: "aaaa", Since: startTime.Add(time.Minute), Text: "https://x/1",
+			})
+		})
+	}
+
+	t.Run("never sent back", func(t *testing.T) {
+		s := queueState(TaskObserved{Number: 1})
+		s.Workers = map[int]Worker{1: workerState(PhaseWorking).Workers[1]}
+		st := &story{t: t, state: s}
+
+		w := st.state.Workers[1]
+		assert.NotContains(t, st.do(0, EventWorkerFinished, WorkerFinished{Issue: 1, ID: w.ID, Status: ResultStopped}), "give_up/1")
+		assert.False(t, st.state.Workers[1].Fix.GiveUp)
+	})
+}
+
 func TestReduce_FixInvalid(t *testing.T) {
 	tests := []struct {
 		payload any
@@ -454,6 +505,14 @@ func TestAttentionChanges_Fix(t *testing.T) {
 	sentBack := changeWorker(workerState(PhaseIdle), func(w *Worker) { w.Since, w.Fix.StartedAt = askedTime, askedTime })
 	sentBack.Backlog.Tasks = map[int]TaskObserved{1: {Number: 1, ClosingPRs: []PullRef{{Number: 9, Open: true}}}}
 
+	notSent := func(phase WorkerPhase, change func(w *Worker)) State {
+		return changeWorker(workerState(phase), func(w *Worker) {
+			w.Fix = Fix{StartedAt: askedTime, Failure: "no session", NotSent: true}
+			change(w)
+		})
+	}
+	undelivered := []AttentionOpened{{Kind: AttentionFixUndelivered, Issue: 1, Worker: "aaaa0001", Since: askedTime, Text: "no session"}}
+
 	tests := []struct {
 		now   time.Time
 		name  string
@@ -468,6 +527,23 @@ func TestAttentionChanges_Fix(t *testing.T) {
 		{
 			name: "sent back and idle for long", state: sentBack, now: askedTime.Add(StallAfter),
 			want: []AttentionOpened{{Kind: AttentionStalled, Issue: 1, Worker: "aaaa0001", Since: askedTime, Text: "#9"}},
+		},
+		{name: "not sent, working", state: notSent(PhaseWorking, func(*Worker) {}), now: askedTime, want: undelivered},
+		{name: "not sent, idle", state: notSent(PhaseIdle, func(*Worker) {}), now: askedTime, want: undelivered},
+		{
+			name: "not sent, then asks for permission", now: askedTime,
+			state: notSent(PhaseBlocked, func(w *Worker) { w.BlockedOn, w.Ask, w.AskedAt = BlockedOnPermission, "Bash", askedTime }),
+			want:  []AttentionOpened{{Kind: AttentionPermission, Issue: 1, Worker: "aaaa0001", Since: askedTime, Text: "Bash"}},
+		},
+		{
+			name: "not sent, then asks a question", now: askedTime,
+			state: notSent(PhaseBlocked, func(w *Worker) { w.BlockedOn, w.Ask, w.AskedAt = BlockedOnQuestion, "red?", askedTime }),
+			want:  []AttentionOpened{{Kind: AttentionQuestion, Issue: 1, Worker: "aaaa0001", Since: askedTime, Text: "red?"}},
+		},
+		{
+			name: "not sent, then waits in a dialog", now: askedTime,
+			state: notSent(PhaseBlocked, func(w *Worker) { w.BlockedOn, w.Ask, w.AskedAt = BlockedOnDialog, "trust?", askedTime }),
+			want:  []AttentionOpened{{Kind: AttentionDialog, Issue: 1, Worker: "aaaa0001", Since: askedTime, Text: "trust?"}},
 		},
 	}
 

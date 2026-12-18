@@ -483,6 +483,7 @@ func applyWorkerFinished(s *State, e *Event) error {
 	w.Ask, w.Why, w.Answer, w.NotSent = "", "", nil, ""
 	w.Fix.Failure, w.Fix.NotSent = "", false
 	w.Result = &p
+	w.endFix(&s.Run.Config)
 	w.startCleanup(&s.Run.Config)
 	s.setWorker(&w)
 	s.Backlog.Stale = true

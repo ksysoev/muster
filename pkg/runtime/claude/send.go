@@ -18,6 +18,8 @@ var (
 	ErrNotAsking = errors.New("the worker does not wait for this answer")
 	// ErrBusy means the turn of the session that a fix is for has not ended. It was left as it is.
 	ErrBusy = errors.New("the worker's turn has not ended")
+	// ErrNotListed means the session that a fix is for is not listed by claude agents. Nothing was done.
+	ErrNotListed = errors.New("the worker's session is not listed")
 	// ErrStillHeld means a process still holds the session after claude stop, so that it cannot be resumed.
 	ErrStillHeld = errors.New("the session is still running after claude stop")
 	// ErrCopied means claude sent the message to a copy of the session. The copy is removed.

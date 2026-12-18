@@ -11,9 +11,15 @@ import (
 // it. A pull request that is only behind its base branch uses no attempt.
 const MaxFixes = 2
 
-// GaveUpEnded is the kind of a give-up of a pull request whose worker ended while it was to fix it. It is no verdict of
-// the merge gate.
-const GaveUpEnded VerdictKind = "ended"
+// Kinds of a give-up that are no verdict of the merge gate: the worker that was to fix the pull request did not.
+const (
+	// GaveUpEnded is a worker whose session ended while it was to fix its pull request.
+	GaveUpEnded VerdictKind = "ended"
+	// GaveUpStopped is a worker that reported ResultStopped instead of its fixed pull request.
+	GaveUpStopped VerdictKind = "stopped"
+	// GaveUpFailed is a worker that reported ResultFailed instead of its fixed pull request.
+	GaveUpFailed VerdictKind = "failed"
+)
 
 // Fix is how far muster is with sending the pull request of a worker back to it, as the merge gate asks. The counts
 // outlive each fix, so that a pull request is never sent back more than MaxFixes times.
@@ -103,7 +109,7 @@ type FixFailed struct {
 // GaveUp is the payload of EventGaveUp and of CommandGiveUp.
 type GaveUp struct {
 	// Kind is the verdict muster gives up for: red, conflict or changes-requested after MaxFixes fixes, or closed, or
-	// GaveUpEnded.
+	// GaveUpEnded, GaveUpStopped or GaveUpFailed.
 	Kind VerdictKind `json:"kind"`
 	// Detail is the detail of that verdict.
 	Detail string `json:"detail,omitempty"`
@@ -262,34 +268,39 @@ func (w *Worker) wantFix(before *Verdict, queued bool, now time.Time) {
 // FixNotStarted reports whether the last fix of w could not be prepared, so that nothing was sent.
 func (w *Worker) FixNotStarted() bool { return w.Fix.Failure != "" && w.Phase == PhaseFinished }
 
-// giveUpVerdict returns what muster gives up on the pull request of w for: the last verdict of the gate, or GaveUpEnded
-// for a worker that ended while it was to fix it.
+// giveUpVerdict returns what muster gives up on the pull request of w for: the last verdict of the gate, or the kind
+// for a worker that ended while it was to fix it, or reported that it stopped or failed.
 func (w *Worker) giveUpVerdict() Verdict {
-	if w.Phase == PhaseEnded {
+	switch {
+	case w.Phase == PhaseEnded:
 		return Verdict{Kind: GaveUpEnded}
+	case w.Result != nil && w.Result.Status == ResultStopped:
+		return Verdict{Kind: GaveUpStopped}
+	case w.Result != nil && w.Result.Status == ResultFailed:
+		return Verdict{Kind: GaveUpFailed}
+	default:
+		return w.Gate
 	}
-
-	return w.Gate
 }
 
-// prURL returns the pull request that w reported, or the one it was sent back to fix while it has no new result.
+// prURL returns the pull request that w reported, or the one it was sent back to fix while it reported none since.
 func (w *Worker) prURL() string {
-	if w.Result != nil {
+	if w.Result != nil && w.Result.PRURL != "" {
 		return w.Result.PRURL
 	}
 
 	return w.Fix.URL
 }
 
-// fixEnded returns what follows from event e, an observation of a worker: the command that gives up on its pull
-// request when the worker ended while it was to fix it, and what the run does next.
-func fixEnded(s *State, e *Event) ([]Command, error) {
+// fixGivenUp returns what follows from event e about a worker: the command that gives up on its pull request when the
+// worker did not fix it, followed by what next returns.
+func fixGivenUp(s *State, e *Event, next func(s *State, e *Event) ([]Command, error)) ([]Command, error) {
 	issue, err := issueOf(e)
 	if err != nil {
 		return nil, err
 	}
 
-	cmds, err := decide(s)
+	cmds, err := next(s, e)
 	if err != nil {
 		return nil, err
 	}
@@ -307,10 +318,12 @@ func fixEnded(s *State, e *Event) ([]Command, error) {
 	return append(giveUp, cmds...), nil
 }
 
-// endFix records in w, a worker whose session was seen to end, that muster gives up on the pull request it was sent
-// back to fix, if any: nobody fixes it now. Without merging there is no fix loop.
+// endFix records in w, a worker whose session was seen to end or that reported a result, that muster gives up on the
+// pull request it was sent back to fix, if any, unless the result is that pull request: nobody fixes it now. Without
+// merging there is no fix loop.
 func (w *Worker) endFix(cfg *RunConfig) {
-	if w.Phase == PhaseEnded && !w.Fix.StartedAt.IsZero() && w.Fix.GaveUp == "" && !cfg.NoMerge {
+	ended := w.Phase == PhaseEnded || (w.Result != nil && w.Result.Status != ResultPROpen)
+	if ended && !w.Fix.StartedAt.IsZero() && w.Fix.GaveUp == "" && !cfg.NoMerge {
 		w.Fix.GiveUp, w.Fix.Wanted = true, false
 	}
 }

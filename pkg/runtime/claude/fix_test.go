@@ -103,10 +103,21 @@ func TestRuntime_PrepareFix_BadName(t *testing.T) {
 
 // A worker whose turn does not end is not sent its pull request back: nothing in its notes is touched.
 func TestRuntime_PrepareFix_Busy(t *testing.T) {
-	for _, row := range []string{`"state":"working","pid":1`, `"state":"blocked","waitingFor":"permission prompt","pid":1`, ""} {
-		t.Run(row, func(t *testing.T) {
+	tests := []struct {
+		want error
+		row  string
+	}{
+		{row: `"state":"working","pid":1`, want: ErrBusy},
+		{row: `"state":"blocked","waitingFor":"permission prompt","pid":1`, want: ErrBusy},
+		{row: "", want: ErrNotListed},
+		{row: `"pid":1`, want: ErrNotListed},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.row, func(t *testing.T) {
 			r, runner := newTestRuntime(t)
-			listRow(runner, r, row)
+			listRow(runner, r, tt.row)
+			start := r.now()
 
 			tmp := filepath.Join(r.jobDir("aaaa0007"), "tmp")
 			writeFile(t, "r", tmp, "implement-issue", "7", "result.md")
@@ -115,8 +126,12 @@ func TestRuntime_PrepareFix_Busy(t *testing.T) {
 				Issue: 7, ID: "aaaa0007", File: "merge-fix-1.md", Aside: "result.1.md", Details: "details",
 			})
 			require.ErrorIs(t, err, core.ErrNotSent)
-			require.ErrorIs(t, err, ErrBusy)
+			require.ErrorIs(t, err, tt.want)
 			assert.Equal(t, map[string]string{"implement-issue/7/result.md": "r"}, readTree(t, tmp))
+
+			if errors.Is(tt.want, ErrNotListed) {
+				assert.Less(t, r.now().Sub(start), time.Minute, "not waited for")
+			}
 		})
 	}
 }
@@ -268,5 +283,35 @@ func TestRuntime_ObserveWorkers_StoppedForFix(t *testing.T) {
 
 		got = observeOne(t, r, runner, &core.Worker{}, row)
 		assert.Equal(t, core.WorkerEnded, got.State, row)
+	}
+}
+
+// A question from before a fix that did not reach the worker is not asked again: the worker waits for the user to paste
+// the fix. One after the fix is.
+func TestRuntime_ObserveWorkers_QuestionBeforeFix(t *testing.T) {
+	asked := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	failure := "the session was not seen to go on"
+
+	tests := []struct {
+		name string
+		want core.WorkerState
+		fix  core.Fix
+	}{
+		{name: "fix after the question", fix: core.Fix{StartedAt: asked.Add(time.Minute), Failure: failure}, want: core.WorkerIdle},
+		{name: "fix before the question", fix: core.Fix{StartedAt: asked.Add(-time.Minute), Failure: failure}, want: core.WorkerBlocked},
+		{name: "fix delivered", fix: core.Fix{StartedAt: asked.Add(time.Minute)}, want: core.WorkerBlocked},
+	}
+
+	for _, tt := range tests {
+		for _, row := range []string{`"state":"done","pid":1`, `"state":"done"`, `"state":"blocked","pid":1`} {
+			t.Run(tt.name+" "+row, func(t *testing.T) {
+				r, runner := newTestRuntime(t)
+				writeFile(t, `{"type":"assistant","timestamp":"2026-12-17T10:00:00Z","message":{"content":[{"type":"text","text":"QUESTION: red or blue?"}]}}`,
+					r.configDir, "projects", "p", "sid-7.jsonl")
+
+				got := observeOne(t, r, runner, &core.Worker{Fix: tt.fix}, row)
+				assert.Equal(t, tt.want, got.State)
+			})
+		}
 	}
 }

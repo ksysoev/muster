@@ -31,10 +31,12 @@ func commands(s *State, e *Event) ([]Command, error) {
 	case EventBacklogObserved, EventWorkerStarted, EventWorkerStartFailed:
 		return decide(s)
 	case EventWorkerObserved:
-		return fixEnded(s, e)
+		return fixGivenUp(s, e, func(s *State, _ *Event) ([]Command, error) { return decide(s) })
+	case EventWorkerFinished:
+		return fixGivenUp(s, e, cleanUpNext)
 	case EventPullRequestObserved, EventGateObserved, EventMergeFinished:
 		return mergeNext(s, e)
-	case EventWorkerFinished, EventNotesKept, EventWorkerRemoved, EventWorkerRemoveFailed, EventGaveUp:
+	case EventNotesKept, EventWorkerRemoved, EventWorkerRemoveFailed, EventGaveUp:
 		return cleanUpNext(s, e)
 	case EventAnswerGiven:
 		return sendAnswer(s, e)

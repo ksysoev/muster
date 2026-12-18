@@ -147,6 +147,11 @@ func (r *Runtime) observe(w *core.Worker, agents []agent) (core.WorkerObserved, 
 		return ask(&o, core.BlockedOnPermission, &last, r.prompt(w.ID, &last)), nil
 	case err != nil:
 		return o, err
+	case w.Fix.Failure != "" && last.Time.Before(w.Fix.StartedAt):
+		// The fix did not reach the worker, and what it said last is from before: it waits for the user to paste it.
+		o.State = core.WorkerIdle
+
+		return o, nil
 	case last.isQuestion():
 		return ask(&o, core.BlockedOnQuestion, &last, last.question()), nil
 	case row.State == stateDone && row.PID == 0 && w.Fix.Failure == "":
