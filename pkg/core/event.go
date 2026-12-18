@@ -89,6 +89,17 @@ const (
 	// EventAnswerRefused records why an answer handed to a run was not taken. It changes nothing. Its payload is
 	// AnswerRefused.
 	EventAnswerRefused EventType = "answer_refused"
+	// EventFixStarted records that a pull request that failed the merge gate is sent back to its worker, after the details
+	// were written to the worker's notes and its result was set aside, before the message is sent. Its payload is
+	// FixStarted.
+	EventFixStarted EventType = "fix_started"
+	// EventFixDelivered records that the message of a fix surely reached the worker. Its payload is FixDelivered.
+	EventFixDelivered EventType = "fix_delivered"
+	// EventFixFailed records that the message of a fix may not have reached the worker, or that the fix could not be
+	// prepared. Its payload is FixFailed.
+	EventFixFailed EventType = "fix_failed"
+	// EventGaveUp records that muster gave up on a pull request and left it to the user. Its payload is GaveUp.
+	EventGaveUp EventType = "gave_up"
 )
 
 // Event is one entry of a run's event log.

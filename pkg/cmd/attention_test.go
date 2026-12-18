@@ -19,6 +19,12 @@ func itemOf(kind core.AttentionKind, text, why string) core.Attention {
 
 func TestAttentionText(t *testing.T) {
 	answered := core.State{Workers: map[int]core.Worker{7: {Answer: &core.Answer{Text: "Use\nA"}}}}
+	undelivered := core.State{Workers: map[int]core.Worker{7: {Phase: core.PhaseIdle, Fix: core.Fix{Text: "PR https://x/1 failed"}}}}
+	notPrepared := core.State{Workers: map[int]core.Worker{7: {Phase: core.PhaseFinished, Fix: core.Fix{Failure: "no job directory"}}}}
+	gaveUp := core.State{Workers: map[int]core.Worker{7: {Fix: core.Fix{GaveUp: core.VerdictConflict, GaveUpDetail: "main"}}}}
+	closed := core.State{Workers: map[int]core.Worker{7: {Fix: core.Fix{GaveUp: core.VerdictClosed}}}}
+	stopped := core.State{Workers: map[int]core.Worker{7: {Fix: core.Fix{GaveUp: core.GaveUpStopped, URL: "https://x/1"}}}}
+	ended := core.State{Workers: map[int]core.Worker{7: {Worktree: "/w/7", Fix: core.Fix{GaveUp: core.GaveUpEnded, URL: "https://x/1"}}}}
 	milestone := core.State{Run: core.Run{Config: core.RunConfig{Milestone: "It's 1"}}}
 
 	tests := []struct {
@@ -90,6 +96,36 @@ func TestAttentionText(t *testing.T) {
 			name: "dropped from the merge queue", item: itemOf(core.AttentionMergeDropped, "https://x/40", ""),
 			want: "#7: GitHub took the pull request off its merge queue and did not merge it (https://x/40) — " +
 				"merge or close it yourself, muster does not ask again",
+		},
+		{
+			name: "fix not delivered", item: itemOf(core.AttentionFixUndelivered, "not woken", ""), state: undelivered,
+			want: "#7: the fix of its pull request may not have reached the worker (not woken) — " +
+				"claude attach aaaa0007 and paste: PR https://x/1 failed",
+		},
+		{
+			name: "fix not prepared", item: itemOf(core.AttentionFixUndelivered, "no job directory", ""), state: notPrepared,
+			want: "#7: the fix of its pull request could not be prepared (no job directory) — " +
+				"fix that, and muster tries again in 10 minutes, when the merge gate says something else or when the run is resumed",
+		},
+		{
+			name: "gave up", item: itemOf(core.AttentionGaveUp, "https://x/1", ""), state: gaveUp,
+			want: "#7: muster gave up on its pull request https://x/1 (conflict main after 2 fixes) — " +
+				"it is yours now, the worker is kept: claude attach aaaa0007",
+		},
+		{
+			name: "closed", item: itemOf(core.AttentionGaveUp, "https://x/1", ""), state: closed,
+			want: "#7: muster gave up on its pull request https://x/1 (closed without merging) — " +
+				"it is yours now, the worker is kept: claude attach aaaa0007",
+		},
+		{
+			name: "worker stopped", item: itemOf(core.AttentionGaveUp, "https://x/1", ""), state: stopped,
+			want: "#7: muster gave up on its pull request https://x/1 (its worker stopped instead of fixing it) — " +
+				"it is yours now, the worker is kept: claude attach aaaa0007",
+		},
+		{
+			name: "worker ended", item: itemOf(core.AttentionGaveUp, "https://x/1", ""), state: ended,
+			want: "#7: muster gave up on its pull request https://x/1 (its worker ended before it fixed it) — " +
+				"it is yours now, its worktree is kept: /w/7",
 		},
 		{
 			name: "workers unreadable", item: itemOf(core.AttentionUnreadable, "no login", ""),

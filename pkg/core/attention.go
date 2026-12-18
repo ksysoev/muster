@@ -47,16 +47,23 @@ const (
 	AttentionUnreadable AttentionKind = "workers_unreadable"
 	// AttentionGitHubUnreadable is a run whose calls of GitHub have been failing for UnreadableAfter.
 	AttentionGitHubUnreadable AttentionKind = "github_unreadable"
+	// AttentionFixUndelivered is a pull request that muster sent back to its worker without being sure that the message
+	// arrived, or whose fix could not be prepared, so that nothing was sent.
+	AttentionFixUndelivered AttentionKind = "fix_undelivered"
+	// AttentionGaveUp is a pull request that muster gave up on after MaxFixes fixes, that was closed without being merged
+	// or whose worker ended while it was to fix it. It stays open for the rest of the run.
+	AttentionGaveUp AttentionKind = "gave_up"
 )
 
 // known reports whether k is one of the attention kinds.
 func (k AttentionKind) known() bool {
-	return k.ofIssue() || k.ofWorker() || k == AttentionUnreadable || k == AttentionGitHubUnreadable || k == AttentionNotClosed || k == AttentionMergeDropped
+	return k.ofIssue() || k.ofWorker() || k == AttentionUnreadable || k == AttentionGitHubUnreadable || k == AttentionNotClosed ||
+		k == AttentionMergeDropped || k == AttentionGaveUp
 }
 
-// ofWorker reports whether an item of kind k is about a worker.
+// ofWorker reports whether an item of kind k is about an active worker.
 func (k AttentionKind) ofWorker() bool {
-	return k.asks() || k == AttentionStalled || k == AttentionNoResult
+	return k.asks() || k == AttentionStalled || k == AttentionNoResult || k == AttentionFixUndelivered
 }
 
 // ofIssue reports whether an item of kind k is about an issue that has not been started.
@@ -177,6 +184,10 @@ func wantedAttention(s *State, now time.Time) []AttentionOpened {
 
 		switch {
 		case !w.Active():
+			if item, ok := fixAttention(&w); ok {
+				wanted = append(wanted, item)
+			}
+
 			if item, ok := mergeAttention(s, &w); ok {
 				wanted = append(wanted, item)
 			}
@@ -224,8 +235,21 @@ func (s *State) openItems(match func(a *Attention) bool) []AttentionOpened {
 	return items
 }
 
-// workerAttention returns the item of the active worker w at the time now, if it needs the user.
+// workerAttention returns the item of the active worker w at the time now, if it needs the user. A fix that may not have
+// reached the worker comes before all but what the worker asks: until it does, the worker has nothing else to do.
 func workerAttention(s *State, w *Worker, now time.Time) (AttentionOpened, bool) {
+	item, ok := phaseAttention(s, w, now)
+
+	// What the worker asks comes first: the user may have pasted the fix already.
+	if w.Fix.Failure != "" && (!ok || !item.Kind.asks()) {
+		return AttentionOpened{Kind: AttentionFixUndelivered, Issue: w.Issue, Worker: w.ID, Since: w.Fix.StartedAt, Text: w.Fix.Failure}, true
+	}
+
+	return item, ok
+}
+
+// phaseAttention returns the item that the phase of w, an active worker, calls for at the time now, if any.
+func phaseAttention(s *State, w *Worker, now time.Time) (AttentionOpened, bool) {
 	item := AttentionOpened{Issue: w.Issue, Worker: w.ID, Since: w.AskedAt, Text: w.Ask}
 
 	switch w.Phase {
@@ -247,9 +271,10 @@ func workerAttention(s *State, w *Worker, now time.Time) (AttentionOpened, bool)
 	case PhaseIdle:
 		item.Since, item.Text = w.Since, strings.Join(s.closingPRs(w.Issue), ", ")
 
-		// Before the backlog is read nobody knows whether the pull request is still open.
+		// Before the backlog is read nobody knows whether the pull request is still open. A worker that was sent back
+		// has its pull request open: it is to fix it.
 		item.Kind = AttentionNoResult
-		if item.Text != "" || (!s.Backlog.Observed && s.isOpen(&item)) {
+		if w.Fix.StartedAt.IsZero() && (item.Text != "" || (!s.Backlog.Observed && s.isOpen(&item))) {
 			return item, true
 		}
 
@@ -259,6 +284,22 @@ func workerAttention(s *State, w *Worker, now time.Time) (AttentionOpened, bool)
 	default:
 		return AttentionOpened{}, false
 	}
+}
+
+// fixAttention returns the item about the fix of the pull request of w, which has reached its end, if it needs the user.
+func fixAttention(w *Worker) (AttentionOpened, bool) {
+	item := AttentionOpened{Issue: w.Issue, Worker: w.ID}
+
+	switch {
+	case w.Fix.GaveUp != "":
+		item.Kind, item.Since, item.Text = AttentionGaveUp, w.Fix.GaveUpAt, w.prURL()
+	case w.WaitsForMerge() && w.Fix.Failure != "":
+		item.Kind, item.Since, item.Text = AttentionFixUndelivered, w.Fix.StartedAt, w.Fix.Failure
+	default:
+		return AttentionOpened{}, false
+	}
+
+	return item, true
 }
 
 // mergeAttention returns the item about the pull request of the finished worker w, if it needs the user.

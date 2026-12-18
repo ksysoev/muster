@@ -203,6 +203,63 @@ func (_c *MockRuntime_ObserveWorkers_Call) RunAndReturn(run func(context.Context
 	return _c
 }
 
+// PrepareFix provides a mock function with given fields: ctx, cmd
+func (_m *MockRuntime) PrepareFix(ctx context.Context, cmd PrepareFix) (string, error) {
+	ret := _m.Called(ctx, cmd)
+
+	if len(ret) == 0 {
+		panic("no return value specified for PrepareFix")
+	}
+
+	var r0 string
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, PrepareFix) (string, error)); ok {
+		return rf(ctx, cmd)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, PrepareFix) string); ok {
+		r0 = rf(ctx, cmd)
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, PrepareFix) error); ok {
+		r1 = rf(ctx, cmd)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MockRuntime_PrepareFix_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'PrepareFix'
+type MockRuntime_PrepareFix_Call struct {
+	*mock.Call
+}
+
+// PrepareFix is a helper method to define mock.On call
+//   - ctx context.Context
+//   - cmd PrepareFix
+func (_e *MockRuntime_Expecter) PrepareFix(ctx interface{}, cmd interface{}) *MockRuntime_PrepareFix_Call {
+	return &MockRuntime_PrepareFix_Call{Call: _e.mock.On("PrepareFix", ctx, cmd)}
+}
+
+func (_c *MockRuntime_PrepareFix_Call) Run(run func(ctx context.Context, cmd PrepareFix)) *MockRuntime_PrepareFix_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(PrepareFix))
+	})
+	return _c
+}
+
+func (_c *MockRuntime_PrepareFix_Call) Return(_a0 string, _a1 error) *MockRuntime_PrepareFix_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MockRuntime_PrepareFix_Call) RunAndReturn(run func(context.Context, PrepareFix) (string, error)) *MockRuntime_PrepareFix_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ReadResults provides a mock function with given fields: ctx, workers
 func (_m *MockRuntime) ReadResults(ctx context.Context, workers []Worker) ([]WorkerFinished, error) {
 	ret := _m.Called(ctx, workers)
@@ -305,6 +362,53 @@ func (_c *MockRuntime_RemoveWorker_Call) Return(_a0 error) *MockRuntime_RemoveWo
 }
 
 func (_c *MockRuntime_RemoveWorker_Call) RunAndReturn(run func(context.Context, RemoveWorker) error) *MockRuntime_RemoveWorker_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SendFix provides a mock function with given fields: ctx, cmd
+func (_m *MockRuntime) SendFix(ctx context.Context, cmd DeliverFix) error {
+	ret := _m.Called(ctx, cmd)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SendFix")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, DeliverFix) error); ok {
+		r0 = rf(ctx, cmd)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// MockRuntime_SendFix_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SendFix'
+type MockRuntime_SendFix_Call struct {
+	*mock.Call
+}
+
+// SendFix is a helper method to define mock.On call
+//   - ctx context.Context
+//   - cmd DeliverFix
+func (_e *MockRuntime_Expecter) SendFix(ctx interface{}, cmd interface{}) *MockRuntime_SendFix_Call {
+	return &MockRuntime_SendFix_Call{Call: _e.mock.On("SendFix", ctx, cmd)}
+}
+
+func (_c *MockRuntime_SendFix_Call) Run(run func(ctx context.Context, cmd DeliverFix)) *MockRuntime_SendFix_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(DeliverFix))
+	})
+	return _c
+}
+
+func (_c *MockRuntime_SendFix_Call) Return(_a0 error) *MockRuntime_SendFix_Call {
+	_c.Call.Return(_a0)
+	return _c
+}
+
+func (_c *MockRuntime_SendFix_Call) RunAndReturn(run func(context.Context, DeliverFix) error) *MockRuntime_SendFix_Call {
 	_c.Call.Return(run)
 	return _c
 }

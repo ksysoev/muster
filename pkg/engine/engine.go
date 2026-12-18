@@ -308,6 +308,13 @@ func (e *Engine) execute(ctx context.Context) error {
 			err = e.removeWorker(ctx, &cmd)
 		case core.CommandSendMessage:
 			err = e.sendMessage(ctx, &cmd)
+		case core.CommandSendFix:
+			err = e.sendFix(ctx, &cmd)
+		case core.CommandGiveUp:
+			var p core.GaveUp
+			if err = decode(&cmd, &p); err == nil {
+				err = e.record(ctx, core.EventGaveUp, p)
+			}
 		case core.CommandWaitForWork:
 			err = e.waitForWork(ctx, &cmd)
 		case core.CommandFinishRun:
@@ -577,6 +584,54 @@ func (e *Engine) removeWorker(ctx context.Context, cmd *core.Command) error {
 	return e.record(ctx, core.EventWorkerRemoved, core.WorkerRemoved{Issue: p.Issue, ID: p.ID})
 }
 
+// sendFix sends a pull request that failed the merge gate back to its worker and records how that went: the details
+// are written to the worker's notes and its result is set aside, which is recorded as fix_started, and then the message
+// is sent. A fix that could not be prepared is recorded as failed, with nothing sent. Canceling ctx ends the wait for
+// the worker's turn to end, and records nothing; once the fix is prepared it stops nothing, so that no worker is left
+// stopped halfway.
+func (e *Engine) sendFix(ctx context.Context, cmd *core.Command) error {
+	var p core.SendFix
+	if err := decode(cmd, &p); err != nil {
+		return err
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	path, err := e.cfg.Runtime.PrepareFix(ctx, core.PrepareFix{
+		Issue: p.Issue, ID: p.ID, File: p.File, Aside: p.Aside, Details: core.FixDetails(&p),
+	})
+
+	switch {
+	case err != nil && ctx.Err() != nil:
+		// Nothing is recorded: the next run asks for the fix again.
+		return ctx.Err()
+	case err != nil:
+		return e.record(ctx, core.EventFixFailed, core.FixFailed{
+			Issue: p.Issue, ID: p.ID, Reason: err.Error(), NotSent: true, Gone: errors.Is(err, core.ErrWorkerGone),
+		})
+	}
+
+	err = e.record(ctx, core.EventFixStarted, core.FixStarted{
+		Issue: p.Issue, ID: p.ID, Kind: p.Kind, Detail: p.Detail, Attempt: p.Attempt, URL: p.URL, File: path,
+	})
+	if err != nil {
+		return err
+	}
+
+	w := e.state.Workers[p.Issue]
+
+	err = e.cfg.Runtime.SendFix(context.WithoutCancel(ctx), core.DeliverFix{Issue: p.Issue, ID: p.ID, Worktree: p.Worktree, Text: w.Fix.Text})
+	if err != nil {
+		return e.record(ctx, core.EventFixFailed, core.FixFailed{
+			Issue: p.Issue, ID: p.ID, Reason: err.Error(), NotSent: errors.Is(err, core.ErrNotSent),
+		})
+	}
+
+	return e.record(ctx, core.EventFixDelivered, core.FixDelivered{Issue: p.Issue, ID: p.ID})
+}
+
 // waitForWork records until when the run waits for new work.
 func (e *Engine) waitForWork(ctx context.Context, cmd *core.Command) error {
 	var p core.WaitForWork
@@ -685,8 +740,8 @@ func (e *Engine) observeBacklog(ctx context.Context) error {
 // and the next one begins with the pull request it did not read.
 //
 // A run that merges reads what the merge gate needs to know. It does so once it knows the backlog, as it tells what a
-// merge unblocks. A pull request that is to be merged ends the look, and the next one begins after it: what was seen
-// of the others may not be true any more once it is merged.
+// merge unblocks. A pull request that is to be merged, sent back to its worker or given up on ends the look, and the
+// next one begins after it: what was seen of the others may not be true any more once it is merged.
 func (e *Engine) observePullRequests(ctx context.Context) error {
 	merges := !e.state.Run.Config.NoMerge
 
@@ -766,7 +821,7 @@ pullRequests:
 
 		read = true
 
-		if w = e.state.Workers[issue]; w.Merge.Wanted {
+		if w = e.state.Workers[issue]; w.Merge.Wanted || w.Fix.Wanted || w.Fix.GiveUp {
 			e.firstPullRequest = issue + 1
 			e.nextPullRequests = time.Time{}
 

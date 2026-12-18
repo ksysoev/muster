@@ -27,6 +27,10 @@ const (
 	CommandRemoveWorker CommandType = "remove_worker"
 	// CommandSendMessage sends the user's answer to a worker that asked a question. Its payload is SendMessage.
 	CommandSendMessage CommandType = "send_message"
+	// CommandSendFix sends a pull request that failed the merge gate back to its worker. Its payload is SendFix.
+	CommandSendFix CommandType = "send_fix"
+	// CommandGiveUp gives up on a pull request that was sent back MaxFixes times or was closed. Its payload is GaveUp.
+	CommandGiveUp CommandType = "give_up"
 	// CommandWaitForWork makes the run wait for new issues before it ends. Its payload is WaitForWork.
 	CommandWaitForWork CommandType = "wait_for_work"
 	// CommandFinishRun ends the run. Its payload is FinishRun.

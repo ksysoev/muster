@@ -54,7 +54,8 @@ func Reduce(s State, e Event) (State, []Command, error) {
 		err = applyWorkerFinished(&next, &e)
 	case EventPullRequestObserved:
 		err = applyPullRequestObserved(&next, &e)
-	case EventGateObserved, EventMergeStarted, EventMergeFinished, EventBranchDeleted, EventBranchDeleteFailed:
+	case EventGateObserved, EventMergeStarted, EventMergeFinished, EventBranchDeleted, EventBranchDeleteFailed,
+		EventFixStarted, EventFixDelivered, EventFixFailed, EventGaveUp:
 		err = applyMergeEvent(&next, &e)
 	case EventNotesKept:
 		err = applyNotesKept(&next, &e)
@@ -117,8 +118,9 @@ func applyRunStarted(run *Run, e *Event) error {
 
 // applyRunResumed continues the run with a new configuration. The backlog is forgotten, so that nothing is decided on
 // facts from before the pause, and so are workers that never got a session: their issues may be tried again. A cleanup
-// that did not come to its end starts again, and the merge gate looks at every pull request anew. What the user knows of the backlog is kept, and so is a wait for new work,
-// see keepsWait.
+// that did not come to its end starts again, and the merge gate looks at every pull request anew, except one to give up
+// on. A fix that was being sent is not sent again: nobody knows whether it arrived. What the user knows of the backlog
+// is kept, and so is a wait for new work, see keepsWait.
 func applyRunResumed(s *State, e *Event) error {
 	if !s.Run.Started {
 		return invalidEvent(e, "run not started")
@@ -141,7 +143,17 @@ func applyRunResumed(s *State, e *Event) error {
 	for issue := range s.Workers {
 		w := s.Workers[issue]
 		w.startCleanup(&s.Run.Config)
-		w.Gate, w.Merge.Wanted = Verdict{}, false
+		w.Merge.Wanted, w.Fix.Wanted = false, false
+
+		// Without merging there is no fix loop, and a pull request that waits is checked instead.
+		if s.Run.Config.NoMerge {
+			w.Fix.GiveUp = false
+		}
+
+		// A pull request to give up on is not looked at again: it may be closed.
+		if !w.Fix.GiveUp {
+			w.Gate = Verdict{}
+		}
 
 		// Nobody knows how the worker was in between, so the time without muster does not count.
 		if w.Phase == PhaseIdle && !s.hasItem(w.ID, AttentionStalled, AttentionNoResult) {
@@ -153,6 +165,10 @@ func applyRunResumed(s *State, e *Event) error {
 			answer := *w.Answer
 			answer.Failure = "muster ended while it was sending the answer"
 			w.Answer = &answer
+		}
+
+		if w.Fix.Sending {
+			w.Fix.Sending, w.Fix.Failure = false, "muster ended while it was sending the fix"
 		}
 
 		s.Workers[issue] = w

@@ -208,6 +208,8 @@ type Worker struct {
 	Reason string `json:"reason,omitempty"`
 	// Merge is how far muster is with merging the pull request.
 	Merge Merge `json:"merge,omitzero"`
+	// Fix is how far muster is with sending the pull request back to the worker.
+	Fix Fix `json:"fix,omitzero"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`
 }
@@ -222,10 +224,10 @@ func (w *Worker) Active() bool {
 	}
 }
 
-// WaitsForMerge reports whether the worker reported a pull request that is neither merged nor closed. Such a worker
-// takes up no slot. A pull request that cannot be read counts as waiting.
+// WaitsForMerge reports whether the worker reported a pull request that is neither merged nor closed, and that muster
+// did not give up on. Such a worker takes up no slot. A pull request that cannot be read counts as waiting.
 func (w *Worker) WaitsForMerge() bool {
-	if w.Phase != PhaseFinished || w.Result == nil || w.Result.Status != ResultPROpen {
+	if w.Phase != PhaseFinished || w.Result == nil || w.Result.Status != ResultPROpen || w.Fix.GaveUp != "" {
 		return false
 	}
 
@@ -395,12 +397,19 @@ func applyWorkerObserved(s *State, e *Event) error {
 		w.NotSent = ""
 	}
 
+	// A worker that does something got the fix that may not have reached it, or the user pasted it. One that surely
+	// did not reach it may be what the worker still did before.
+	if (p.State == WorkerWorking || p.State == WorkerBlocked) && !w.Fix.NotSent {
+		w.Fix.Failure = ""
+	}
+
 	w.Phase = phaseOf(p.State)
 	w.BlockedOn = p.BlockedOn
 	w.AskedAt = p.AskedAt
 	w.Ask, w.Why = p.Ask, p.Why
 	w.EndState = p.EndState
 	w.Since = e.Time
+	w.endFix(&s.Run.Config)
 
 	// The answer is kept while the worker goes on, so that the same question cannot be answered again if it comes back.
 	if p.State == WorkerBlocked && !w.answered() {
@@ -446,7 +455,7 @@ func invalidObservation(p *WorkerObserved) string {
 	return ""
 }
 
-// applyWorkerFinished records the result of a worker.
+// applyWorkerFinished records the result of a worker. Of a worker that was sent back, the fix is over then.
 func applyWorkerFinished(s *State, e *Event) error {
 	var p WorkerFinished
 	if err := decodePayload(e, &p); err != nil {
@@ -472,7 +481,9 @@ func applyWorkerFinished(s *State, e *Event) error {
 	w.BlockedOn = ""
 	w.AskedAt = time.Time{}
 	w.Ask, w.Why, w.Answer, w.NotSent = "", "", nil, ""
+	w.Fix.Failure, w.Fix.NotSent = "", false
 	w.Result = &p
+	w.endFix(&s.Run.Config)
 	w.startCleanup(&s.Run.Config)
 	s.setWorker(&w)
 	s.Backlog.Stale = true
