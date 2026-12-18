@@ -13,7 +13,8 @@ const MaxFixes = 2
 
 // Kinds of a give-up that are no verdict of the merge gate: the worker that was to fix the pull request did not.
 const (
-	// GaveUpEnded is a worker whose session ended while it was to fix its pull request.
+	// GaveUpEnded is a worker whose session ended while it was to fix its pull request, or was gone when it was to be
+	// sent it.
 	GaveUpEnded VerdictKind = "ended"
 	// GaveUpStopped is a worker that reported ResultStopped instead of its fixed pull request.
 	GaveUpStopped VerdictKind = "stopped"
@@ -66,6 +67,8 @@ type Fix struct {
 	// NotSent is true when the message of the last fix surely did not reach the worker. Its Failure stays then until the
 	// worker reports a new result: that the worker does something does not say that the user pasted it.
 	NotSent bool `json:"not_sent,omitempty"`
+	// Gone is true when the fix could not be prepared because the worker's session is gone, so that muster gives up.
+	Gone bool `json:"gone,omitempty"`
 }
 
 // FixStarted is the payload of EventFixStarted.
@@ -104,6 +107,8 @@ type FixFailed struct {
 	Issue int `json:"issue"`
 	// NotSent says that nothing was sent at all.
 	NotSent bool `json:"not_sent,omitempty"`
+	// Gone says that the fix could not be prepared because the worker's session is gone: none ever reaches it.
+	Gone bool `json:"gone,omitempty"`
 }
 
 // GaveUp is the payload of EventGaveUp and of CommandGiveUp.
@@ -171,15 +176,16 @@ type DeliverFix struct {
 	Issue int
 }
 
-// FixMessage returns the message that sends the pull request at url back to its worker for the verdict kind, as attempt
-// k of MaxFixes, with the details in the file at path. It never begins with "-" or "/", so that it is not taken for a flag
-// or a command.
-func FixMessage(url string, kind VerdictKind, attempt int, path string) string {
+// FixMessage returns the message that sends the pull request at url back to its worker for the verdict kind with its
+// detail, as attempt k of MaxFixes, with the details in the file at path. A pull request that is behind its base
+// branch, the detail, uses no attempt: attempt is the count so far. It never begins with "-" or "/", so that it is not
+// taken for a flag or a command.
+func FixMessage(url string, kind VerdictKind, detail string, attempt int, path string) string {
 	const last = "push (no force-push), wait for CI, then write result.md again as your last step."
 
 	if kind == VerdictBehind {
-		return fmt.Sprintf("PR %s is behind its base branch (behind, no attempt used, %d/%d so far). Details: %s. "+
-			"Bring it up to date, %s", url, attempt, MaxFixes, path, last)
+		return fmt.Sprintf("PR %s is behind %s: no fix attempt used (%d of %d so far). Details: %s. "+
+			"Bring it up to date, %s", url, baseOf(detail), attempt, MaxFixes, path, last)
 	}
 
 	return fmt.Sprintf("PR %s failed the merge gate (%s, attempt %d/%d). Details: %s. Fix it, %s",
@@ -189,18 +195,15 @@ func FixMessage(url string, kind VerdictKind, attempt int, path string) string {
 // FixDetails returns the content of the file with the details of the fix p, in Markdown. It says what the verdict of
 // the merge gate tells, and how to find out more.
 func FixDetails(p *SendFix) string {
-	base := p.Detail
-	if base == "" {
-		base = "the base branch"
-	}
+	base := baseOf(p.Detail)
 
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "# Merge gate failed for PR %s: %s\n\n", p.URL, p.Kind)
-
 	if p.Kind == VerdictBehind {
-		fmt.Fprintf(&b, "No attempt used: %d of %d so far.\n\n", p.Attempt, p.Max)
+		fmt.Fprintf(&b, "# PR %s is behind %s\n\n", p.URL, base)
+		fmt.Fprintf(&b, "No fix attempt used: %d of %d so far.\n\n", p.Attempt, p.Max)
 	} else {
+		fmt.Fprintf(&b, "# Merge gate failed for PR %s: %s\n\n", p.URL, p.Kind)
 		fmt.Fprintf(&b, "Attempt %d of %d.\n\n", p.Attempt, p.Max)
 	}
 
@@ -225,6 +228,15 @@ func FixDetails(p *SendFix) string {
 		"last step.\n")
 
 	return b.String()
+}
+
+// baseOf returns the base branch that a verdict names in its detail, or words for it when it names none.
+func baseOf(detail string) string {
+	if detail == "" {
+		return "the base branch"
+	}
+
+	return detail
 }
 
 // fixNames returns the attempt of the next fix for the verdict kind and the names of its file and of the result that it
@@ -272,7 +284,7 @@ func (w *Worker) FixNotStarted() bool { return w.Fix.Failure != "" && w.Phase ==
 // for a worker that ended while it was to fix it, or reported that it stopped or failed.
 func (w *Worker) giveUpVerdict() Verdict {
 	switch {
-	case w.Phase == PhaseEnded:
+	case w.Phase == PhaseEnded || w.Fix.Gone:
 		return Verdict{Kind: GaveUpEnded}
 	case w.Result != nil && w.Result.Status == ResultStopped:
 		return Verdict{Kind: GaveUpStopped}
@@ -402,7 +414,7 @@ func applyFixStarted(s *State, e *Event) error {
 	}
 
 	f.Kind, f.Detail, f.Attempt, f.URL, f.File = p.Kind, p.Detail, p.Attempt, p.URL, p.File
-	f.Text = FixMessage(p.URL, p.Kind, p.Attempt, p.File)
+	f.Text = FixMessage(p.URL, p.Kind, p.Detail, p.Attempt, p.File)
 	f.StartedAt, f.DeliveredAt, f.FailedAt, f.Failure = e.Time, time.Time{}, time.Time{}, ""
 	f.Wanted, f.Sending, f.NotSent = false, true, false
 
@@ -438,6 +450,9 @@ func applyFixSettled(s *State, e *Event) error {
 		f.DeliveredAt = e.Time
 	case f.Sending:
 		f.Failure, f.NotSent = p.Reason, p.NotSent
+	case e.Type == EventFixFailed && w.WaitsForMerge() && f.Wanted && p.Gone:
+		// Nobody can fix it any more: given up as on a worker that ended.
+		f.Wanted, f.Gone, f.GiveUp = false, true, true
 	case e.Type == EventFixFailed && w.WaitsForMerge() && f.Wanted:
 		f.Wanted, f.Failure, f.FailedAt = false, p.Reason, e.Time
 	default:

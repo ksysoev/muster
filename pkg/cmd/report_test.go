@@ -366,6 +366,7 @@ func TestReporter_Fix(t *testing.T) {
 	notPrepared := core.Worker{Phase: core.PhaseFinished, Fix: core.Fix{Failure: "no job directory"}}
 	gaveUp := core.Worker{Phase: core.PhaseFinished, Fix: core.Fix{GaveUp: core.VerdictRed, GaveUpDetail: "a,b"}}
 	closed := core.Worker{Phase: core.PhaseFinished, Fix: core.Fix{GaveUp: core.VerdictClosed}}
+	gone := core.Worker{Phase: core.PhaseFinished, Fix: core.Fix{Gone: true, GiveUp: true}}
 	stopped := core.Worker{Phase: core.PhaseFinished, Fix: core.Fix{GaveUp: core.GaveUpStopped, URL: "https://x/1"}}
 	failed := core.Worker{Phase: core.PhaseFinished, Fix: core.Fix{GaveUp: core.GaveUpFailed, URL: "https://x/1"}}
 	ended := core.Worker{Phase: core.PhaseEnded, Worktree: "/w/7", Fix: core.Fix{GaveUp: core.GaveUpEnded, URL: "https://x/1"}}
@@ -394,6 +395,11 @@ func TestReporter_Fix(t *testing.T) {
 			name: "not prepared", typ: core.EventFixFailed, worker: notPrepared,
 			payload: `{"issue":7,"id":"aaaa0007","reason":"no job directory","not_sent":true}`,
 			want:    "#7: the fix could not be prepared (no job directory), nothing was sent to worker aaaa0007\n",
+		},
+		{
+			name: "not prepared, worker gone", typ: core.EventFixFailed, worker: gone,
+			payload: `{"issue":7,"id":"aaaa0007","reason":"not listed","not_sent":true,"gone":true}`,
+			want:    "#7: the fix could not be prepared (not listed), nothing was sent to worker aaaa0007\n",
 		},
 		{
 			name: "gave up", typ: core.EventGaveUp, worker: gaveUp, payload: `{"issue":7,"kind":"red","url":"https://x/1"}`,

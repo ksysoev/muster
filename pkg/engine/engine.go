@@ -608,7 +608,9 @@ func (e *Engine) sendFix(ctx context.Context, cmd *core.Command) error {
 		// Nothing is recorded: the next run asks for the fix again.
 		return ctx.Err()
 	case err != nil:
-		return e.record(ctx, core.EventFixFailed, core.FixFailed{Issue: p.Issue, ID: p.ID, Reason: err.Error(), NotSent: true})
+		return e.record(ctx, core.EventFixFailed, core.FixFailed{
+			Issue: p.Issue, ID: p.ID, Reason: err.Error(), NotSent: true, Gone: errors.Is(err, core.ErrWorkerGone),
+		})
 	}
 
 	err = e.record(ctx, core.EventFixStarted, core.FixStarted{

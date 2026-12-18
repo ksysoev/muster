@@ -149,7 +149,7 @@ func TestMerge_FixLoop(t *testing.T) {
 	assert.Equal(t, ActivityWorker, Remaining(&s.state))
 	assert.Equal(t, 1, w.Fix.Attempts)
 	assert.True(t, w.Fix.Sending)
-	assert.Equal(t, FixMessage("https://x/1", VerdictRed, 1, fixFile), w.Fix.Text)
+	assert.Equal(t, FixMessage("https://x/1", VerdictRed, "test", 1, fixFile), w.Fix.Text)
 
 	assert.Empty(t, s.do(time.Minute, EventFixDelivered, FixDelivered{Issue: 1, ID: "aaaa"}))
 	assert.Equal(t, startTime.Add(time.Minute), s.state.Workers[1].Fix.DeliveredAt)
@@ -319,6 +319,28 @@ func TestMerge_FixEnded(t *testing.T) {
 		assert.Contains(t, opened, AttentionOpened{
 			Kind: AttentionGaveUp, Issue: 1, Worker: "aaaa", Since: startTime.Add(time.Minute), Text: "https://x/1",
 		})
+	})
+
+	t.Run("gone before it was sent back", func(t *testing.T) {
+		s := merging(t)
+		s.sees(0, red)
+
+		gone := FixFailed{Issue: 1, ID: "aaaa", Reason: "the worker's session is not listed", NotSent: true, Gone: true}
+		require.Equal(t, []string{"give_up/1"}, s.do(0, EventFixFailed, gone))
+
+		w := s.state.Workers[1]
+		assert.Empty(t, w.Fix.Failure, "nothing to retry")
+
+		cmds, err := fixCommands(&s.state, &w)
+		require.NoError(t, err)
+		require.Len(t, cmds, 1)
+		assert.JSONEq(t, `{"issue":1,"kind":"ended","url":"https://x/1"}`, string(cmds[0].Payload))
+
+		s.do(0, EventGaveUp, GaveUp{Issue: 1, Kind: GaveUpEnded, URL: "https://x/1"})
+		assert.Equal(t, GaveUpEnded, s.state.Workers[1].Fix.GaveUp)
+		assert.Equal(t, ActivityNone, Remaining(&s.state))
+		w = s.state.Workers[1]
+		assert.False(t, w.WaitsForMerge(), "not tried again")
 	})
 
 	t.Run("not merging", func(t *testing.T) {
@@ -559,24 +581,30 @@ func TestFixMessage(t *testing.T) {
 	tests := []struct {
 		name    string
 		kind    VerdictKind
+		detail  string
 		want    string
 		attempt int
 	}{
 		{
-			name: "red", kind: VerdictRed, attempt: 1,
+			name: "red", kind: VerdictRed, detail: "tests", attempt: 1,
 			want: "PR https://x/1 failed the merge gate (red, attempt 1/2). Details: /n/merge-fix-1.md. Fix it, push (no " +
 				"force-push), wait for CI, then write result.md again as your last step.",
 		},
 		{
-			name: "behind", kind: VerdictBehind, attempt: 1,
-			want: "PR https://x/1 is behind its base branch (behind, no attempt used, 1/2 so far). Details: /n/merge-fix-1.md. " +
+			name: "behind", kind: VerdictBehind, detail: "main", attempt: 1,
+			want: "PR https://x/1 is behind main: no fix attempt used (1 of 2 so far). Details: /n/merge-fix-1.md. " +
+				"Bring it up to date, push (no force-push), wait for CI, then write result.md again as your last step.",
+		},
+		{
+			name: "behind without a base", kind: VerdictBehind,
+			want: "PR https://x/1 is behind the base branch: no fix attempt used (0 of 2 so far). Details: /n/merge-fix-1.md. " +
 				"Bring it up to date, push (no force-push), wait for CI, then write result.md again as your last step.",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, FixMessage("https://x/1", tt.kind, tt.attempt, "/n/merge-fix-1.md"))
+			assert.Equal(t, tt.want, FixMessage("https://x/1", tt.kind, tt.detail, tt.attempt, "/n/merge-fix-1.md"))
 		})
 	}
 }
@@ -591,7 +619,10 @@ func TestFixDetails(t *testing.T) {
 		{name: "red", kind: VerdictRed, detail: "a,b", want: []string{"Attempt 1 of 2.", "Failed checks: a, b", "gh pr checks https://x/1"}},
 		{name: "conflict", kind: VerdictConflict, detail: "main", want: []string{"conflicts with main", "Merge origin/main", "no force-push"}},
 		{name: "conflict without a base", kind: VerdictConflict, want: []string{"conflicts with the base branch"}},
-		{name: "behind", kind: VerdictBehind, detail: "dev", want: []string{"No attempt used: 1 of 2 so far.", "behind dev", "origin/dev"}},
+		{
+			name: "behind", kind: VerdictBehind, detail: "dev",
+			want: []string{"# PR https://x/1 is behind dev\n", "No fix attempt used: 1 of 2 so far.", "origin/dev"},
+		},
 		{name: "changes requested", kind: VerdictChangesRequested, want: []string{"gh pr view https://x/1 --comments"}},
 	}
 
@@ -599,7 +630,12 @@ func TestFixDetails(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := FixDetails(&SendFix{URL: "https://x/1", Kind: tt.kind, Detail: tt.detail, Attempt: 1, Max: MaxFixes})
 
-			assert.Contains(t, got, "# Merge gate failed for PR https://x/1: "+string(tt.kind)+"\n")
+			if tt.kind == VerdictBehind {
+				assert.NotContains(t, got, "failed")
+			} else {
+				assert.Contains(t, got, "# Merge gate failed for PR https://x/1: "+string(tt.kind)+"\n")
+			}
+
 			assert.Contains(t, got, "then write result.md again as your last step.\n")
 
 			for _, want := range tt.want {

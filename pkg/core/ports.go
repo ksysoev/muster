@@ -69,7 +69,8 @@ type Runtime interface {
 	// PrepareFix writes cmd.Details to the file cmd.File in the notes of a finished worker and renames its result to
 	// cmd.Aside, so that the worker counts as working again, and returns the absolute path of the file. It waits until
 	// the worker's turn has ended first, and does nothing when it does not end; canceling ctx ends the wait. It is safe
-	// to repeat: a result that was set aside already is fine. Its errors wrap ErrNotSent.
+	// to repeat: a result that was set aside already is fine. Its errors wrap ErrNotSent, and also ErrWorkerGone when the
+	// worker's session or its job directory is gone.
 	PrepareFix(ctx context.Context, cmd PrepareFix) (string, error)
 	// SendFix sends the message of a fix to a worker whose turn ended, in the way SendMessage does. It returns nil only
 	// when the worker surely got it. Otherwise it returns an error, and the message may or may not have arrived, unless
@@ -109,6 +110,10 @@ var ErrStartUnknown = errors.New("cannot tell whether the worker was started")
 // ErrNotSent is wrapped by the error of Runtime.SendMessage when nothing was sent, so that the answer can be given again,
 // and by those of Runtime.PrepareFix and Runtime.SendFix when nothing was sent. The worker's session may be stopped.
 var ErrNotSent = errors.New("nothing was sent to the worker")
+
+// ErrWorkerGone is wrapped by the error of Runtime.PrepareFix, besides ErrNotSent, when the worker's session or its job
+// directory is gone, so that no fix can ever reach it.
+var ErrWorkerGone = errors.New("the worker's session is gone")
 
 // ErrWorkersUnreadable is wrapped by the error of Runtime.ObserveWorkers when the state of no worker can be read.
 var ErrWorkersUnreadable = errors.New("cannot read the workers' states")

@@ -34,6 +34,8 @@ func commands(s *State, e *Event) ([]Command, error) {
 		return fixGivenUp(s, e, func(s *State, _ *Event) ([]Command, error) { return decide(s) })
 	case EventWorkerFinished:
 		return fixGivenUp(s, e, cleanUpNext)
+	case EventFixFailed:
+		return fixGivenUp(s, e, func(*State, *Event) ([]Command, error) { return nil, nil })
 	case EventPullRequestObserved, EventGateObserved, EventMergeFinished:
 		return mergeNext(s, e)
 	case EventNotesKept, EventWorkerRemoved, EventWorkerRemoveFailed, EventGaveUp:

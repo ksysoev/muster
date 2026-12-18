@@ -177,7 +177,7 @@ func (r *reporter) fix(e *core.Event, s *core.State) error {
 	case core.EventFixDelivered:
 		r.line("#%d: worker %s got the fix, details in %s", p.Issue, p.ID, f.File)
 	case core.EventFixFailed:
-		if w.FixNotStarted() {
+		if w.FixNotStarted() || w.Fix.Gone {
 			r.line("#%d: the fix could not be prepared (%s), nothing was sent to worker %s", p.Issue, p.Reason, p.ID)
 
 			return nil

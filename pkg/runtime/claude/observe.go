@@ -108,8 +108,9 @@ func (r *Runtime) observe(w *core.Worker, agents []agent) (core.WorkerObserved, 
 			}
 		}
 
-		// Likewise a worker that was stopped for a fix that did not reach it waits for the user to paste it.
-		if w.Fix.Failure != "" {
+		// Likewise a worker that muster may have stopped for a fix that did not reach it waits for the user to paste it.
+		// One that muster did not stop was stopped by the user.
+		if w.Fix.Failure != "" && !w.Fix.NotSent {
 			o.State = core.WorkerIdle
 
 			return o, nil
@@ -147,14 +148,15 @@ func (r *Runtime) observe(w *core.Worker, agents []agent) (core.WorkerObserved, 
 		return ask(&o, core.BlockedOnPermission, &last, r.prompt(w.ID, &last)), nil
 	case err != nil:
 		return o, err
-	case w.Fix.Failure != "" && last.Time.Before(w.Fix.StartedAt):
+	case w.Fix.Failure != "" && last.Time.Before(w.Fix.StartedAt) && (row.PID != 0 || !w.Fix.NotSent):
 		// The fix did not reach the worker, and what it said last is from before: it waits for the user to paste it.
+		// Without its process and with nothing sent, the user stopped it.
 		o.State = core.WorkerIdle
 
 		return o, nil
 	case last.isQuestion():
 		return ask(&o, core.BlockedOnQuestion, &last, last.question()), nil
-	case row.State == stateDone && row.PID == 0 && w.Fix.Failure == "":
+	case row.State == stateDone && row.PID == 0 && (w.Fix.Failure == "" || w.Fix.NotSent):
 		// An idle session that is stopped stays done and only loses its process.
 		o.State, o.EndState = core.WorkerEnded, core.EndStopped
 

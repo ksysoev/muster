@@ -76,6 +76,7 @@ func TestRuntime_PrepareFix(t *testing.T) {
 
 			if tt.wantErr {
 				require.ErrorIs(t, err, core.ErrNotSent)
+				require.ErrorIs(t, err, core.ErrWorkerGone, "no fix ever reaches it")
 				assert.NoDirExists(t, tmp)
 
 				return
@@ -131,6 +132,9 @@ func TestRuntime_PrepareFix_Busy(t *testing.T) {
 
 			if errors.Is(tt.want, ErrNotListed) {
 				assert.Less(t, r.now().Sub(start), time.Minute, "not waited for")
+				assert.ErrorIs(t, err, core.ErrWorkerGone)
+			} else {
+				assert.NotErrorIs(t, err, core.ErrWorkerGone, "tried again later")
 			}
 		})
 	}
@@ -276,6 +280,8 @@ func TestRuntime_ObserveWorkers_StoppedForFix(t *testing.T) {
 		r.configDir, "projects", "p", "sid-7.jsonl")
 
 	failed := core.Worker{Fix: core.Fix{Failure: "the session was not seen to go on"}}
+	notSent := core.Worker{Fix: core.Fix{Failure: "the worker's turn has not ended", NotSent: true}}
+	notSentLater := core.Worker{Fix: core.Fix{StartedAt: time.Date(2026, 12, 17, 11, 0, 0, 0, time.UTC), Failure: "busy", NotSent: true}}
 
 	for _, row := range []string{`"state":"stopped"`, `"state":"done"`} {
 		got := observeOne(t, r, runner, &failed, row)
@@ -283,6 +289,12 @@ func TestRuntime_ObserveWorkers_StoppedForFix(t *testing.T) {
 
 		got = observeOne(t, r, runner, &core.Worker{}, row)
 		assert.Equal(t, core.WorkerEnded, got.State, row)
+
+		for _, w := range []core.Worker{notSent, notSentLater} {
+			got = observeOne(t, r, runner, &w, row)
+			assert.Equal(t, core.WorkerEnded, got.State, "muster did not stop it: "+row)
+			assert.Equal(t, core.EndStopped, got.EndState, row)
+		}
 	}
 }
 

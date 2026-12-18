@@ -125,6 +125,14 @@ func TestEngine_Run_Fixes(t *testing.T) {
 			}, merged...),
 		},
 		{
+			name: "gone: given up", gate: redUntil(1000), files: []string{"merge-fix-1.md result.1.md"},
+			prepareErrs: []error{fmt.Errorf("%w: %w: not listed", core.ErrNotSent, core.ErrWorkerGone)},
+			want: []string{
+				"#1 started", "#1 red a", "#1 fix failed: nothing was sent to the worker: the worker's session is gone: not listed",
+				"#1 gave up ended", "#1 gave_up",
+			},
+		},
+		{
 			name: "busy: prepared again after a while", gate: redUntil(1000), prepareErrs: []error{busy}, sent: 2,
 			files: []string{"merge-fix-1.md result.1.md", "merge-fix-1.md result.1.md", "merge-fix-2.md result.2.md"},
 			want: []string{
@@ -162,7 +170,8 @@ func TestEngine_Run_Fixes(t *testing.T) {
 
 			for _, p := range f.prepared {
 				files = append(files, p.File+" "+p.Aside)
-				assert.Contains(t, p.Details, "# Merge gate failed for PR https://x/1: ")
+				assert.Contains(t, p.Details, "# ")
+				assert.Contains(t, p.Details, "PR https://x/1")
 			}
 
 			assert.Equal(t, tt.files, files)
