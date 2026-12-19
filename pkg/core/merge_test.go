@@ -63,6 +63,7 @@ var (
 	queued       = func(o *GateObserved) { o.Queued = true }
 	red          = func(o *GateObserved) { o.Checks[0].State = CheckFailed }
 	pending      = func(o *GateObserved) { o.Checks[0].State = CheckPending }
+	needsUser    = func(o *GateObserved) { o.Checks[0].State = CheckNeedsUser }
 	mergedByUser = func(o *GateObserved) { o.State = PullRequestMerged }
 )
 

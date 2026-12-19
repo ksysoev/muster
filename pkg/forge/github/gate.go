@@ -310,7 +310,7 @@ func countedChecks(suites []checkSuite, checks []gateCheck) []core.Check {
 		c := &checks[i]
 		id, source := c.CheckSuite.DatabaseID, c.CheckSuite.source()
 		latest[source] = max(latest[source], id)
-		failed[id] = failed[id] || c.state() == core.CheckFailed
+		failed[id] = failed[id] || c.state() == core.CheckFailed || c.state() == core.CheckNeedsUser
 
 		if c.Conclusion != "SKIPPED" {
 			j := job{name: c.Name, source: source}
@@ -339,12 +339,18 @@ func countedChecks(suites []checkSuite, checks []gateCheck) []core.Check {
 		case workflow.Name == "" || suite.DatabaseID < latest[suite.source()]:
 		case suite.Status != "COMPLETED":
 			out = append(out, core.Check{Name: workflow.Name, State: core.CheckPending})
-		case stateOf(suite.Conclusion) == core.CheckFailed && !failed[suite.DatabaseID]:
-			out = append(out, core.Check{Name: workflow.Name, State: core.CheckFailed})
+		case isBad(stateOf(suite.Conclusion)) && !failed[suite.DatabaseID]:
+			out = append(out, core.Check{Name: workflow.Name, State: stateOf(suite.Conclusion)})
 		}
 	}
 
 	return out
+}
+
+// isBad reports whether a check in the state did not pass and is not running, so that a suite which ended so without a job
+// saying it must count.
+func isBad(state core.CheckState) bool {
+	return state == core.CheckFailed || state == core.CheckNeedsUser
 }
 
 // state returns how the check went.
@@ -361,13 +367,15 @@ func (c *gateCheck) state() core.CheckState {
 	return stateOf(result)
 }
 
-// stateOf returns what a conclusion, or the state of a commit status, means. One that muster does not know is a failure.
+// stateOf returns what a conclusion, or the state of a commit status, means. ACTION_REQUIRED and CANCELLED wait for a person; TIMED_OUT, STARTUP_FAILURE and any one that muster does not know are failures.
 func stateOf(result string) core.CheckState {
 	switch result {
 	case "SUCCESS", "NEUTRAL", "SKIPPED":
 		return core.CheckPassed
 	case "PENDING", "EXPECTED":
 		return core.CheckPending
+	case "ACTION_REQUIRED", "CANCELLED":
+		return core.CheckNeedsUser
 	default:
 		return core.CheckFailed
 	}

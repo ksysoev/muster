@@ -69,7 +69,7 @@ func TestForge_ReadGate(t *testing.T) {
 			name: "every kind of check", want: open(func(o *core.GateObserved) {
 				o.Checks = []core.Check{
 					{Name: "ok", State: core.CheckPassed, Required: true}, {Name: "skipped", State: core.CheckPassed},
-					{Name: "failed", State: core.CheckFailed}, {Name: "canceled", State: core.CheckFailed},
+					{Name: "failed", State: core.CheckFailed}, {Name: "canceled", State: core.CheckNeedsUser},
 					{Name: "odd", State: core.CheckFailed}, {Name: "runs", State: core.CheckPending},
 					{Name: "status", State: core.CheckPassed, Required: true}, {Name: "waits", State: core.CheckPending},
 					{Name: "broken", State: core.CheckFailed},
@@ -159,7 +159,7 @@ func TestForge_ReadGate_Suites(t *testing.T) {
 		},
 		{
 			name: "canceled for good", suites: []string{suite(1, 5, "CI", done, "CANCELLED")},
-			checks: []string{checkRun("a", done, "CANCELLED", 1, false)}, want: []core.Check{{Name: "a", State: core.CheckFailed}},
+			checks: []string{checkRun("a", done, "CANCELLED", 1, false)}, want: []core.Check{{Name: "a", State: core.CheckNeedsUser}},
 		},
 		{
 			name: "a failure and a later success, listed in any order", checks: []string{passed("a", 2), failed("a", 1)},
@@ -202,13 +202,18 @@ func TestForge_ReadGate_Suites(t *testing.T) {
 			},
 			checks: []string{passed("a", 1)},
 			want: []core.Check{
-				{Name: "a", State: core.CheckPassed}, {Name: "CI", State: core.CheckFailed}, {Name: "Tests", State: core.CheckFailed},
-				{Name: "Broken", State: core.CheckFailed}, {Name: "Canceled", State: core.CheckFailed},
+				{Name: "a", State: core.CheckPassed}, {Name: "CI", State: core.CheckFailed}, {Name: "Tests", State: core.CheckNeedsUser},
+				{Name: "Broken", State: core.CheckFailed}, {Name: "Canceled", State: core.CheckNeedsUser},
 			},
 		},
 		{
-			name: "a failure that a job shows", suites: []string{suite(1, 5, "CI", done, "ACTION_REQUIRED")},
-			checks: []string{checkRun("a", done, "ACTION_REQUIRED", 1, false)}, want: []core.Check{{Name: "a", State: core.CheckFailed}},
+			name: "a wait that a job shows", suites: []string{suite(1, 5, "CI", done, "ACTION_REQUIRED")},
+			checks: []string{checkRun("a", done, "ACTION_REQUIRED", 1, false)}, want: []core.Check{{Name: "a", State: core.CheckNeedsUser}},
+		},
+		{
+			name: "timed out and startup failure stay failures", suites: []string{suite(1, 5, "CI", done, "TIMED_OUT")},
+			checks: []string{checkRun("a", done, "TIMED_OUT", 1, false), checkRun("b", done, "STARTUP_FAILURE", 1, false)},
+			want:   []core.Check{{Name: "a", State: core.CheckFailed}, {Name: "b", State: core.CheckFailed}},
 		},
 	}
 
