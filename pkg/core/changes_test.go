@@ -95,7 +95,7 @@ func TestBacklogChanges(t *testing.T) {
 // What is seen outlives a pause, and issues with a worker are followed silently.
 func TestReduce_Seen(t *testing.T) {
 	read := func(s State, payload string) State {
-		s.Backlog.Pending = []int{1, 2, 3}
+		s.Backlog.Pending = pendingOf(s.Backlog.Tasks, 1, 2, 3)
 		next, _, err := Reduce(s, event(9, EventBacklogObserved, finishTime, payload))
 		require.NoError(t, err)
 

@@ -202,7 +202,8 @@ func applyRunFinished(run *Run, e *Event) error {
 	return nil
 }
 
-// applyTaskObserved records the facts of one issue in backlog, replacing what an earlier read recorded for it.
+// applyTaskObserved records the facts of one issue in the read in progress. They replace what an earlier read recorded
+// for it when the read ends; until then Tasks holds the facts of the last closed read.
 // It does not need a started run: "muster plan" observes a backlog without one.
 // An issue that had an open pull request and has none any more may have been merged a moment ago.
 func applyTaskObserved(s *State, e *Event) error {
@@ -228,17 +229,8 @@ func applyTaskObserved(s *State, e *Event) error {
 		}
 	}
 
-	tasks := maps.Clone(backlog.Tasks)
-	if tasks == nil {
-		tasks = make(map[int]TaskObserved)
-	}
-
-	tasks[p.Number] = p
-	backlog.Tasks = tasks
-
-	if !slices.Contains(backlog.Pending, p.Number) {
-		backlog.Pending = append(slices.Clone(backlog.Pending), p.Number)
-	}
+	// Tasks is not changed: a state before this event may share it. The facts wait in Pending until the read is closed.
+	backlog.Pending = backlog.Pending.add(&p)
 
 	return nil
 }
@@ -256,11 +248,23 @@ func applyBacklogObserved(s *State, e *Event) error {
 		return err
 	}
 
+	observed := backlog.Pending.latest()
+
+	unchanged := make(map[int]struct{}, len(p.Unchanged))
+	for _, n := range p.Unchanged {
+		unchanged[n] = struct{}{}
+	}
+
 	tasks := make(map[int]TaskObserved, len(p.Tasks))
 
 	for _, n := range p.Tasks {
+		// Unchanged means the same as in Tasks, the last closed read, whatever a read that was cut off left in Pending.
 		t, ok := backlog.Tasks[n]
-		if !ok || (!slices.Contains(backlog.Pending, n) && !slices.Contains(p.Unchanged, n)) {
+		if _, isUnchanged := unchanged[n]; !ok || !isUnchanged {
+			t, ok = observed[n]
+		}
+
+		if !ok {
 			return invalidEvent(e, fmt.Sprintf("task #%d not observed in this read", n))
 		}
 
