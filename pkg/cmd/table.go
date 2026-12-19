@@ -230,7 +230,7 @@ func ciText(w *core.Worker) string {
 		return "green"
 	case w.Gate.Kind == core.VerdictRed:
 		return "red"
-	case w.Gate.Kind == core.VerdictPending && w.Gate.Wait == core.WaitChecks:
+	case w.Gate.Kind == core.VerdictPending && (w.Gate.Wait == core.WaitChecks || w.Gate.Wait == core.WaitApproval):
 		return "pending"
 	case w.Result != nil && w.Result.CI != "":
 		return w.Result.CI
@@ -284,6 +284,8 @@ func gateMergeText(w *core.Worker, cfg *core.RunConfig) string {
 			return "waiting for review"
 		case core.WaitMergeable:
 			return "waiting for GitHub"
+		case core.WaitApproval:
+			return "waiting for approval"
 		case core.WaitBlocked:
 			return "blocked by GitHub"
 		}
