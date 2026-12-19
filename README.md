@@ -31,7 +31,7 @@ muster run [owner/repo] [--milestone <title or number>] [--parallel <1-5>] [--ro
 A worker whose pull request is open takes up no slot, so the next issue starts. muster looks at the open pull requests every minute and merges each one that passes, one at a time:
 
 - It passes when its checks passed (the required ones, or all of them when none is required), no reviewer's latest review requests changes, it has no conflicts and GitHub does not block it. When no check is required, it waits until 2 minutes after its last change, as more checks may come; one without any checks waits up to 15 minutes for them when its base branch has some.
-- muster merges it at exactly the commit that passed, squashed, else with a merge commit, else rebased, as the repository allows, and deletes the branch on GitHub unless other open pull requests are based on it or come from it. It says `#n merged → unblocks #a, #b`, or `unblocks nothing`.
+- muster merges it at exactly the commit that passed, squashed, else with a merge commit, else rebased, as the repository and the rules of the base branch allow, and deletes the branch on GitHub unless other open pull requests are based on it or come from it. It says `#n merged → unblocks #a, #b`, or `unblocks nothing`.
 - In a repository with a merge queue the request is made once. GitHub does the rest, and muster tells you when the pull request is merged or was dropped from the queue.
 - A merge that fails is reported and tried again every 10 minutes while the pull request passes.
 - One that waits for checks or a review, is a draft or cannot be read is looked at again a minute later. One that failed its checks, has conflicts, is behind its base branch or has changes requested is reported and left to you. It is merged once it passes.
