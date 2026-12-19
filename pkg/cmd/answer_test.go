@@ -207,7 +207,7 @@ func TestAnswer_NotSent(t *testing.T) {
 
 // A worker that this command wakes bills what the environment of this command says.
 func TestAnswer_Billing(t *testing.T) {
-	const key = "would bill an API key"
+	const key = "would bill metered usage"
 
 	tests := []struct {
 		name    string

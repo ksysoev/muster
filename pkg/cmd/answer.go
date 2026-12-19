@@ -70,13 +70,13 @@ func newAnswerCommand(flags *cmdFlags) *cobra.Command {
 
 	cmd.Flags().StringVar(&repo, "repo", "", "the repository, owner/repo or a GitHub URL (default: the origin remote of the current directory)")
 	cmd.Flags().String(flagName(keyMilestone), "", "the milestone of the run, title or number (default: the run without a milestone filter)")
-	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "send without asking when the worker would bill an API key")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "send without asking when the worker would bill metered usage")
 
 	return cmd
 }
 
 // runAnswer gives the answer in args, or on standard input, to the worker of the issue in args and prints how that went.
-// yes agrees to bill an API key.
+// yes agrees to bill metered usage.
 func runAnswer(cmd *cobra.Command, configPath, repo string, yes bool, args []string) error {
 	ctx := cmd.Context()
 
@@ -218,7 +218,7 @@ func answerText(ctx context.Context, in io.Reader, out io.Writer, args []string)
 // answerer gives answers to the workers of one run.
 type answerer struct {
 	out io.Writer
-	// in is where the user agrees to bill an API key, nil when the answer took all of it.
+	// in is where the user agrees to bill metered usage, nil when the answer took all of it.
 	in  io.Reader
 	box *store.AnswerBox
 	// direct gives the answer in this process. It returns a *store.LockedError when another one has the log open.
@@ -227,7 +227,7 @@ type answerer struct {
 	inUse func(dir string) (bool, error)
 	dir   string
 	key   runKey
-	// yes agrees to bill an API key without asking.
+	// yes agrees to bill metered usage without asking.
 	yes bool
 }
 

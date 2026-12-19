@@ -10,10 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"time"
 )
 
-// apiKeyEnv is the variable that makes Claude Code bill an API key instead of the subscription.
+// apiKeyEnv is the variable that gives Claude Code an API key.
 const apiKeyEnv = "ANTHROPIC_API_KEY" //nolint:gosec // G101: the name of a variable, not a key
 
 // skillName is the skill every worker runs.
@@ -26,6 +28,10 @@ var ErrNoSkill = errors.New("skill " + skillName + " not found")
 type Auth struct {
 	// LoginExpiresAt is when the login expires, zero when it is not known.
 	LoginExpiresAt time.Time
+	// Method is the authMethod of `claude auth status`, empty when it does not say.
+	Method string
+	// Provider is its apiProvider, empty when it does not say.
+	Provider string
 	// LoggedIn is true when there is a login.
 	LoggedIn bool
 }
@@ -62,12 +68,16 @@ func (r *Runtime) Auth(ctx context.Context) (Auth, error) {
 	var status struct {
 		LoginExpiresAt time.Time `json:"loginExpiresAt"`
 		LoggedIn       *bool     `json:"loggedIn"`
+		Method         string    `json:"authMethod"`
+		Provider       string    `json:"apiProvider"`
 	}
 
 	// claude exits with a non-zero status when logged out and still prints the status, so the output comes first.
 	err := json.Unmarshal(out.Stdout, &status)
 	if err == nil && status.LoggedIn != nil {
-		return Auth{LoginExpiresAt: status.LoginExpiresAt, LoggedIn: *status.LoggedIn}, nil
+		return Auth{
+			LoginExpiresAt: status.LoginExpiresAt, LoggedIn: *status.LoggedIn, Method: status.Method, Provider: status.Provider,
+		}, nil
 	}
 
 	if runErr != nil {
@@ -81,13 +91,35 @@ func (r *Runtime) Auth(ctx context.Context) (Auth, error) {
 	return Auth{}, errors.New("failed to read the Claude Code login: claude auth status does not say whether you are logged in")
 }
 
-// APIKeySources names every place that gives Claude Code an API key, which the workers would bill instead of the
-// subscription. The key itself is never part of the result. Settings files that cannot be read are logged and skipped.
-func (r *Runtime) APIKeySources() []string {
+// meteredVars are the variables that make Claude Code bill metered usage instead of the subscription, in the
+// environment or in the env of a settings file. A switch counts when its value is not empty, 0 or false.
+var meteredVars = []struct {
+	name     string
+	isSwitch bool
+}{
+	{name: apiKeyEnv},
+	{name: "ANTHROPIC_AUTH_TOKEN"},
+	{name: "CLAUDE_CODE_USE_BEDROCK", isSwitch: true},
+	{name: "CLAUDE_CODE_USE_VERTEX", isSwitch: true},
+}
+
+// meteredMethods are the values of authMethod in `claude auth status` that bill metered usage. The others, none,
+// claude.ai and oauth_token (a long-lived token of a subscription), do not.
+var meteredMethods = []string{"api_key", "api_key_helper", "third_party"}
+
+// firstPartyProvider is the apiProvider of `claude auth status` for the Anthropic API.
+const firstPartyProvider = "firstParty"
+
+// MeteredSources names every place that makes the workers bill metered usage instead of the subscription: an API
+// key or helper, an auth token, the Bedrock or Vertex switches and a login that is not a subscription's. The secrets
+// themselves are never part of the result. Settings files that cannot be read are logged and skipped.
+func (r *Runtime) MeteredSources(auth Auth) []string {
 	var sources []string
 
-	if os.Getenv(apiKeyEnv) != "" {
-		sources = append(sources, apiKeyEnv+" in the environment")
+	for _, v := range meteredVars {
+		if meteredValue(v.isSwitch, os.Getenv(v.name)) {
+			sources = append(sources, v.name+" in the environment")
+		}
 	}
 
 	for _, path := range []string{
@@ -96,14 +128,35 @@ func (r *Runtime) APIKeySources() []string {
 		filepath.Join(r.dir, ".claude", "settings.local.json"),
 		r.managedSettings,
 	} {
-		sources = append(sources, settingsKeySources(path)...)
+		sources = append(sources, settingsMeteredSources(path)...)
+	}
+
+	switch {
+	case slices.Contains(meteredMethods, auth.Method):
+		sources = append(sources, "the login (authMethod "+auth.Method+")")
+	case auth.Provider != "" && auth.Provider != firstPartyProvider:
+		sources = append(sources, "the login (apiProvider "+auth.Provider+")")
 	}
 
 	return sources
 }
 
-// settingsKeySources names the settings in the file at path that give an API key.
-func settingsKeySources(path string) []string {
+// meteredValue tells whether the value of a variable turns metered billing on.
+func meteredValue(isSwitch bool, value string) bool {
+	if !isSwitch {
+		return value != ""
+	}
+
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "0", "false":
+		return false
+	default:
+		return true
+	}
+}
+
+// settingsMeteredSources names the settings in the file at path that make the workers bill metered usage.
+func settingsMeteredSources(path string) []string {
 	if path == "" {
 		return nil
 	}
@@ -114,10 +167,8 @@ func settingsKeySources(path string) []string {
 	}
 
 	var settings struct {
-		Env struct {
-			APIKey string `json:"ANTHROPIC_API_KEY"`
-		} `json:"env"`
-		APIKeyHelper string `json:"apiKeyHelper"`
+		Env          map[string]any `json:"env"`
+		APIKeyHelper string         `json:"apiKeyHelper"`
 	}
 
 	if err == nil {
@@ -125,7 +176,7 @@ func settingsKeySources(path string) []string {
 	}
 
 	if err != nil {
-		slog.Warn("Claude Code settings not checked for an API key", slog.String("file", path), slog.Any("error", err))
+		slog.Warn("Claude Code settings not checked for metered billing", slog.String("file", path), slog.Any("error", err))
 
 		return nil
 	}
@@ -136,8 +187,15 @@ func settingsKeySources(path string) []string {
 		sources = append(sources, "apiKeyHelper in "+path)
 	}
 
-	if settings.Env.APIKey != "" {
-		sources = append(sources, "env."+apiKeyEnv+" in "+path)
+	for _, v := range meteredVars {
+		value, ok := settings.Env[v.name]
+		if !ok || value == nil {
+			continue
+		}
+
+		if meteredValue(v.isSwitch, fmt.Sprint(value)) {
+			sources = append(sources, "env."+v.name+" in "+path)
+		}
 	}
 
 	return sources

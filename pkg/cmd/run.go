@@ -122,8 +122,8 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 			"implement-issue/<n> in the git directory and removes the worker, session and worktree. A worker whose notes\n" +
 			"cannot be kept, and one without such a pull request, is left in place.\n\n" +
 			"Run it in a local clone of the repository. gh must be logged in, and Claude Code must have the\n" +
-			"implement-issue skill. The workers use your Claude subscription; when an API key is configured, which they\n" +
-			"would bill instead, muster asks first (--yes answers for you).\n\n" +
+			"implement-issue skill. The workers use your Claude subscription; when an API key, an auth token, Bedrock,\n" +
+			"Vertex or a Console login is configured, which they would bill instead, muster asks first (--yes answers for you).\n\n" +
 			"Ctrl-C stops muster only, the workers keep going. Running the same command again picks them up from the\n" +
 			"run's event log. An issue that had a worker is never started again. A worktree left from an earlier run is\n" +
 			"reported and not touched.\n\n" +
@@ -173,7 +173,7 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 	f.String(flagName(keyPermissionMode), defaultPermissionMode,
 		fmt.Sprintf("permission mode of the workers (%s)", strings.Join(permissionModes, ", ")))
 	f.Bool(flagName(keyNoMerge), false, "do not merge pull requests that pass (default: off, passing pull requests are merged)")
-	f.BoolVarP(&yes, "yes", "y", false, "start without asking when the workers would bill an API key")
+	f.BoolVarP(&yes, "yes", "y", false, "start without asking when the workers would bill metered usage")
 
 	return cmd
 }
