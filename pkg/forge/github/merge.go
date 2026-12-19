@@ -17,8 +17,8 @@ import (
 var (
 	// ErrNotMergeable means a pull request was closed, so that it cannot be merged.
 	ErrNotMergeable = errors.New("the pull request is closed")
-	// ErrNoMethod means a repository allows no way to merge that muster knows.
-	ErrNoMethod = errors.New("the repository allows neither squash nor merge commits nor rebase")
+	// ErrNoMethod means the repository settings and the base branch rules allow no way to merge that muster knows.
+	ErrNoMethod = errors.New("no merge method is allowed by the repository settings and the base branch rules")
 	// ErrNotMerged means the branch of a pull request that is not merged was to be deleted.
 	ErrNotMerged = errors.New("the pull request is not merged")
 	// ErrFork means a branch is in a fork and not in the repository.
@@ -38,8 +38,8 @@ const (
 )
 
 // MergePullRequest merges a pull request at the commit cmd.Head, which GitHub checks. It squashes when the repository
-// allows that, else makes a merge commit, else rebases. A repository with a merge queue decides itself and takes the
-// request only; the result is core.MergeQueued then.
+// and the rules of the base branch allow that, else makes a merge commit, else rebases. A repository with a merge
+// queue decides itself and takes the request only; the result is core.MergeQueued then.
 //
 // A pull request that is merged already is core.MergeDone without a method. When gh fails, the pull request is looked at
 // once more, as it may have been merged nevertheless.
@@ -63,7 +63,7 @@ func (f *Forge) MergePullRequest(ctx context.Context, cmd core.MergePullRequest)
 		return core.MergeFinished{}, ErrNotMergeable
 	}
 
-	method, err := f.mergeMethod(ctx, cmd.Repo)
+	method, err := f.mergeMethod(ctx, cmd.Repo, number)
 	if err != nil {
 		return core.MergeFinished{}, err
 	}
@@ -82,8 +82,11 @@ func (f *Forge) MergePullRequest(ctx context.Context, cmd core.MergePullRequest)
 	}
 }
 
-// mergeMethod returns the best way to merge that repo allows, named like the flag of gh pr merge.
-func (f *Forge) mergeMethod(ctx context.Context, repo string) (string, error) {
+// mergeMethod returns the best way to merge that repo allows for the pull request, named like the flag of gh pr merge.
+// The rules that are active on the base branch of the pull request narrow what the repository allows: a pull
+// request rule can list the methods it allows, and a rule for a linear history excludes merge commits. When the
+// rules cannot be read, the settings of the repository decide alone.
+func (f *Forge) mergeMethod(ctx context.Context, repo, number string) (string, error) {
 	out, err := f.gh.Run(ctx, "repo", "view", repo, "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed")
 	if err != nil {
 		return "", fmt.Errorf("failed to read the repository's merge methods: %w", err)
@@ -99,16 +102,84 @@ func (f *Forge) mergeMethod(ctx context.Context, repo string) (string, error) {
 		return "", fmt.Errorf("%w: %w", ErrBadResponse, err)
 	}
 
+	byRules := f.ruledMethods(ctx, repo, number)
+	permitted := func(method string) bool { return byRules == nil || byRules[method] }
+
 	switch {
-	case allowed.Squash:
+	case allowed.Squash && permitted("squash"):
 		return "squash", nil
-	case allowed.Merge:
+	case allowed.Merge && permitted("merge"):
 		return "merge", nil
-	case allowed.Rebase:
+	case allowed.Rebase && permitted("rebase"):
 		return "rebase", nil
 	default:
 		return "", ErrNoMethod
 	}
+}
+
+// ruledMethods returns the methods that the rules on the base branch of a pull request allow, or nil when they do not
+// restrict them or cannot be read.
+func (f *Forge) ruledMethods(ctx context.Context, repo, number string) map[string]bool {
+	out, err := f.gh.Run(ctx, "pr", "view", number, "--repo", repo, "--json", "baseRefName")
+	if err != nil {
+		return nil
+	}
+
+	var pr struct {
+		Base string `json:"baseRefName"`
+	}
+
+	if err := json.Unmarshal(out, &pr); err != nil || pr.Base == "" {
+		return nil
+	}
+
+	out, err = f.gh.Run(ctx, "api", "repos/"+repo+"/rules/branches/"+url.PathEscape(pr.Base))
+	if err != nil {
+		return nil
+	}
+
+	var rules []struct {
+		Type       string `json:"type"`
+		Parameters struct {
+			Methods []string `json:"allowed_merge_methods"`
+		} `json:"parameters"`
+	}
+
+	if err := json.Unmarshal(out, &rules); err != nil {
+		return nil
+	}
+
+	var methods map[string]bool
+
+	restrict := func(allowed map[string]bool) {
+		if methods == nil {
+			methods = allowed
+
+			return
+		}
+
+		for m := range methods {
+			if !allowed[m] {
+				delete(methods, m)
+			}
+		}
+	}
+
+	for _, rule := range rules {
+		switch {
+		case rule.Type == "required_linear_history":
+			restrict(map[string]bool{"squash": true, "rebase": true})
+		case rule.Type == "pull_request" && len(rule.Parameters.Methods) > 0:
+			allowed := map[string]bool{}
+			for _, m := range rule.Parameters.Methods {
+				allowed[m] = true
+			}
+
+			restrict(allowed)
+		}
+	}
+
+	return methods
 }
 
 // DeleteBranch deletes the branch of a merged pull request on GitHub, never a local one. A branch that is gone already,

@@ -50,6 +50,8 @@ func TestForge_MergePullRequest(t *testing.T) {
 	state := func(s string) call {
 		return call{args: "pr view 40 --repo o/r --json state,url", out: `{"state":"` + s + `","url":"` + testPR + `"}`}
 	}
+	base := call{args: "pr view 40 --repo o/r --json baseRefName", out: `{"baseRefName":"main"}`}
+	rules := func(out string) call { return call{args: "api repos/o/r/rules/branches/main", out: out} }
 	merge := func(method string, err error) call {
 		return call{args: "pr merge 40 --repo o/r --" + method + " --match-head-commit abc", err: err}
 	}
@@ -62,37 +64,62 @@ func TestForge_MergePullRequest(t *testing.T) {
 	}{
 		{
 			name: "squash", want: core.MergeFinished{State: core.MergeDone, Method: "squash"},
-			calls: []call{state("OPEN"), {args: methods, out: all}, merge("squash", nil), state("MERGED")},
+			calls: []call{state("OPEN"), {args: methods, out: all}, base, rules(`[]`), merge("squash", nil), state("MERGED")},
 		},
 		{
 			name: "merge commit", want: core.MergeFinished{State: core.MergeDone, Method: "merge"},
 			calls: []call{
-				state("OPEN"), {args: methods, out: `{"mergeCommitAllowed":true,"rebaseMergeAllowed":true}`}, merge("merge", nil), state("MERGED"),
+				state("OPEN"), {args: methods, out: `{"mergeCommitAllowed":true,"rebaseMergeAllowed":true}`}, base, rules(`[]`), merge("merge", nil), state("MERGED"),
 			},
 		},
 		{
 			name: "rebase", want: core.MergeFinished{State: core.MergeDone, Method: "rebase"},
-			calls: []call{state("OPEN"), {args: methods, out: `{"rebaseMergeAllowed":true}`}, merge("rebase", nil), state("MERGED")},
+			calls: []call{state("OPEN"), {args: methods, out: `{"rebaseMergeAllowed":true}`}, base, rules(`[]`), merge("rebase", nil), state("MERGED")},
 		},
 		{
 			name: "queued", want: core.MergeFinished{State: core.MergeQueued, Method: "squash"},
-			calls: []call{state("OPEN"), {args: methods, out: all}, merge("squash", nil), state("OPEN")},
+			calls: []call{state("OPEN"), {args: methods, out: all}, base, rules(`[]`), merge("squash", nil), state("OPEN")},
 		},
 		{
 			name: "taken, but the outcome cannot be read", want: core.MergeFinished{State: core.MergeQueued, Method: "squash"},
-			calls: []call{state("OPEN"), {args: methods, out: all}, merge("squash", nil), {args: state("").args, err: refused}},
+			calls: []call{state("OPEN"), {args: methods, out: all}, base, rules(`[]`), merge("squash", nil), {args: state("").args, err: refused}},
 		},
 		{name: "merged already", want: core.MergeFinished{State: core.MergeDone}, calls: []call{state("MERGED")}},
 		{name: "closed", wantErr: ErrNotMergeable, calls: []call{state("CLOSED")}},
 		{
 			name: "refused", wantErr: refused,
-			calls: []call{state("OPEN"), {args: methods, out: all}, merge("squash", refused), state("OPEN")},
+			calls: []call{state("OPEN"), {args: methods, out: all}, base, rules(`[]`), merge("squash", refused), state("OPEN")},
 		},
 		{
 			name: "merged although gh failed", want: core.MergeFinished{State: core.MergeDone, Method: "squash"},
-			calls: []call{state("OPEN"), {args: methods, out: all}, merge("squash", refused), state("MERGED")},
+			calls: []call{state("OPEN"), {args: methods, out: all}, base, rules(`[]`), merge("squash", refused), state("MERGED")},
 		},
-		{name: "no method", wantErr: ErrNoMethod, calls: []call{state("OPEN"), {args: methods, out: `{}`}}},
+		{name: "no method", wantErr: ErrNoMethod, calls: []call{state("OPEN"), {args: methods, out: `{}`}, base, rules(`[]`)}},
+		{
+			name: "ruleset allows rebase only", want: core.MergeFinished{State: core.MergeDone, Method: "rebase"},
+			calls: []call{
+				state("OPEN"), {args: methods, out: all}, base,
+				rules(`[{"type":"pull_request","parameters":{"allowed_merge_methods":["rebase"]}}]`), merge("rebase", nil), state("MERGED"),
+			},
+		},
+		{
+			name: "linear history excludes merge commits", want: core.MergeFinished{State: core.MergeDone, Method: "rebase"},
+			calls: []call{
+				state("OPEN"), {args: methods, out: `{"mergeCommitAllowed":true,"rebaseMergeAllowed":true}`}, base,
+				rules(`[{"type":"required_linear_history"}]`), merge("rebase", nil), state("MERGED"),
+			},
+		},
+		{
+			name: "rules and settings share no method", wantErr: ErrNoMethod,
+			calls: []call{
+				state("OPEN"), {args: methods, out: `{"squashMergeAllowed":true}`}, base,
+				rules(`[{"type":"pull_request","parameters":{"allowed_merge_methods":["merge"]}}]`),
+			},
+		},
+		{
+			name: "rules not read", want: core.MergeFinished{State: core.MergeDone, Method: "squash"},
+			calls: []call{state("OPEN"), {args: methods, out: all}, base, {args: rules("").args, err: refused}, merge("squash", nil), state("MERGED")},
+		},
 		{name: "methods not read", wantErr: refused, calls: []call{state("OPEN"), {args: methods, err: refused}}},
 		{name: "methods not JSON", wantErr: ErrBadResponse, calls: []call{state("OPEN"), {args: methods}}},
 		{name: "pull request not read", wantErr: refused, calls: []call{{args: state("").args, err: refused}}},
