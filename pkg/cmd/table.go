@@ -59,7 +59,7 @@ func buildStatusTable(s *core.State, now time.Time) statusTable {
 		})
 	}
 
-	if core.WaitsForWork(s) {
+	if core.WaitsForWork(s) && !s.Run.Finished {
 		t.watching = fmt.Sprintf("queue empty · watching for new issues (%d min left)", max(minutesLeft(s.Idle, now), 0))
 	}
 

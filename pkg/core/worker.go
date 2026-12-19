@@ -355,10 +355,6 @@ func applyWorkerStarting(s *State, e *Event) error {
 		return invalidEvent(e, fmt.Sprintf("issue #%d already has a worker", p.Issue))
 	}
 
-	if WaitsForWork(s) && !slices.Contains(s.Watch.Started, p.Issue) {
-		s.Watch.Started = append(slices.Clone(s.Watch.Started), p.Issue)
-	}
-
 	s.setWorker(&Worker{
 		Issue: p.Issue, Name: p.Name, Worktree: p.Worktree, Phase: PhaseStarting, RequestedAt: e.Time,
 		Title: s.Backlog.Tasks[p.Issue].Title,
@@ -388,6 +384,11 @@ func applyWorkerStarted(s *State, e *Event) error {
 	w.Phase = PhaseStarted
 	w.StartedAt = e.Time
 	s.setWorker(&w)
+
+	if WaitsForWork(s) && !slices.Contains(s.Watch.Started, p.Issue) {
+		s.Watch.Started = append(slices.Clone(s.Watch.Started), p.Issue)
+	}
+
 	s.stopWatching(e.Time)
 
 	return nil
