@@ -187,3 +187,64 @@ func TestRuntime_MeteredSources_WarnsAboutBrokenFile(t *testing.T) {
 	assert.Contains(t, logs.String(), "level=WARN")
 	assert.Contains(t, logs.String(), "settings.json")
 }
+
+func TestRuntime_CheckWorktreeHook(t *testing.T) {
+	const hook = `{"hooks":{"WorktreeCreate":[{"hooks":[{"type":"command","command":"make-worktree"}]}]}}`
+
+	tests := []struct {
+		files   map[string]string // relative to the test's directory
+		name    string
+		wantErr []string // %DIR% is the test's directory
+	}{
+		{name: "no settings"},
+		{name: "other hooks", files: map[string]string{"conf/settings.json": `{"hooks":{"PreToolUse":[{"matcher":"Bash"}]}}`}},
+		{name: "empty hook", files: map[string]string{"conf/settings.json": `{"hooks":{"WorktreeCreate":[]}}`}},
+		{name: "null hook", files: map[string]string{"conf/settings.json": `{"hooks":{"WorktreeCreate":null}}`}},
+		{name: "user", files: map[string]string{"conf/settings.json": hook}, wantErr: []string{"%DIR%/conf/settings.json"}},
+		{name: "project", files: map[string]string{"repo/.claude/settings.json": hook}, wantErr: []string{"%DIR%/repo/.claude/settings.json"}},
+		{
+			name: "local", files: map[string]string{"repo/.claude/settings.local.json": hook},
+			wantErr: []string{"%DIR%/repo/.claude/settings.local.json"},
+		},
+		{name: "managed", files: map[string]string{"managed.json": hook}, wantErr: []string{"%DIR%/managed.json"}},
+		{
+			name:    "every file is named",
+			files:   map[string]string{"conf/settings.json": hook, "repo/.claude/settings.local.json": hook},
+			wantErr: []string{"%DIR%/conf/settings.json, %DIR%/repo/.claude/settings.local.json", "does not support this hook yet"},
+		},
+		{
+			name:    "a broken file is skipped",
+			files:   map[string]string{"conf/settings.json": "{oops", "managed.json": hook},
+			wantErr: []string{"%DIR%/managed.json"},
+		},
+		{name: "only a broken file", files: map[string]string{"conf/settings.json": "{oops"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+
+			for name, data := range tt.files {
+				writeFile(t, data, dir, filepath.FromSlash(name))
+			}
+
+			r := New(NewMockRunner(t), filepath.Join(dir, "repo"), filepath.Join(dir, "repo", ".git"), filepath.Join(dir, "conf"))
+			r.managedSettings = filepath.Join(dir, "managed.json")
+
+			err := r.CheckWorktreeHook()
+
+			if len(tt.wantErr) == 0 {
+				require.NoError(t, err)
+
+				return
+			}
+
+			require.ErrorIs(t, err, ErrWorktreeHook)
+			assert.Contains(t, err.Error(), ".claude/worktrees/<name>")
+
+			for _, want := range tt.wantErr {
+				assert.Contains(t, err.Error(), replaceDir(want, dir))
+			}
+		})
+	}
+}

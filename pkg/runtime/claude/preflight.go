@@ -24,6 +24,9 @@ const skillName = "implement-issue"
 // ErrNoSkill is wrapped by the error of CheckSkill.
 var ErrNoSkill = errors.New("skill " + skillName + " not found")
 
+// ErrWorktreeHook is wrapped by the error of CheckWorktreeHook.
+var ErrWorktreeHook = errors.New("a WorktreeCreate hook is defined")
+
 // Auth is how Claude Code is logged in.
 type Auth struct {
 	// LoginExpiresAt is when the login expires, zero when it is not known.
@@ -122,12 +125,7 @@ func (r *Runtime) MeteredSources(auth Auth) []string {
 		}
 	}
 
-	for _, path := range []string{
-		filepath.Join(r.configDir, "settings.json"),
-		filepath.Join(r.dir, ".claude", "settings.json"),
-		filepath.Join(r.dir, ".claude", "settings.local.json"),
-		r.managedSettings,
-	} {
+	for _, path := range r.settingsFiles() {
 		sources = append(sources, settingsMeteredSources(path)...)
 	}
 
@@ -139,6 +137,76 @@ func (r *Runtime) MeteredSources(auth Auth) []string {
 	}
 
 	return sources
+}
+
+// settingsFiles returns the Claude Code settings files that apply to the workers: the user's, the project's, the
+// local one of the checkout and the managed one. The last is empty when the platform's is not known.
+func (r *Runtime) settingsFiles() []string {
+	return []string{
+		filepath.Join(r.configDir, "settings.json"),
+		filepath.Join(r.dir, ".claude", "settings.json"),
+		filepath.Join(r.dir, ".claude", "settings.local.json"),
+		r.managedSettings,
+	}
+}
+
+// CheckWorktreeHook returns an error wrapping ErrWorktreeHook that names every settings file defining a
+// WorktreeCreate hook. Such a hook can put a worktree elsewhere than .claude/worktrees/<name>, where muster does not
+// look for it. Hooks of plugins are not checked. Settings files that cannot be read are logged and skipped.
+func (r *Runtime) CheckWorktreeHook() error {
+	var files []string
+
+	for _, path := range r.settingsFiles() {
+		if hasWorktreeHook(path) {
+			files = append(files, path)
+		}
+	}
+
+	if len(files) == 0 {
+		return nil
+	}
+
+	return fmt.Errorf("%w in %s: muster needs worktrees at .claude/worktrees/<name> and does not support this hook yet",
+		ErrWorktreeHook, strings.Join(files, ", "))
+}
+
+// hasWorktreeHook tells whether the settings file at path defines a WorktreeCreate hook, whatever its matcher.
+func hasWorktreeHook(path string) bool {
+	if path == "" {
+		return false
+	}
+
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+
+	var settings struct {
+		Hooks map[string]any `json:"hooks"`
+	}
+
+	if err == nil {
+		err = json.Unmarshal(data, &settings)
+	}
+
+	if err != nil {
+		slog.Warn("Claude Code settings not checked for a WorktreeCreate hook", slog.String("file", path), slog.Any("error", err))
+
+		return false
+	}
+
+	switch hook := settings.Hooks["WorktreeCreate"].(type) {
+	case nil:
+		return false
+	case []any:
+		return len(hook) > 0
+	case map[string]any:
+		return len(hook) > 0
+	case string:
+		return hook != ""
+	default:
+		return true
+	}
 }
 
 // meteredValue tells whether the value of a variable turns metered billing on.

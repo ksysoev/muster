@@ -766,6 +766,14 @@ func TestRun_StartupChecks(t *testing.T) {
 			},
 		},
 		{
+			name: "worktree hook",
+			setup: func(t *testing.T, w *world) {
+				t.Helper()
+				w.write(t, `{"hooks":{"WorktreeCreate":[{"hooks":[{"type":"command","command":"x"}]}]}}`, w.repo, ".claude", "settings.local.json")
+			},
+			wantErr: []string{"nothing was started", "a WorktreeCreate hook is defined in ", "settings.local.json"},
+		},
+		{
 			name: "claude missing",
 			setup: func(t *testing.T, w *world) {
 				t.Helper()
