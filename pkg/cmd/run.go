@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -235,13 +236,20 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 		return notStarted(ctx, err)
 	}
 
-	report := &reporter{w: cmd.OutOrStdout(), notifier: notify}
+	report := &reporter{w: cmd.OutOrStdout(), notifier: notify, configDir: configDir}
+	stopTimer := report.every(ctx, time.Duration(cfg.UpdateEvery)*time.Minute)
 
-	return engine.New(engine.Config{
+	err = engine.New(engine.Config{
 		Store: log, Tracker: tracker, Forge: forge.New(github.ExecRunner{}), Runtime: runtime, OnEvent: report.event,
+		OnBatch: report.batch,
 		Answers: store.NewAnswerBox(runDir), AnswerInterval: answerInterval,
 		PollInterval: pollInterval, PullRequestInterval: pullRequestInterval, BacklogInterval: backlogInterval,
 	}).Run(ctx, cfg.core())
+
+	stopTimer()
+	report.final()
+
+	return err
 }
 
 // errInterrupted is returned when the user interrupts the checks before a run.

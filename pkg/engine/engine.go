@@ -55,6 +55,9 @@ type Config struct {
 	// OnEvent, when set, is called for every event the engine records, with the state after it. It is not called for
 	// the events of earlier processes.
 	OnEvent func(core.Event, *core.State)
+	// OnBatch, when set, is called after each look and the commands that followed from it, when that recorded events, with
+	// the state after them. It is not called for the events of earlier processes.
+	OnBatch func(*core.State)
 	// PollInterval is the time between two looks at the workers, DefaultPollInterval when zero. The other intervals are
 	// checked as often, so shorter ones have no effect. A call that failed is made again after PollInterval, and after
 	// twice as long each time it fails again, up to core.MaxRetryDelay.
@@ -100,6 +103,8 @@ type Engine struct {
 	// answersUnreadable is true while the answers of other processes cannot be taken, so that a lasting failure is logged
 	// once.
 	answersUnreadable bool
+	// recorded is true when events were recorded since OnBatch was called last.
+	recorded bool
 	// looked is true once this process has looked at the workers. What the log says about them may be long out of date
 	// before that.
 	looked bool
@@ -222,7 +227,10 @@ func (e *Engine) work(ctx context.Context) error {
 				}
 			}
 
-			if err := e.execute(ctx); err != nil || e.state.Run.Finished {
+			err := e.execute(ctx)
+			e.batch()
+
+			if err != nil || e.state.Run.Finished {
 				return err
 			}
 		}
@@ -230,6 +238,19 @@ func (e *Engine) work(ctx context.Context) error {
 		if err := e.wait(ctx); err != nil {
 			return err
 		}
+	}
+}
+
+// batch tells OnBatch that events were recorded since it was told last.
+func (e *Engine) batch() {
+	if !e.recorded {
+		return
+	}
+
+	e.recorded = false
+
+	if e.cfg.OnBatch != nil {
+		e.cfg.OnBatch(&e.state)
 	}
 }
 
@@ -267,6 +288,7 @@ func (e *Engine) sync(ctx context.Context) error {
 		}
 
 		e.state, e.seq = state, events[i].Seq
+		e.recorded = true
 
 		for _, cmd := range cmds {
 			// Several events recorded one after the other can lead to the same decision.
@@ -1065,7 +1087,7 @@ func (e *Engine) observeWorkers(ctx context.Context) (failed error, looked bool,
 			continue
 		}
 
-		if w := e.state.Workers[o.Observed.Issue]; !w.Changed(&o.Observed) {
+		if w := e.state.Workers[o.Observed.Issue]; !w.Changed(&o.Observed) && !w.Progressed(&o.Observed) {
 			continue
 		}
 

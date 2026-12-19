@@ -1,0 +1,393 @@
+package cmd
+
+import (
+	"bytes"
+	"flag"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/store"
+)
+
+var update = flag.Bool("update", false, "rewrite the golden files")
+
+// mixNow is the time of the tables of the log testdata/mix.jsonl: 5 minutes after its last event but the end of the run.
+var mixNow = time.Date(2026, 12, 17, 10, 55, 0, 0, time.UTC)
+
+// loadMix replays the first n events of testdata/mix.jsonl, all of them for a negative n.
+func loadMix(t *testing.T, n int) core.State {
+	t.Helper()
+
+	events, err := store.Load(filepath.Join("testdata", "mix.jsonl"))
+	require.NoError(t, err)
+
+	if n >= 0 {
+		events = events[:n]
+	}
+
+	s, err := replay(events)
+	require.NoError(t, err)
+
+	return s
+}
+
+// golden compares got with the file testdata/name, or rewrites the file with -update.
+func golden(t *testing.T, name, got string) {
+	t.Helper()
+
+	path := filepath.Join("testdata", name)
+
+	if *update {
+		require.NoError(t, os.WriteFile(path, []byte(got), 0o600))
+	}
+
+	want, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, string(want), got)
+}
+
+// The table of a log with workers in many states, as the run and "muster status" print it.
+func TestStatusTable_Golden(t *testing.T) {
+	// The last event ends the run, which has no table.
+	events, err := store.Load(filepath.Join("testdata", "mix.jsonl"))
+	require.NoError(t, err)
+
+	s := loadMix(t, len(events)-1)
+	table := buildStatusTable(&s, mixNow)
+
+	var out bytes.Buffer
+
+	table.render(&out, mixNow)
+
+	golden(t, "mix.table.golden.txt", out.String())
+}
+
+// The final report of the same log.
+func TestFinalReport_Golden(t *testing.T) {
+	s := loadMix(t, -1)
+
+	var out bytes.Buffer
+
+	(&finalReport{s: &s, configDir: "/home/u/.claude", now: mixNow}).print(&out)
+
+	golden(t, "mix.report.golden.txt", out.String())
+}
+
+// Nothing the table or the report print holds a terminal control character, whatever GitHub and the workers wrote.
+func TestStatusTable_PlainText(t *testing.T) {
+	s := loadMix(t, -1)
+
+	for issue, w := range s.Workers {
+		w.Title = "\x1b[31mred\x1b[0m title\ttab"
+		w.Result = &core.WorkerFinished{Issue: issue, ID: w.ID, Status: core.ResultFailed, Reason: "\x1b]0;hack\x07 bad\nline"}
+		w.Phase = core.PhaseFinished
+		w.Step = "\x1b[1mbold"
+		s.Workers[issue] = w
+	}
+
+	var out bytes.Buffer
+
+	table := buildStatusTable(&s, mixNow)
+	table.render(&out, mixNow)
+	(&finalReport{s: &s, configDir: "/c", now: mixNow}).print(&out)
+
+	assert.NotContains(t, out.String(), "\x1b")
+	assert.NotContains(t, out.String(), "\x07")
+	assert.NotContains(t, out.String(), "\t")
+}
+
+// A change of the time of the last activity alone is no change of the table, and so is the countdown of the wait.
+func TestStatusTable_Signature(t *testing.T) {
+	s := loadMix(t, -1)
+	s.Run.Finished = false
+
+	before := buildStatusTable(&s, mixNow)
+
+	w := s.Workers[11]
+	w.ActiveAt = w.ActiveAt.Add(3 * time.Minute)
+	s.Workers[11] = w
+
+	later := buildStatusTable(&s, mixNow.Add(time.Minute))
+	assert.Equal(t, before.signature(), later.signature())
+	assert.NotEqual(t, before.rows[10].activeAt, later.rows[10].activeAt)
+
+	w.Step = "verifying"
+	s.Workers[11] = w
+
+	changed := buildStatusTable(&s, mixNow)
+	assert.NotEqual(t, before.signature(), changed.signature())
+}
+
+func TestMergeText(t *testing.T) {
+	cfg := &core.RunConfig{}
+
+	tests := []struct {
+		cfg  *core.RunConfig
+		name string
+		want string
+		w    core.Worker
+	}{
+		{name: "merged", want: "merged", w: core.Worker{PullRequest: core.PullRequestMerged}},
+		{name: "merged by muster", want: "merged", w: core.Worker{Merge: core.Merge{State: core.MergeDone}}},
+		{name: "ci", want: "waiting for CI", w: core.Worker{Gate: core.Verdict{Kind: core.VerdictPending, Wait: core.WaitChecks}}},
+		{name: "review", want: "waiting for review", w: core.Worker{Gate: core.Verdict{Kind: core.VerdictPending, Wait: core.WaitReview}}},
+		{name: "mergeable", want: "waiting for GitHub", w: core.Worker{Gate: core.Verdict{Kind: core.VerdictPending, Wait: core.WaitMergeable}}},
+		{name: "blocked", want: "blocked by GitHub", w: core.Worker{Gate: core.Verdict{Kind: core.VerdictPending, Wait: core.WaitBlocked}}},
+		{name: "unknown", want: "gate unknown", w: core.Worker{Gate: core.Verdict{Kind: core.VerdictUnknown, Detail: "no network"}}},
+		{name: "draft", want: "held: draft", w: core.Worker{Gate: core.Verdict{Kind: core.VerdictDraft}}},
+		{name: "merge failed", want: "merge failed", w: core.Worker{Merge: core.Merge{State: core.MergeFailed}}},
+		{name: "queued", want: "queued", w: core.Worker{Merge: core.Merge{State: core.MergeQueued}}},
+		{name: "dropped", want: "dropped from the merge queue", w: core.Worker{Merge: core.Merge{State: core.MergeDropped}}},
+		{name: "gave up", want: "gave up (red)", w: core.Worker{Fix: core.Fix{GaveUp: core.VerdictRed}}},
+		{
+			name: "sent back", want: "sent back 1/2",
+			w: core.Worker{Phase: core.PhaseWorking, Fix: core.Fix{StartedAt: mixNow, Attempt: 1, Kind: core.VerdictRed}},
+		},
+		{
+			name: "sent back, behind", want: "sent back (behind)",
+			w: core.Worker{Phase: core.PhaseWorking, Fix: core.Fix{StartedAt: mixNow, Attempt: 1, Kind: core.VerdictBehind}},
+		},
+		{name: "passes", want: "merging", w: core.Worker{Gate: core.Verdict{Kind: core.VerdictPass}}},
+		{name: "passes, not merged", want: "passed, left to you", w: core.Worker{Gate: core.Verdict{Kind: core.VerdictPass}}, cfg: &core.RunConfig{NoMerge: true}},
+		{name: "not looked at", want: "waiting", w: core.Worker{}},
+		{name: "not looked at, not merged", want: "left to you", w: core.Worker{}, cfg: &core.RunConfig{NoMerge: true}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := cfg
+			if tt.cfg != nil {
+				c = tt.cfg
+			}
+
+			assert.Equal(t, tt.want, mergeText(&tt.w, c))
+		})
+	}
+}
+
+func TestQueueLine(t *testing.T) {
+	assert.Equal(t, "queue: not read yet", queueLine(&core.State{}))
+
+	s := loadMix(t, -1)
+
+	assert.Equal(t,
+		"queue: 1 ready · 1 blocked (#14 ← #12) · 3 waiting for merge (#2, #3, #5) · 1 needs triage · 1 needs review · 1 added this run",
+		queueLine(&s))
+}
+
+func TestPrName(t *testing.T) {
+	assert.Equal(t, "#40", prName("https://github.com/o/r/pull/40"))
+	assert.Equal(t, "weird", prName("weird"))
+}
+
+func TestListText(t *testing.T) {
+	assert.Empty(t, listText(nil, 5))
+	assert.Equal(t, " (a, b)", listText([]string{"a", "b"}, 5))
+	assert.Equal(t, " (a, …)", listText([]string{"a", "b"}, 1))
+}
+
+func TestCell(t *testing.T) {
+	assert.Equal(t, `a\|b`, cell("a|b", 10))
+	assert.Equal(t, "abc…", cell("abcdef", 4))
+	assert.Equal(t, "a b", cell("a\tb", 10))
+	assert.Equal(t, "añ…", cell("añxyz", 3))
+	assert.False(t, strings.Contains(cell("\x1b[0m", 10), "\x1b"))
+}
+
+// feed reduces the first n events of the mix log one by one into r, as the engine reports them, and returns the events.
+func feed(t *testing.T, r *reporter, from, to int) {
+	t.Helper()
+
+	events, err := store.Load(filepath.Join("testdata", "mix.jsonl"))
+	require.NoError(t, err)
+
+	var s core.State
+
+	for i := range to {
+		s, _, err = core.Reduce(s, events[i])
+		require.NoError(t, err)
+
+		if i >= from {
+			r.event(events[i], &s)
+		}
+	}
+}
+
+func TestReporter_Batch(t *testing.T) {
+	var out bytes.Buffer
+
+	r := &reporter{w: &out, now: func() time.Time { return mixNow }}
+
+	// The events of a worker that started, then the batch.
+	feed(t, r, 0, 18)
+	assert.NotContains(t, out.String(), "| # |", "no table before the batch")
+
+	r.batch(&r.state)
+
+	lines := out.String()
+	assert.Contains(t, lines, "#1 started: session muster-1 (aaaa0001)")
+	assert.Less(t, strings.Index(lines, "#1 started"), strings.Index(lines, "| # | Issue"), "the messages come before the table")
+	assert.Contains(t, lines, "| 1 | Add the event log | aaaa0001 | agent: started |")
+}
+
+func TestReporter_BatchOfFinishedRunPrintsNoTable(t *testing.T) {
+	var out bytes.Buffer
+
+	r := &reporter{w: &out}
+	s := loadMix(t, -1)
+
+	r.batch(&s)
+	assert.Empty(t, out.String())
+}
+
+func TestReporter_Tick(t *testing.T) {
+	var out bytes.Buffer
+
+	s := loadMix(t, 92)
+	now := mixNow
+	r := &reporter{w: &out, now: func() time.Time { return now }}
+
+	// Before the run there is nothing to show.
+	r.tick()
+	assert.Empty(t, out.String())
+
+	r.state = s
+	r.tick()
+	assert.Contains(t, out.String(), "| 13 | Document the design |", "the first table")
+
+	out.Reset()
+
+	// Time passes and a worker does something: no change, no table.
+	now = now.Add(10 * time.Minute)
+	w := r.state.Workers[13]
+	w.ActiveAt = now
+	r.state.Workers[13] = w
+
+	r.tick()
+	assert.Empty(t, out.String())
+
+	// Another phase of a worker is a change.
+	w.Step = "reviewing"
+	r.state.Workers[13] = w
+
+	r.tick()
+	assert.Contains(t, out.String(), "| 13 | Document the design | aaaa0013 | reviewing |")
+
+	out.Reset()
+
+	// What a batch printed is not printed again.
+	r.batch(&r.state)
+	out.Reset()
+	r.tick()
+	assert.Empty(t, out.String())
+
+	// A run that is over has its final report.
+	r.state.Run.Finished = true
+	r.tick()
+	assert.Empty(t, out.String())
+}
+
+func TestReporter_Every(t *testing.T) {
+	var out output
+
+	r := &reporter{w: &out}
+	r.state = loadMix(t, 92)
+
+	stop := r.every(t.Context(), time.Millisecond)
+
+	require.Eventually(t, func() bool { return strings.Contains(out.String(), "| 13 | Document the design |") }, 10*time.Second, time.Millisecond)
+
+	stop()
+
+	n := strings.Count(out.String(), "| 13 | ")
+
+	time.Sleep(10 * time.Millisecond)
+	assert.Equal(t, n, strings.Count(out.String(), "| 13 | "), "stopped")
+	assert.Equal(t, 1, n, "printed once, as nothing changed")
+}
+
+// An event that only tells how far a worker is prints no line.
+func TestReporter_ProgressEventPrintsNothing(t *testing.T) {
+	var out bytes.Buffer
+
+	r := &reporter{w: &out}
+
+	// The events up to the first observation of worker 13, which is a change, and then one that only tells its progress.
+	events, err := store.Load(filepath.Join("testdata", "mix.jsonl"))
+	require.NoError(t, err)
+
+	var s core.State
+
+	for _, e := range events[:93] {
+		s, _, err = core.Reduce(s, e)
+		require.NoError(t, err)
+	}
+
+	next := events[92]
+	next.Seq++
+	next.Time = next.Time.Add(time.Hour)
+	next.Payload = []byte(`{"issue":13,"id":"aaaa0013","state":"working","step":"exploring","active_at":"2026-12-17T11:30:00Z"}`)
+
+	s, _, err = core.Reduce(s, next)
+	require.NoError(t, err)
+
+	r.event(next, &s)
+	assert.Empty(t, out.String())
+	assert.Equal(t, "2026-12-17T11:30:00Z", s.Workers[13].ActiveAt.Format(time.RFC3339))
+}
+
+func TestReporter_Final(t *testing.T) {
+	var out bytes.Buffer
+
+	r := &reporter{w: &out, configDir: "/c"}
+
+	r.final()
+	assert.Empty(t, out.String(), "no run, no report")
+
+	r.state = loadMix(t, -1)
+	r.final()
+	assert.Contains(t, out.String(), "Final report for ksysoev/muster")
+	assert.Contains(t, out.String(), "| #1 | Add the event log | #101 | green | merged |")
+}
+
+// "muster status" prints the table the running process printed, as both only replay the log.
+func TestStatus_SameTableAsRun(t *testing.T) {
+	s := loadMix(t, 92)
+
+	var run, status bytes.Buffer
+
+	r := &reporter{w: &run, now: func() time.Time { return mixNow }, state: s}
+	r.table()
+
+	printStatus(&status, "ksysoev/muster", "Phase 1", &runView{state: s, writer: writerAlive}, mixNow)
+
+	assert.Contains(t, status.String(), run.String())
+}
+
+// A batch that only moved the last activity of a worker prints no table.
+func TestReporter_BatchOfActivityOnly(t *testing.T) {
+	var out bytes.Buffer
+
+	r := &reporter{w: &out, now: func() time.Time { return mixNow }}
+	r.state = loadMix(t, 92)
+
+	r.batch(&r.state)
+	assert.Contains(t, out.String(), "| 13 |")
+
+	out.Reset()
+
+	s := r.state
+	w := s.Workers[13]
+	w.ActiveAt = w.ActiveAt.Add(time.Hour)
+	s.Workers[13] = w
+
+	r.batch(&s)
+	assert.Empty(t, out.String())
+}

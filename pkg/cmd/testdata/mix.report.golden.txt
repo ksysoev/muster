@@ -1,0 +1,63 @@
+Final report for ksysoev/muster, milestone "Phase 1": interrupted, workers that still run keep going and the same command resumes the run
+
+| # | Issue | PR or reason | CI | Merge state |
+|---|---|---|---|---|
+| #1 | Add the event log | #101 | green | merged |
+| #2 | Read the backlog | #102 | pending | waiting for CI |
+| #3 | Start workers \| in parallel | #103 | red | sent back 1/2 |
+| #4 | Observe the workers | #104 | green | gave up (closed) |
+| #5 | Merge gate | #105 | green | held: draft |
+| #6 | Fix loop | stopped: needs a decision | - | - |
+| #7 | Notify the user | failed: no network | - | - |
+| #8 | Attention items | implementing | - | - |
+| #9 | Answer questions | planning | - | - |
+| #10 | Idle exit | ended (stopped) | - | - |
+| #11 | Status table and final report | reviewing (round 2) | - | - |
+| #12 | Keep the notes | #112 | green | merged |
+| #13 | Document the design | exploring | - | - |
+| #14 | Release v0.1 | blocked by #12 | - | - |
+| #15 | Plan the plugins | needs-triage | - | - |
+| #16 | Choose a license | needs-review | - | - |
+| #17 | Follow-up: a typo in the README | not started | - | - |
+
+Merged:
+  #1 https://github.com/ksysoev/muster/pull/101
+  #12 https://github.com/ksysoev/muster/pull/112
+
+Given up on:
+  #4 https://github.com/ksysoev/muster/pull/104: closed without merging
+
+Held (draft):
+  #5 https://github.com/ksysoev/muster/pull/105
+
+Still waiting:
+  #2 https://github.com/ksysoev/muster/pull/102 waits for muster to merge it
+  #5 https://github.com/ksysoev/muster/pull/105 waits for muster to merge it
+  #14 waits for #12
+
+Waiting for you:
+  #4: muster gave up on its pull request https://github.com/ksysoev/muster/pull/104 (closed without merging) — it is yours now, the worker is kept: claude attach aaaa0004
+  #8 needs permission: approve Bash: rm -rf build — claude attach aaaa0008
+  #9 asks: Red or blue? — muster answer 9 --repo ksysoev/muster --milestone 'Phase 1' "<your answer>", or claude attach aaaa0009
+
+Failed or stopped:
+  #6 stopped: needs a decision — claude attach aaaa0006; notes: /home/u/.claude/jobs/aaaa0006/tmp/implement-issue/6
+  #7 failed: no network — claude attach aaaa0007; notes: /home/u/.claude/jobs/aaaa0007/tmp/implement-issue/7
+  #10 ended (stopped) with no result: claude attach aaaa0010; notes: /home/u/.claude/jobs/aaaa0010/tmp/implement-issue/10
+
+Left in place after the notes could not be kept:
+  #12 worker aaaa0012: disk full; its notes are still in /home/u/.claude/jobs/aaaa0012/tmp/implement-issue/12
+
+Worktrees left on purpose:
+  #2 .claude/worktrees/issue-2: its pull request is not merged yet
+  #4 .claude/worktrees/issue-4: muster gave up on its pull request, it is yours now
+  #5 .claude/worktrees/issue-5: its pull request is not merged yet
+  #6 .claude/worktrees/issue-6: the worker did not report a pull request, look at it before you remove it
+  #7 .claude/worktrees/issue-7: the worker did not report a pull request, look at it before you remove it
+  #10 .claude/worktrees/issue-10: the worker did not report a pull request, look at it before you remove it
+  #12 .claude/worktrees/issue-12: its notes could not be kept
+
+Watching for new issues:
+  watched for 25 min
+  started meanwhile: #13
+

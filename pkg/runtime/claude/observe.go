@@ -52,6 +52,7 @@ func (r *Runtime) ObserveWorkers(ctx context.Context, workers []core.Worker) ([]
 				continue
 			}
 
+			r.addProgress(&observed, w, agents)
 			obs = append(obs, core.Observation{Observed: observed})
 		}
 	}

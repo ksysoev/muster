@@ -261,6 +261,26 @@ func (o *output) String() string {
 	return o.buf.String()
 }
 
+// messages returns the output so far without the status tables and the final report, which the tests of the messages
+// do not look at.
+func (o *output) messages() string {
+	text := o.String()
+	text, _, _ = strings.Cut(text, "\nFinal report for ")
+
+	var b strings.Builder
+
+	for line := range strings.Lines(text) {
+		if strings.HasPrefix(line, "|") || strings.HasPrefix(line, "queue: ") || strings.HasPrefix(line, "queue empty · ") ||
+			strings.HasPrefix(line, "(no workers yet)") {
+			continue
+		}
+
+		b.WriteString(line)
+	}
+
+	return b.String()
+}
+
 // when calls do once, as soon as the output holds every one of texts, until t ends.
 func (o *output) when(t *testing.T, do func(), texts ...string) {
 	t.Helper()
@@ -306,11 +326,11 @@ func TestRun_EndToEnd(t *testing.T) {
 	first.when(t, cancel, "#7 working\n")
 	require.NoError(t, w.muster(ctx, &first, "--rounds", "2", "--permission-mode", "manual"))
 	require.ErrorIs(t, ctx.Err(), context.Canceled, "the worker was never seen working")
-	assert.Contains(t, first.String(), "repo: o/repo\n")
-	assert.Contains(t, first.String(), "Reminder: all sessions and their subagents share your plan's 5-hour and weekly limits")
-	assert.Contains(t, first.String(),
+	assert.Contains(t, first.messages(), "repo: o/repo\n")
+	assert.Contains(t, first.messages(), "Reminder: all sessions and their subagents share your plan's 5-hour and weekly limits")
+	assert.Contains(t, first.messages(),
 		"#7 started: session repo-7 (aaaa0007) in .claude/worktrees/issue-7, look in with: claude attach aaaa0007\n#7 working\n")
-	assert.Contains(t, first.String(), "Interrupted. Workers that still run keep going")
+	assert.Contains(t, first.messages(), "Interrupted. Workers that still run keep going")
 
 	starts := w.starts(t)
 	require.Len(t, starts, 1)
@@ -332,16 +352,20 @@ func TestRun_EndToEnd(t *testing.T) {
 	second.when(t, func() { _ = os.WriteFile(filepath.Join(w.github, "merge-in"), []byte("0"), 0o600) },
 		"Waiting for you to merge or close #7 → https://github.com/o/repo/pull/40 (")
 	require.NoError(t, w.muster(t.Context(), &second))
-	assert.Contains(t, second.String(), "Resuming the run started at ")
-	assert.Contains(t, second.String(), "#7 already has session repo-7 (aaaa0007)")
+	assert.Contains(t, second.messages(), "Resuming the run started at ")
+	assert.Contains(t, second.messages(), "#7 already has session repo-7 (aaaa0007)")
 
 	kept := filepath.Join(w.gitDir(t), "implement-issue", "7")
-	assert.Contains(t, second.String(), "#7 → https://github.com/o/repo/pull/40 (ci=green)\n"+
+	assert.Contains(t, second.messages(), "#7 → https://github.com/o/repo/pull/40 (ci=green)\n"+
 		"#7: notes kept in "+kept+"\n#7: worker aaaa0007 removed\n")
-	assert.Contains(t, second.String(), "#8 stopped: needs a decision — claude attach aaaa0008\n")
-	assert.Equal(t, 1, strings.Count(second.String(), "Waiting for you"), second.String())
-	assert.True(t, strings.HasSuffix(second.String(), "#7: pull request is merged\nRun finished: done\n"), second.String())
-	assert.NotContains(t, second.String(), "Reminder")
+	assert.Contains(t, second.messages(), "#8 stopped: needs a decision — claude attach aaaa0008\n")
+	assert.Equal(t, 1, strings.Count(second.messages(), "Waiting for you"), second.messages())
+	assert.True(t, strings.HasSuffix(second.messages(), "#7: pull request is merged\nRun finished: done\n"), second.messages())
+	assert.NotContains(t, second.messages(), "Reminder")
+	assert.Contains(t, second.String(), "| 7 | Seven | aaaa0007 | merged |", "the status table")
+	assert.Contains(t, second.String(), "Final report for o/repo, all open issues: finished (done)\n")
+	assert.Contains(t, second.String(), "| #7 | Seven | #40 | green | merged |")
+	assert.NotContains(t, second.String(), "\x1b", "plain text")
 	assert.NoFileExists(t, filepath.Join(w.github, "merges"), "the user merges")
 
 	assert.FileExists(t, filepath.Join(kept, "result.md"))
@@ -355,7 +379,7 @@ func TestRun_EndToEnd(t *testing.T) {
 	var third output
 
 	require.NoError(t, w.muster(t.Context(), &third))
-	assert.True(t, strings.HasSuffix(third.String(), "Run finished: done\n"), third.String())
+	assert.True(t, strings.HasSuffix(third.messages(), "Run finished: done\n"), third.messages())
 	assert.Len(t, w.starts(t), 2)
 }
 
@@ -379,13 +403,13 @@ func TestRun_Parallel(t *testing.T) {
 	require.NoError(t, w.muster(t.Context(), &out, "--parallel", "2"))
 
 	starts := w.starts(t)
-	require.Len(t, starts, 3, out.String())
+	require.Len(t, starts, 3, out.messages())
 
 	for i, issue := range []string{"7", "8", "9"} {
 		assert.Contains(t, starts[i], "--name repo-"+issue+" ")
 	}
 
-	assert.Contains(t, out.String(), "#9 failed: no network — claude attach aaaa0009\nRun finished: done\n")
+	assert.Contains(t, out.messages(), "#9 failed: no network — claude attach aaaa0009\nRun finished: done\n")
 }
 
 // file returns what the fake gh wrote to its file name.
@@ -418,9 +442,9 @@ func TestRun_Merges(t *testing.T) {
 	require.NoError(t, w.muster(t.Context(), &out, "--no-merge=false"))
 
 	kept := filepath.Join(w.gitDir(t), "implement-issue")
-	assert.Contains(t, out.String(), "#7: pull request failed its checks: tests — muster sends it back to its worker\n"+
+	assert.Contains(t, out.messages(), "#7: pull request failed its checks: tests — muster sends it back to its worker\n"+
 		"#7: pull request sent back to worker aaaa0007: red, attempt 1/2 (https://github.com/o/repo/pull/40)\n")
-	assert.Contains(t, out.String(), "#7: pull request passed, merging it\n#7 merged → unblocks #9\n"+
+	assert.Contains(t, out.messages(), "#7: pull request passed, merging it\n#7 merged → unblocks #9\n"+
 		"#7: notes kept in "+filepath.Join(kept, "7")+"\n#7: worker aaaa0007 removed\n")
 
 	// The worker got the message, with the details in its notes, and its first result was set aside.
@@ -433,9 +457,9 @@ func TestRun_Merges(t *testing.T) {
 	assert.FileExists(t, filepath.Join(kept, "7", "merge-fix-1.md"))
 	assert.FileExists(t, filepath.Join(kept, "7", "result.1.md"))
 	assert.FileExists(t, filepath.Join(kept, "7", "result.md"))
-	assert.Contains(t, out.String(), "#9: pull request passed, merging it\n#9: merge queued, ")
-	assert.True(t, strings.HasSuffix(out.String(), "#9 merged → unblocks nothing\n"+
-		"#9: notes kept in "+filepath.Join(kept, "9")+"\n#9: worker aaaa0009 removed\nRun finished: done\n"), out.String())
+	assert.Contains(t, out.messages(), "#9: pull request passed, merging it\n#9: merge queued, ")
+	assert.True(t, strings.HasSuffix(out.messages(), "#9 merged → unblocks nothing\n"+
+		"#9: notes kept in "+filepath.Join(kept, "9")+"\n#9: worker aaaa0009 removed\nRun finished: done\n"), out.messages())
 
 	assert.Equal(t, "pr merge 40 --repo o/repo --merge --match-head-commit abc40\n"+
 		"pr merge 42 --repo o/repo --merge --match-head-commit abc42\n", w.file(t, "merges"))
@@ -456,8 +480,8 @@ func TestRun_PullRequestClosed(t *testing.T) {
 	}, "#7 working\n")
 	out.when(t, func() { _ = os.WriteFile(filepath.Join(w.github, "pr-40"), []byte("CLOSED"), 0o600) }, "Waiting for you to merge or close #7 → ")
 	require.NoError(t, w.muster(t.Context(), &out))
-	assert.True(t, strings.HasSuffix(out.String(),
-		"#7: pull request is closed\nRun finished: nothing ready. Left: blocked #9 (by #7)\n"), out.String())
+	assert.True(t, strings.HasSuffix(out.messages(),
+		"#7: pull request is closed\nRun finished: nothing ready. Left: blocked #9 (by #7)\n"), out.messages())
 }
 
 // A run that cannot go on says which issues are left and why.
@@ -470,7 +494,7 @@ func TestRun_NothingReady(t *testing.T) {
 	var out output
 
 	require.NoError(t, w.muster(t.Context(), &out))
-	assert.True(t, strings.HasSuffix(out.String(), "Run finished: nothing ready. Left: blocked #9 (by #7)\n"), out.String())
+	assert.True(t, strings.HasSuffix(out.messages(), "Run finished: nothing ready. Left: blocked #9 (by #7)\n"), out.messages())
 	assert.Len(t, w.starts(t), 2)
 }
 
@@ -498,7 +522,7 @@ func TestRun_IdleExit(t *testing.T) {
 	require.NoError(t, w.muster(ctx, &first, "--idle-exit", "60"))
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
 
-	out := first.String()
+	out := first.messages()
 	assert.Contains(t, out, "new #7 ready\n")
 	assert.Contains(t, out, "new #9 ")
 	assert.Contains(t, out, "#7 started: ")
@@ -512,13 +536,13 @@ func TestRun_IdleExit(t *testing.T) {
 
 	second.when(t, cancel, "Still watching for new issues (60 min left)\n")
 	require.NoError(t, w.muster(ctx, &second, "--idle-exit", "60"))
-	assert.NotContains(t, second.String(), wait)
+	assert.NotContains(t, second.messages(), wait)
 
 	// Without it the run ends at once.
 	var third output
 
 	require.NoError(t, w.muster(t.Context(), &third))
-	assert.True(t, strings.HasSuffix(third.String(), "Run finished: done\n"), third.String())
+	assert.True(t, strings.HasSuffix(third.messages(), "Run finished: done\n"), third.messages())
 	assert.Len(t, w.starts(t), 1)
 }
 
@@ -629,16 +653,16 @@ func TestRun_CleanupFails(t *testing.T) {
 			// The run goes on with issue 8. While the pull request is open it waits for it then.
 			out.when(t, cancel, "Waiting for you to merge or close #7 → ")
 			require.NoError(t, w.muster(ctx, &out))
-			assert.Contains(t, out.String(), tt.want(w))
-			assert.Contains(t, out.String(), "#8 stopped: enough")
+			assert.Contains(t, out.messages(), tt.want(w))
+			assert.Contains(t, out.messages(), "#8 stopped: enough")
 			assert.DirExists(t, worktree)
 			assert.FileExists(t, job(w, "implement-issue", "7", "result.md"))
 			assert.Len(t, w.calls(t, "rm "), tt.rms)
 
 			if tt.final {
-				assert.Contains(t, out.String(), "Run finished: done\n")
+				assert.Contains(t, out.messages(), "Run finished: done\n")
 				require.NoError(t, w.muster(t.Context(), &again))
-				assert.NotContains(t, again.String(), "#7")
+				assert.NotContains(t, again.messages(), "#7")
 				assert.DirExists(t, worktree)
 
 				return
@@ -648,8 +672,8 @@ func TestRun_CleanupFails(t *testing.T) {
 			tt.fix(t, w)
 			w.write(t, "1", w.github, "merge-in")
 			require.NoError(t, w.muster(t.Context(), &again))
-			assert.Contains(t, again.String(), "#7: worker aaaa0007 removed\n")
-			assert.Contains(t, again.String(), "#7: pull request is merged\nRun finished: done\n")
+			assert.Contains(t, again.messages(), "#7: worker aaaa0007 removed\n")
+			assert.Contains(t, again.messages(), "#7: pull request is merged\nRun finished: done\n")
 			assert.NoDirExists(t, worktree)
 			assert.FileExists(t, filepath.Join(w.gitDir(t), "implement-issue", "7", "result.md"))
 		})
@@ -667,7 +691,7 @@ func TestRun_WorktreeLeftBehind(t *testing.T) {
 	require.NoError(t, w.muster(t.Context(), &out))
 	assert.Regexp(t, `#7 not started: worktree \S+/issue-7 already exists, left from an earlier run\? muster leaves it alone`, out.String())
 	assert.Contains(t, out.String(), "#8 failed: no network — claude attach aaaa0008\n")
-	assert.Regexp(t, `Run finished: nothing ready\. Left: not started #7 \(worktree \S+/issue-7 already exists\)\n$`, out.String())
+	assert.Regexp(t, `Run finished: nothing ready\. Left: not started #7 \(worktree \S+/issue-7 already exists\)\n`, out.String())
 	assert.FileExists(t, kept)
 	assert.Len(t, w.starts(t), 1)
 }

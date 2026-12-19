@@ -418,7 +418,7 @@ func applyFixStarted(s *State, e *Event) error {
 	f.StartedAt, f.DeliveredAt, f.FailedAt, f.Failure = e.Time, time.Time{}, time.Time{}, ""
 	f.Wanted, f.Sending, f.NotSent = false, true, false
 
-	w.Phase, w.Since = PhaseStarted, e.Time
+	w.Phase, w.Since, w.Step = PhaseStarted, e.Time, ""
 	w.Result, w.Gate, w.Merge, w.PullRequest, w.Cleanup = nil, Verdict{}, Merge{}, "", ""
 	w.BlockedOn, w.AskedAt, w.Ask, w.Why, w.EndState = "", time.Time{}, "", "", ""
 	w.Answer, w.NotSent = nil, ""

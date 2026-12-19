@@ -287,12 +287,12 @@ func replay(events []core.Event) (core.State, error) {
 }
 
 // printStatus writes the header of view, the run of repo and milestone, to w, or says there is no run yet.
-// A started run shows the repository as recorded in its configuration, falling back to repo, and below the header what
-// needs the user, with its age at the time now.
+// A started run shows the repository as recorded in its configuration, falling back to repo, and below the header the
+// status table, the one "muster run" prints, and what needs the user, with its age at the time now.
 func printStatus(w io.Writer, repo, milestone string, view *runView, now time.Time) {
 	run := &view.state.Run
 
-	scope := "all open issues"
+	scope := allOpenIssues
 	if milestone != "" {
 		scope = fmt.Sprintf("milestone %q", milestone)
 	}
@@ -318,6 +318,9 @@ func printStatus(w io.Writer, repo, milestone string, view *runView, now time.Ti
 	_, _ = fmt.Fprintf(w, "status: %s\n", statusText(view))
 
 	printFailing(w, &view.state, now)
+
+	table := buildStatusTable(&view.state, now)
+	table.render(w, now)
 
 	items := view.state.Attention
 	if len(items) == 0 {

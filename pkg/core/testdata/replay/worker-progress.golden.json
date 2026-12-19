@@ -1,0 +1,73 @@
+{
+  "steps": [
+    {
+      "commands": [
+        {
+          "id": "start_worker/7",
+          "type": "start_worker",
+          "payload": {
+            "rounds": 2,
+            "repo": "ksysoev/muster",
+            "name": "muster-7",
+            "worktree": "issue-7",
+            "permission_mode": "auto",
+            "issue": 7
+          }
+        }
+      ],
+      "seq": 3
+    }
+  ],
+  "state": {
+    "workers": {
+      "7": {
+        "requested_at": "2026-12-17T10:04:00Z",
+        "started_at": "2026-12-17T10:05:00Z",
+        "since": "2026-12-17T10:06:00Z",
+        "active_at": "2026-12-17T10:19:30Z",
+        "id": "aaaa0007",
+        "name": "muster-7",
+        "title": "Issue 7",
+        "step": "reviewing (round 1)",
+        "worktree": "issue-7",
+        "phase": "working",
+        "issue": 7
+      }
+    },
+    "seen": {
+      "7": "ready"
+    },
+    "backlog": {
+      "observed_at": "2026-12-17T10:03:00Z",
+      "tasks": {
+        "7": {
+          "title": "Issue 7",
+          "number": 7
+        }
+      },
+      "repo": "ksysoev/muster",
+      "viewer": "ksysoev",
+      "open_issues": [
+        7
+      ],
+      "scope": [
+        7
+      ],
+      "observed": true
+    },
+    "run": {
+      "started_at": "2026-12-17T10:01:00Z",
+      "config": {
+        "rounds": 2,
+        "repo": "ksysoev/muster",
+        "permission_mode": "auto",
+        "parallel": 1,
+        "update_every": 10,
+        "idle_exit": 0,
+        "no_merge": true
+      },
+      "started": true,
+      "finished": false
+    }
+  }
+}

@@ -142,6 +142,15 @@ func TestRuntime_ObserveWorkers_Fixtures(t *testing.T) {
 			tt.want.Issue, tt.want.ID = 7, tt.id
 
 			require.NoError(t, err)
+			require.Len(t, obs, 1)
+
+			// The time of the transcript is that of the test; progress_test.go covers it.
+			if tt.transcript != "" && tt.want.State != core.WorkerEnded {
+				assert.WithinDuration(t, time.Now(), obs[0].Observed.ActiveAt, time.Minute)
+			}
+
+			obs[0].Observed.ActiveAt = time.Time{}
+
 			assert.Equal(t, []core.Observation{{Observed: tt.want}}, obs)
 		})
 	}

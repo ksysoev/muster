@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 )
 
 // ErrInvalidEvent is wrapped by every error Reduce returns: the event cannot be applied to the state.
@@ -132,7 +133,7 @@ func applyRunResumed(s *State, e *Event) error {
 	}
 
 	if !keepsWait(s, &p.Config) {
-		s.Idle = nil
+		s.stopWatching(time.Time{})
 	}
 
 	s.Run = Run{Started: true, StartedAt: s.Run.StartedAt, Config: p.Config}
@@ -282,7 +283,7 @@ func applyBacklogObserved(s *State, e *Event) error {
 	s.settleSeen(sc.queue)
 
 	if s.Idle != nil && sc.remaining() == ActivityPullRequest {
-		s.Idle = nil
+		s.stopWatching(e.Time)
 	}
 
 	return nil

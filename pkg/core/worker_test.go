@@ -560,3 +560,36 @@ func TestWorker_Changed(t *testing.T) {
 		})
 	}
 }
+
+func TestWorker_Progressed(t *testing.T) {
+	at := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	w := Worker{Phase: PhaseWorking, Step: "planning", ActiveAt: at}
+
+	tests := []struct {
+		name     string
+		observed WorkerObserved
+		want     bool
+	}{
+		{name: "nothing known", observed: WorkerObserved{State: WorkerWorking}},
+		{name: "same step, same time", observed: WorkerObserved{State: WorkerWorking, Step: "planning", ActiveAt: at}},
+		{name: "a little later", observed: WorkerObserved{State: WorkerWorking, Step: "planning", ActiveAt: at.Add(ProgressEvery - time.Second)}},
+		{name: "much later", observed: WorkerObserved{State: WorkerWorking, Step: "planning", ActiveAt: at.Add(ProgressEvery)}, want: true},
+		{name: "another step", observed: WorkerObserved{State: WorkerWorking, Step: "implementing", ActiveAt: at}, want: true},
+		{name: "an end says nothing of progress", observed: WorkerObserved{State: WorkerEnded, Step: "implementing"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, w.Progressed(&tt.observed))
+		})
+	}
+}
+
+func TestWorker_Progressed_UnknownStep(t *testing.T) {
+	w := Worker{Phase: PhaseWorking, Step: "planning"}
+
+	assert.False(t, w.Progressed(&WorkerObserved{State: WorkerWorking, ActiveAt: w.ActiveAt}), "an unreadable step is no news")
+
+	w.setProgress(&WorkerObserved{})
+	assert.Equal(t, "planning", w.Step)
+}

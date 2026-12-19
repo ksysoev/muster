@@ -147,6 +147,10 @@ func applyIssueChanged(s *State, e *Event) error {
 
 	s.Seen = maps.Clone(s.Seen)
 
+	if p.Kind == ChangeNew && !slices.Contains(s.Added, p.Issue) {
+		s.Added = append(slices.Clone(s.Added), p.Issue)
+	}
+
 	if p.Kind == ChangeGone {
 		delete(s.Seen, p.Issue)
 	} else {
