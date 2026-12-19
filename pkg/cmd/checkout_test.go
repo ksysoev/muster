@@ -1,8 +1,10 @@
 package cmd
 
 import (
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -132,4 +134,69 @@ func TestHasRemote(t *testing.T) {
 			assert.Equal(t, tt.want, hasRemote("origin\t"+tt.remote+" (fetch)\n", "o/r"))
 		})
 	}
+}
+
+func TestBindCheckout(t *testing.T) {
+	originRepo(t, "git@github.com:o/r.git")
+
+	here, err := os.Getwd()
+	require.NoError(t, err)
+
+	gone := filepath.Join(t.TempDir(), "gone")
+
+	t.Run("not recorded yet", func(t *testing.T) {
+		var out strings.Builder
+
+		got, err := bindCheckout(t.Context(), &out, here, "o/r", "")
+
+		require.NoError(t, err)
+		assert.Equal(t, here, got)
+		assert.Empty(t, out.String())
+	})
+
+	t.Run("same checkout", func(t *testing.T) {
+		got, err := bindCheckout(t.Context(), io.Discard, here, "o/r", here)
+
+		require.NoError(t, err)
+		assert.Equal(t, here, got)
+	})
+
+	t.Run("gone", func(t *testing.T) {
+		var out strings.Builder
+
+		got, err := bindCheckout(t.Context(), &out, here, "o/r", gone)
+
+		require.NoError(t, err)
+		assert.Equal(t, here, got)
+		assert.Contains(t, out.String(), "moved from "+gone+",")
+	})
+
+	t.Run("a file", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "f")
+		require.NoError(t, os.WriteFile(file, nil, 0o600))
+
+		_, err := bindCheckout(t.Context(), io.Discard, here, "o/r", file)
+
+		require.NoError(t, err)
+	})
+
+	t.Run("another clone that exists", func(t *testing.T) {
+		other := t.TempDir()
+		git(t, other, "init", "--quiet")
+		git(t, other, "remote", "add", "origin", "git@github.com:o/r.git")
+
+		_, err := bindCheckout(t.Context(), io.Discard, here, "o/r", other)
+
+		require.ErrorContains(t, err, other)
+		require.ErrorContains(t, err, "run muster from there")
+	})
+
+	t.Run("a subdirectory of a clone is not the checkout", func(t *testing.T) {
+		sub := filepath.Join(here, "sub")
+		require.NoError(t, os.Mkdir(sub, 0o750))
+
+		_, err := bindCheckout(t.Context(), io.Discard, here, "o/r", sub)
+
+		require.NoError(t, err)
+	})
 }

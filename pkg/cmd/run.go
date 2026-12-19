@@ -80,6 +80,8 @@ type runConfig struct {
 	// RepoID and MilestoneNumber are what a rename keeps, filled in by runRun when GitHub tells them.
 	RepoID         string
 	PermissionMode string
+	// Checkout is the main checkout that the run is bound to, filled in by runRun.
+	Checkout string
 	// NotifyCommand is the command run with a message when something needs the user. Empty means none.
 	NotifyCommand string
 	// MilestoneNumber is the number of Milestone, 0 when unknown.
@@ -257,6 +259,12 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 		cfg.MilestoneNumber = state.Run.Config.MilestoneNumber
 	}
 
+	// A run belongs to the checkout it was started in. Nothing is recorded before this is settled.
+	cfg.Checkout, err = bindCheckout(ctx, cmd.OutOrStdout(), dir, cfg.Repo, state.Run.Config.Checkout)
+	if err != nil {
+		return err
+	}
+
 	runtime := claude.New(claude.ExecRunner{}, dir, gitDir, configDir)
 
 	if err := preflight(ctx, tracker, runtime); err != nil {
@@ -328,7 +336,7 @@ func preflight(ctx context.Context, auth authChecker, rt runtimeChecker) error {
 func (c *runConfig) core() core.RunConfig {
 	return core.RunConfig{
 		Rounds: c.Rounds, Repo: c.Repo, Milestone: c.Milestone, RepoID: c.RepoID, MilestoneNumber: c.MilestoneNumber, PermissionMode: c.PermissionMode,
-		Parallel: c.Parallel, UpdateEvery: c.UpdateEvery, IdleExit: c.IdleExit, NoMerge: c.NoMerge,
+		Checkout: c.Checkout, Parallel: c.Parallel, UpdateEvery: c.UpdateEvery, IdleExit: c.IdleExit, NoMerge: c.NoMerge,
 	}
 }
 

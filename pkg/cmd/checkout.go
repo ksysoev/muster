@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -162,4 +165,58 @@ func gitOutput(ctx context.Context, args ...string) (string, error) {
 	}
 
 	return "", fmt.Errorf("git %s: %w", args[0], err)
+}
+
+// bindCheckout settles which checkout the run belongs to when "muster run" in the checkout dir resumes or starts the
+// run of repo whose log recorded bound, and returns the checkout to record. A run without a recorded checkout is
+// adopted by dir. One bound to another checkout that is still a clone of repo is refused. One whose checkout is gone
+// moves to dir, and that is said on w.
+func bindCheckout(ctx context.Context, w io.Writer, dir, repo, bound string) (string, error) {
+	if err := checkBound(ctx, dir, repo, bound); err != nil {
+		return "", err
+	}
+
+	if bound != "" && !samePath(bound, dir) {
+		_, _ = fmt.Fprintf(w, "The run moved from %s, which is gone or no longer a clone of %s, to %s.\n", cleanText(bound), repo, dir)
+	}
+
+	return dir, nil
+}
+
+// checkBound returns an error that names the checkout bound unless the run may go on in dir: bound is empty, is dir, or
+// is not a clone of repo any more.
+func checkBound(ctx context.Context, dir, repo, bound string) error {
+	if bound == "" || samePath(bound, dir) || !isCloneOf(ctx, bound, repo) {
+		return nil
+	}
+
+	return fmt.Errorf("this run belongs to the checkout %s, not to %s: run muster from there", cleanText(bound), dir)
+}
+
+// samePath reports whether a and b name the same directory, also through symbolic links.
+func samePath(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+
+	return errA == nil && errB == nil && ra == rb
+}
+
+// isCloneOf reports whether dir exists and is the top of a git checkout that has a remote of repo.
+func isCloneOf(ctx context.Context, dir, repo string) bool {
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return false
+	}
+
+	top, err := gitOutput(ctx, "-C", dir, "rev-parse", "--show-toplevel")
+	if err != nil || !samePath(strings.TrimSuffix(top, "\n"), dir) {
+		return false
+	}
+
+	remotes, err := gitOutput(ctx, "-C", dir, "remote", "-v")
+
+	return err == nil && hasRemote(remotes, repo)
 }
