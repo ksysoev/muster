@@ -10,7 +10,7 @@ Phase 1 (a local, foreground orchestrator) is in progress. Nothing is released y
 
 ## Requirements
 
-- [`gh`](https://cli.github.com/), authenticated for the repository you work on.
+- [`gh`](https://cli.github.com/), authenticated for the repository you work on, version 2.48 or newer (`gh api --slurp`).
 - [`claude`](https://docs.claude.com/en/docs/claude-code), the Claude Code CLI.
 - The `implement-issue` skill, which each worker runs on its issue.
 
