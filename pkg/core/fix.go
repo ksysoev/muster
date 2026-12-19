@@ -198,11 +198,13 @@ const (
 	FixLogJobs = 3
 	// FixLogLines is the number of lines of the end of each failed log.
 	FixLogLines = 40
+	// FixLogLineChars is the number of characters of each line of a failed log.
+	FixLogLineChars = 300
 	// FixReviewChars is the number of characters of the body of a review.
 	FixReviewChars = 2000
 	// FixCommentChars is the number of characters of the body of a review comment.
 	FixCommentChars = 1000
-	// FixComments is the number of the newest review comments that a fix holds when none is of the head commit.
+	// FixComments is the number of the newest review comments that the reader keeps when none is of the head commit.
 	FixComments = 20
 )
 
@@ -297,16 +299,15 @@ func FixDetails(p *SendFix, c *FixContext) string {
 
 // writeJobLogs writes the failed job logs of c, or what could not be read of them.
 func writeJobLogs(b *strings.Builder, c *FixContext) {
-	if c.JobsErr != "" {
-		fmt.Fprintf(b, "\nThe logs of the failed jobs could not be read: %s\n", c.JobsErr)
-
-		return
-	}
-
 	for i := range min(len(c.Jobs), FixLogJobs) {
 		j := &c.Jobs[i]
 		fmt.Fprintf(b, "\n## Failed job: %s\n\nLast lines of the failed log:\n\n", j.Name)
 		writeFenced(b, tailLines(j.Log, FixLogLines))
+	}
+
+	// Jobs that were read are kept when others could not be.
+	if c.JobsErr != "" {
+		fmt.Fprintf(b, "\nThe logs of the failed jobs could not be read: %s\n", c.JobsErr)
 	}
 }
 
@@ -321,10 +322,10 @@ func writeReviews(b *strings.Builder, c *FixContext) {
 	for i := range c.Reviews {
 		r := &c.Reviews[i]
 		fmt.Fprintf(b, "\n## Review by %s, %s\n\n", r.Author, r.At.UTC().Format(time.RFC3339))
-		fmt.Fprintf(b, "%s\n", orNone(cut(r.Body, FixReviewChars)))
+		writeQuoted(b, cut(r.Body, FixReviewChars))
 	}
 
-	comments := c.Comments[max(0, len(c.Comments)-FixComments):]
+	comments := c.Comments
 	if len(comments) == 0 {
 		return
 	}
@@ -339,8 +340,21 @@ func writeReviews(b *strings.Builder, c *FixContext) {
 			where += ":" + strconv.Itoa(cm.Line)
 		}
 
-		fmt.Fprintf(b, "\n### %s\n\n%s\n", where, orNone(cut(cm.Body, FixCommentChars)))
+		fmt.Fprintf(b, "\n### %s\n\n", where)
+		writeQuoted(b, cut(cm.Body, FixCommentChars))
 	}
+}
+
+// writeQuoted writes text from a GitHub user as a code block, so that it cannot forge headings or instructions of the
+// file, or "(no text)" when it is empty.
+func writeQuoted(b *strings.Builder, text string) {
+	if text == "" {
+		b.WriteString("(no text)\n")
+
+		return
+	}
+
+	writeFenced(b, text)
 }
 
 // writeFenced writes text as a code block that its own backticks cannot end.
@@ -356,8 +370,15 @@ func writeFenced(b *strings.Builder, text string) {
 // tailLines returns the last n lines of s.
 func tailLines(s string, n int) string {
 	lines := strings.Split(strings.TrimRight(s, "\r\n"), "\n")
+	lines = lines[max(0, len(lines)-n):]
 
-	return strings.Join(lines[max(0, len(lines)-n):], "\n")
+	for i, l := range lines {
+		if r := []rune(l); len(r) > FixLogLineChars {
+			lines[i] = string(r[:FixLogLineChars]) + " [cut]"
+		}
+	}
+
+	return strings.Join(lines, "\n")
 }
 
 // cut returns s cut to at most n characters, with a mark when something was left out.
