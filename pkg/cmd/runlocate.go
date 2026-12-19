@@ -3,6 +3,7 @@ package cmd
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ksysoev/muster/pkg/core"
 	"github.com/ksysoev/muster/pkg/store"
 	"github.com/ksysoev/muster/pkg/tracker/github"
 )
@@ -51,7 +53,8 @@ type runLocation struct {
 // locateRun finds the directory of the run of key under stateHome. When the names of key have a run directory with an
 // event log, that is it and GitHub is not asked. Otherwise it asks GitHub for the repository's ID and the milestone's
 // number and looks for a run whose log recorded the same, which is a run that was renamed. The one with the latest
-// event wins; the others are in Others. Without a match, or when GitHub cannot be asked, Dir is the directory of key,
+// event wins; the others are in Others, and a pointer to it is written where the log of key would be, so that the same
+// names find the run later without GitHub and without the scan. Without a match, or when GitHub cannot be asked, Dir is the directory of key,
 // where a new run starts, and LookupErr says why when it could not be checked.
 func locateRun(ctx context.Context, ids runIdentifier, stateHome string, key runKey) (runLocation, error) {
 	loc := runLocation{Dir: store.RunDir(stateHome, key.Repo, key.Milestone)}
@@ -63,6 +66,12 @@ func locateRun(ctx context.Context, ids runIdentifier, stateHome string, key run
 
 	if !errors.Is(err, fs.ErrNotExist) {
 		return runLocation{}, fmt.Errorf("failed to check the run's event log: %w", err)
+	}
+
+	if target, ok := followPointer(loc.Dir, key); ok {
+		loc.Dir, loc.Renamed = target.dir, &target.key
+
+		return loc, nil
 	}
 
 	if err := loc.identify(ctx, ids, key); err != nil {
@@ -83,6 +92,8 @@ func locateRun(ctx context.Context, ids runIdentifier, stateHome string, key run
 	if len(found) == 0 {
 		return loc, nil
 	}
+
+	writePointer(loc.Dir, found[0].dir, loc.RepoID, loc.MilestoneNumber)
 
 	loc.Dir = found[0].dir
 	loc.Renamed = &found[0].key
@@ -127,10 +138,77 @@ type foundRun struct {
 	dir  string
 }
 
+// scannedRun is what a run directory's log says about the run, read without replaying it.
+type scannedRun struct {
+	// last is the time of the last event.
+	last time.Time
+	// started is the time of the run_started event.
+	started time.Time
+	// cfg is the configuration of the latest run_started or run_resumed event.
+	cfg core.RunConfig
+}
+
+// scanLog reads the log at path for the time of its last event, the time the run started and the configuration of the
+// latest run_started or run_resumed event. It replays nothing. ok is false when the log cannot be read, is empty or
+// has no run_started event or no readable configuration.
+func scanLog(path string) (scannedRun, bool) {
+	events, err := store.Load(path)
+	if err != nil || len(events) == 0 {
+		return scannedRun{}, false
+	}
+
+	var (
+		run     scannedRun
+		started bool
+	)
+
+	run.last = events[len(events)-1].Time
+
+	for i := range events {
+		e := &events[i]
+
+		switch e.Type {
+		case core.EventRunStarted:
+			var p core.RunStarted
+			if err := json.Unmarshal(e.Payload, &p); err != nil {
+				return scannedRun{}, false
+			}
+
+			if !started {
+				run.started = e.Time
+			}
+
+			started, run.cfg = true, p.Config
+		case core.EventRunResumed:
+			var p core.RunResumed
+			if err := json.Unmarshal(e.Payload, &p); err != nil {
+				return scannedRun{}, false
+			}
+
+			run.cfg = p.Config
+		default:
+		}
+	}
+
+	return run, started
+}
+
+// matches reports whether the run recorded repository ID repoID and, for a milestone, number. A run of a milestone
+// must be of the one numbered number, and a run without a milestone must have none. A run that recorded no IDs never
+// matches.
+func (r *scannedRun) matches(repoID string, number int, milestone bool) bool {
+	cfg := &r.cfg
+	if cfg.RepoID == "" || cfg.RepoID != repoID {
+		return false
+	}
+
+	return (cfg.Milestone != "") == milestone && (!milestone || (cfg.MilestoneNumber != 0 && cfg.MilestoneNumber == number))
+}
+
 // findRenamed looks through the run directories in dir for logs of runs of the repository with ID repoID. A run of a
 // milestone must be of the one numbered number, and a run without a milestone must have none. Logs that cannot be
-// read, and those of runs that recorded no IDs, never match. The result is sorted by the time of the last event,
-// latest first.
+// read, and those of runs that recorded no IDs, never match. The logs are not replayed. The result is sorted by the
+// time of the last event, latest first.
 func findRenamed(dir, repoID string, number int, milestone bool) ([]foundRun, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -150,30 +228,12 @@ func findRenamed(dir, repoID string, number int, milestone bool) ([]foundRun, er
 
 		runDir := filepath.Join(dir, entry.Name())
 
-		events, err := store.Load(filepath.Join(runDir, store.LogFile))
-		if err != nil || len(events) == 0 {
+		run, ok := scanLog(filepath.Join(runDir, store.LogFile))
+		if !ok || !run.matches(repoID, number, milestone) {
 			continue
 		}
 
-		state, err := replay(events)
-		if err != nil {
-			slog.Warn("Skipping a run whose log cannot be replayed", slog.String("dir", runDir), slog.Any("error", err))
-
-			continue
-		}
-
-		cfg := &state.Run.Config
-		if !state.Run.Started || cfg.RepoID == "" || cfg.RepoID != repoID {
-			continue
-		}
-
-		if (cfg.Milestone != "") != milestone || (milestone && (cfg.MilestoneNumber == 0 || cfg.MilestoneNumber != number)) {
-			continue
-		}
-
-		found = append(found, foundRun{
-			dir: runDir, key: runKey{Repo: cfg.Repo, Milestone: cfg.Milestone}, last: events[len(events)-1].Time,
-		})
+		found = append(found, foundRun{dir: runDir, key: runKey{Repo: run.cfg.Repo, Milestone: run.cfg.Milestone}, last: run.last})
 	}
 
 	slices.SortFunc(found, func(a, b foundRun) int {
@@ -181,6 +241,90 @@ func findRenamed(dir, repoID string, number int, milestone bool) ([]foundRun, er
 	})
 
 	return found, nil
+}
+
+// pointerFile is the name of the pointer inside the directory of the names that a renamed run is found for. The
+// pointer is a cache and not part of the event log, so it has a name of its own; a run that starts there later
+// writes its log beside it, and the log wins.
+const pointerFile = "pointer.json"
+
+// runPointer says which run directory holds the run of names it is stored for, and the IDs that matched when it was
+// written.
+type runPointer struct {
+	// Dir is the name of the run directory, beside the one the pointer is in.
+	Dir string `json:"dir"`
+	// RepoID is the repository's GitHub ID that matched.
+	RepoID string `json:"repo_id"`
+	// MilestoneNumber is the milestone's number that matched, or 0 for a run without a milestone.
+	MilestoneNumber int `json:"milestone_number,omitempty"`
+}
+
+// followPointer reads the pointer in dir, the directory of the names of key, and returns the run it names. That is
+// only a run whose log exists and whose latest recorded IDs are still those of the pointer, and that has a milestone
+// when key has one. Names are not compared, as the run may have recorded old ones. It needs no network. ok is false
+// when there is no pointer or it does not hold.
+func followPointer(dir string, key runKey) (foundRun, bool) {
+	raw, err := os.ReadFile(filepath.Join(dir, pointerFile))
+	if err != nil {
+		return foundRun{}, false
+	}
+
+	var p runPointer
+	if err := json.Unmarshal(raw, &p); err != nil || p.Dir == "" || p.Dir != filepath.Base(p.Dir) || p.Dir == "." || p.Dir == ".." {
+		return foundRun{}, false
+	}
+
+	target := filepath.Join(filepath.Dir(dir), p.Dir)
+	if target == dir {
+		return foundRun{}, false
+	}
+
+	run, ok := scanLog(filepath.Join(target, store.LogFile))
+	if !ok || !run.matches(p.RepoID, p.MilestoneNumber, key.Milestone != "") {
+		return foundRun{}, false
+	}
+
+	return foundRun{dir: target, key: runKey{Repo: run.cfg.Repo, Milestone: run.cfg.Milestone}, last: run.last}, true
+}
+
+// writePointer stores in dir, the directory of the names that the run was looked for by, a pointer to the run directory
+// target. It is a cache: a failure is logged and nothing else. The pointer is replaced as a whole, so a reader sees the
+// old one or the new one.
+func writePointer(dir, target, repoID string, number int) {
+	raw, err := json.Marshal(runPointer{Dir: filepath.Base(target), RepoID: repoID, MilestoneNumber: number})
+	if err != nil {
+		return
+	}
+
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		slog.Warn("Could not write the pointer to the renamed run", slog.String("dir", dir), slog.Any("error", err))
+
+		return
+	}
+
+	tmp, err := os.CreateTemp(dir, pointerFile+".*")
+	if err != nil {
+		slog.Warn("Could not write the pointer to the renamed run", slog.String("dir", dir), slog.Any("error", err))
+
+		return
+	}
+
+	_, werr := tmp.Write(raw)
+	cerr := tmp.Close()
+
+	if err := cmp.Or(werr, cerr); err != nil {
+		_ = os.Remove(tmp.Name())
+
+		slog.Warn("Could not write the pointer to the renamed run", slog.String("dir", dir), slog.Any("error", err))
+
+		return
+	}
+
+	if err := os.Rename(tmp.Name(), filepath.Join(dir, pointerFile)); err != nil {
+		_ = os.Remove(tmp.Name())
+
+		slog.Warn("Could not write the pointer to the renamed run", slog.String("dir", dir), slog.Any("error", err))
+	}
 }
 
 // announce tells on w that the run was found under its old name, with the old and the new names, and lists the
