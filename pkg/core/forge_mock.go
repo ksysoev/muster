@@ -185,6 +185,55 @@ func (_c *MockForge_PullRequestState_Call) RunAndReturn(run func(context.Context
 	return _c
 }
 
+// ReadFixContext provides a mock function with given fields: ctx, repo, url, kind
+func (_m *MockForge) ReadFixContext(ctx context.Context, repo string, url string, kind VerdictKind) FixContext {
+	ret := _m.Called(ctx, repo, url, kind)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ReadFixContext")
+	}
+
+	var r0 FixContext
+	if rf, ok := ret.Get(0).(func(context.Context, string, string, VerdictKind) FixContext); ok {
+		r0 = rf(ctx, repo, url, kind)
+	} else {
+		r0 = ret.Get(0).(FixContext)
+	}
+
+	return r0
+}
+
+// MockForge_ReadFixContext_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ReadFixContext'
+type MockForge_ReadFixContext_Call struct {
+	*mock.Call
+}
+
+// ReadFixContext is a helper method to define mock.On call
+//   - ctx context.Context
+//   - repo string
+//   - url string
+//   - kind VerdictKind
+func (_e *MockForge_Expecter) ReadFixContext(ctx interface{}, repo interface{}, url interface{}, kind interface{}) *MockForge_ReadFixContext_Call {
+	return &MockForge_ReadFixContext_Call{Call: _e.mock.On("ReadFixContext", ctx, repo, url, kind)}
+}
+
+func (_c *MockForge_ReadFixContext_Call) Run(run func(ctx context.Context, repo string, url string, kind VerdictKind)) *MockForge_ReadFixContext_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(string), args[2].(string), args[3].(VerdictKind))
+	})
+	return _c
+}
+
+func (_c *MockForge_ReadFixContext_Call) Return(_a0 FixContext) *MockForge_ReadFixContext_Call {
+	_c.Call.Return(_a0)
+	return _c
+}
+
+func (_c *MockForge_ReadFixContext_Call) RunAndReturn(run func(context.Context, string, string, VerdictKind) FixContext) *MockForge_ReadFixContext_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ReadGate provides a mock function with given fields: ctx, repo, url
 func (_m *MockForge) ReadGate(ctx context.Context, repo string, url string) (GateObserved, error) {
 	ret := _m.Called(ctx, repo, url)

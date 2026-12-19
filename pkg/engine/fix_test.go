@@ -24,6 +24,15 @@ type fixer struct {
 	prepareErrs []error // what the calls of PrepareFix return, one each; nil past the end
 	prepared    []core.PrepareFix
 	sent        []core.DeliverFix
+	// context is what ReadFixContext returns, and read the kinds it was asked for.
+	context core.FixContext
+	read    []core.VerdictKind
+}
+
+func (f *fixer) ReadFixContext(_ context.Context, _, _ string, kind core.VerdictKind) core.FixContext {
+	f.read = append(f.read, kind)
+
+	return f.context
 }
 
 func (f *fixer) PrepareFix(_ context.Context, cmd core.PrepareFix) (string, error) {
@@ -175,6 +184,47 @@ func TestEngine_Run_Fixes(t *testing.T) {
 			}
 
 			assert.Equal(t, tt.files, files)
+		})
+	}
+}
+
+// The logs that are read go into the details file only, and a read that failed does not keep the fix from being sent.
+func TestEngine_Run_FixDetailsRead(t *testing.T) {
+	tests := []struct {
+		name    string
+		context core.FixContext
+		want    string
+	}{
+		{
+			name:    "logs",
+			context: core.FixContext{Jobs: []core.FailedJob{{Name: "lint", Log: "boom"}}},
+			want:    "## Failed job: lint\n\nLast lines of the failed log:\n\n```\nboom\n```\n",
+		},
+		{name: "read failed", context: core.FixContext{JobsErr: "rate limit"}, want: "could not be read: rate limit"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fixer{merger: newMerger(map[int][]int{1: nil}), context: tt.context}
+			f.gate[1] = redUntil(2)
+
+			s := store.NewMemory(f)
+
+			require.NoError(t, f.work(t.Context(), s))
+			require.Len(t, f.sent, 1)
+			require.Len(t, f.prepared, 1)
+			assert.Equal(t, []core.VerdictKind{core.VerdictRed}, f.read)
+			assert.Contains(t, f.prepared[0].Details, "Failed checks: a")
+			assert.Contains(t, f.prepared[0].Details, tt.want)
+
+			// Nothing of it is in the event log.
+			events, err := s.ReadFrom(t.Context(), 0)
+			require.NoError(t, err)
+
+			for i := range events {
+				assert.NotContains(t, string(events[i].Payload), "boom")
+				assert.NotContains(t, string(events[i].Payload), "rate limit")
+			}
 		})
 	}
 }
