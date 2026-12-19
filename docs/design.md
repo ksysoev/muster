@@ -54,6 +54,8 @@ flowchart LR
 
 Observations and command results are appended to the log. The reducer reads events and returns the new state and the commands to run. The executor runs the commands through the ports and records what happened as further events.
 
+Most commands run in the loop, one after the other. Two can take minutes: keeping a worker's notes, which waits for the session's turn to end, and looking for the session of a start that was cut short. They run beside the loop, so the other workers are still watched and free slots are filled meanwhile. When one ends, the loop records what it found; only the loop changes the state and the log. A result whose purpose is over by then, for example notes of a cleanup skipped because the pull request was closed, is dropped. When muster stops, these calls are canceled and nothing is recorded, so the next run asks for them again.
+
 ### Command idempotency and crash recovery
 
 Each command has a stable ID derived from the state that produced it, for example the issue number and the attempt. The executor records that a command started and that it finished. After a crash, muster replays the log and finds commands that started and did not finish. It re-runs them, so every port operation must be safe to repeat or must be able to check whether it already happened (for example, look for an existing PR before opening one). A command that cannot be checked is reported to the user and not guessed.

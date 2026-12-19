@@ -81,7 +81,9 @@ func (e *Engine) attend(ctx context.Context, issue int) error {
 	return nil
 }
 
-// wait waits for the time between two rounds and takes the answers that come in meanwhile.
+// wait waits for the time between two rounds. It takes the answers that come in meanwhile, and records what the calls
+// beside the loop found as soon as they end, so that an end is not held up until the round is over. It returns early
+// when the run is finished.
 func (e *Engine) wait(ctx context.Context) error {
 	// Counted from the end of the round, as a session that was just started or a daemon that restarts needs the time
 	// between two looks to show up, however long the round took.
@@ -104,6 +106,18 @@ func (e *Engine) wait(ctx context.Context) error {
 			return nil
 		case <-answers:
 			if err := e.takeAnswers(ctx); err != nil {
+				return err
+			}
+		case d := <-e.done:
+			if err := e.settleJob(ctx, d); err != nil {
+				return err
+			}
+
+			if err := e.collect(ctx); err != nil {
+				return err
+			}
+
+			if err := e.follow(ctx); err != nil || e.state.Run.Finished {
 				return err
 			}
 		}
