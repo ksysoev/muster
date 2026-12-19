@@ -82,7 +82,8 @@ func TestAnswer_WhileRunning(t *testing.T) {
 
 	status, err := statusCmd(t)
 	require.NoError(t, err)
-	assert.Contains(t, status, "status: running\nattention: 1\n  0m  "+asked)
+	assert.Contains(t, status, "status: running\n")
+	assert.Contains(t, status, "attention: 1\n  0m  "+asked)
 
 	answer, err := answerCmd(t.Context(), "", "7", "Use A")
 	require.NoError(t, err)
@@ -125,7 +126,8 @@ func TestAnswer_WithoutRun(t *testing.T) {
 
 	status, err := statusCmd(t)
 	require.NoError(t, err)
-	assert.Contains(t, status, "(interrupted)\nattention: none\n")
+	assert.Contains(t, status, "(interrupted)\n")
+	assert.Contains(t, status, "\nattention: none\n")
 }
 
 func TestAnswer_NotDelivered(t *testing.T) {

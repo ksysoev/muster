@@ -105,7 +105,7 @@ func runPlan(ctx context.Context, w io.Writer, tracker core.Tracker, clock core.
 // order with how many of them would run at once with parallel workers, the blocked issues with their blockers, the
 // issues waiting for the user and the excluded issues with the reason. Sections with no issues are left out.
 func printPlan(w io.Writer, backlog *core.Backlog, queue []core.QueueItem, parallel int) {
-	scope := "all open issues"
+	scope := allOpenIssues
 	if backlog.Milestone != "" {
 		scope = fmt.Sprintf("milestone %q", backlog.Milestone)
 	}

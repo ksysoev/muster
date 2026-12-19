@@ -1,0 +1,17 @@
+| # | Issue | Session | Phase | Last activity | PR / CI | Blocked on |
+|---|---|---|---|---|---|---|
+| 1 | Add the event log | aaaa0001 | merged | - | #101 · merged | - |
+| 2 | Read the backlog | aaaa0002 | PR open | - | #102 pending · waiting for CI | - |
+| 3 | Start workers \| in parallel | aaaa0003 | implementing | 10:26 (29m ago) | #103 red · sent back 1/2 | - |
+| 4 | Observe the workers | aaaa0004 | PR open | - | #104 green · gave up (closed) | - |
+| 5 | Merge gate | aaaa0005 | PR open | - | #105 green · held: draft | - |
+| 6 | Fix loop | aaaa0006 | stopped: needs a decision | - | - | see result.md |
+| 7 | Notify the user | aaaa0007 | failed: no network | - | - | see result.md |
+| 8 | Attention items | aaaa0008 | implementing | 10:17 (38m ago) | - | permission prompt: claude attach aaaa0008 |
+| 9 | Answer questions | aaaa0009 | planning | 10:17 (38m ago) | - | question: answer it with muster answer 9 |
+| 10 | Idle exit | aaaa0010 | ended (stopped) | - | - | ended (stopped) with no result: claude attach aaaa0010 |
+| 11 | Status table and final report | aaaa0011 | reviewing (round 2) | 10:27 (28m ago) | - | - |
+| 12 | Keep the notes | aaaa0012 | merged | - | #112 · merged | - |
+| 13 | Document the design | aaaa0013 | exploring | 10:36 (19m ago) | - | - |
+queue: 1 ready · 1 blocked (#14 ← #12) · 3 waiting for merge (#2, #3, #5) · 1 needs triage · 1 needs review · 1 added this run
+queue empty · watching for new issues (25 min left)

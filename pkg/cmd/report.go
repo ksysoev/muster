@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ksysoev/muster/pkg/core"
@@ -16,17 +18,32 @@ import (
 
 // reporter tells the user what happens in a run, one line per event, and notifies them of what needs them.
 type reporter struct {
-	w io.Writer
+	// now tells the time, time.Now when nil.
+	now func() time.Time
+	w   io.Writer
 	// notifier gets the line of every item that opens. It may be nil.
 	notifier *notifier
 	// gates holds what the user was last told about the merge gate, by issue.
 	gates map[int]string
+	// shown is what the last table printed said, without the time of the workers' last activity.
+	shown string
+	// configDir is Claude Code's configuration directory, for the final report.
+	configDir string
 	// waiting are the pull requests the user was last told about waiting for.
 	waiting string
+	// state is the state after the last event.
+	state core.State
+	// mu guards what the events and the timer both use.
+	mu sync.Mutex
 }
 
 // event prints e, where s is the state after it. Events that say nothing new to the user print nothing.
 func (r *reporter) event(e core.Event, s *core.State) { //nolint:gocritic // hugeParam: the signature is engine.Config's
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.state = *s
+
 	switch e.Type {
 	case core.EventRunResumed:
 		r.resumed(s, e.Time)
@@ -65,6 +82,12 @@ func (r *reporter) event(e core.Event, s *core.State) { //nolint:gocritic // hug
 		}
 
 		w := s.Workers[p.Issue]
+
+		// An event that only tells how far the worker is does not move the time it was seen so.
+		if e.Type == core.EventWorkerObserved && w.Since != e.Time {
+			return
+		}
+
 		r.worker(&w)
 	case core.EventPullRequestObserved, core.EventNotesKept, core.EventWorkerRemoved, core.EventWorkerRemoveFailed:
 		if err := r.cleanup(&e, s); err != nil {
@@ -614,4 +637,97 @@ func (r *reporter) cleanup(e *core.Event, s *core.State) error {
 // line prints one line. Much of it comes from the workers, so it is cleaned.
 func (r *reporter) line(format string, args ...any) {
 	_, _ = fmt.Fprintln(r.w, cleanText(fmt.Sprintf(format, args...)))
+}
+
+// clock returns the time now.
+func (r *reporter) clock() time.Time {
+	if r.now != nil {
+		return r.now()
+	}
+
+	return time.Now()
+}
+
+// batch prints the status table after a batch of events, whose lines were printed already, where s is the state after
+// them. A run that is over prints its final report instead.
+func (r *reporter) batch(s *core.State) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.state = *s
+
+	if s.Run.Finished {
+		return
+	}
+
+	r.table()
+}
+
+// table prints the status table of the state of r and remembers what it said.
+func (r *reporter) table() {
+	now := r.clock()
+	t := buildStatusTable(&r.state, now)
+
+	t.render(r.w, now)
+
+	r.shown = t.signature()
+}
+
+// tick prints the status table when something but the time of the workers' last activity changed since the last one.
+func (r *reporter) tick() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if !r.state.Run.Started || r.state.Run.Finished {
+		return
+	}
+
+	t := buildStatusTable(&r.state, r.clock())
+	if t.signature() == r.shown {
+		return
+	}
+
+	r.table()
+}
+
+// every calls tick every d until ctx is canceled or the returned function is called, which waits for the last call.
+func (r *reporter) every(ctx context.Context, d time.Duration) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		ticker := time.NewTicker(d)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				r.tick()
+			}
+		}
+	}()
+
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+// final prints the final report of the run, once the run has stopped, finished or not.
+func (r *reporter) final() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if !r.state.Run.Started {
+		return
+	}
+
+	_, _ = fmt.Fprintln(r.w)
+
+	report := finalReport{s: &r.state, configDir: r.configDir, now: r.clock()}
+	report.print(r.w)
 }

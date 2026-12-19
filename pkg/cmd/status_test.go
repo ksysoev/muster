@@ -108,7 +108,7 @@ func TestStatus(t *testing.T) {
 			args:   []string{"ksysoev/muster"},
 			events: []core.EventType{core.EventRunStarted},
 			want: "repo: ksysoev/muster\nscope: all open issues\nstarted: 2026-12-17T10:00:00Z\n" +
-				"status: stopped without finishing, last event at 2026-12-17T10:00:00Z (muster run resumes it)\nattention: none\n",
+				"status: stopped without finishing, last event at 2026-12-17T10:00:00Z (muster run resumes it)\n" + emptyTable + "attention: none\n",
 		},
 		{
 			name:      "finished with milestone",
@@ -116,7 +116,7 @@ func TestStatus(t *testing.T) {
 			milestone: "Muster: 1 - Local orchestrator",
 			events:    []core.EventType{core.EventRunStarted, core.EventRunFinished},
 			want: "repo: ksysoev/muster\nscope: milestone \"Muster: 1 - Local orchestrator\"\n" +
-				"started: 2026-12-17T10:00:00Z\nstatus: finished at 2026-12-17T11:00:00Z (done)\nattention: none\n",
+				"started: 2026-12-17T10:00:00Z\nstatus: finished at 2026-12-17T11:00:00Z (done)\n" + emptyTable + "attention: none\n",
 		},
 		{
 			name:   "other milestone has no run",
@@ -129,7 +129,7 @@ func TestStatus(t *testing.T) {
 			args:   []string{"KSysoev/Muster"},
 			events: []core.EventType{core.EventRunStarted},
 			want: "repo: ksysoev/muster\nscope: all open issues\nstarted: 2026-12-17T10:00:00Z\n" +
-				"status: stopped without finishing, last event at 2026-12-17T10:00:00Z (muster run resumes it)\nattention: none\n",
+				"status: stopped without finishing, last event at 2026-12-17T10:00:00Z (muster run resumes it)\n" + emptyTable + "attention: none\n",
 		},
 	}
 
