@@ -117,7 +117,8 @@ func (l *PendingTasks) Numbers() []int {
 	return out
 }
 
-// MarshalJSON encodes the list as the numbers of its issues.
+// MarshalJSON encodes the list as the numbers of its issues, for people to read. The facts are not encoded, so a State
+// does not decode back into the same value.
 func (l *PendingTasks) MarshalJSON() ([]byte, error) {
 	return json.Marshal(l.Numbers())
 }

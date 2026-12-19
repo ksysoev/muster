@@ -202,7 +202,8 @@ func applyRunFinished(run *Run, e *Event) error {
 	return nil
 }
 
-// applyTaskObserved records the facts of one issue in backlog, replacing what an earlier read recorded for it.
+// applyTaskObserved records the facts of one issue in the read in progress. They replace what an earlier read recorded
+// for it when the read ends; until then Tasks holds the facts of the last closed read.
 // It does not need a started run: "muster plan" observes a backlog without one.
 // An issue that had an open pull request and has none any more may have been merged a moment ago.
 func applyTaskObserved(s *State, e *Event) error {
@@ -257,14 +258,14 @@ func applyBacklogObserved(s *State, e *Event) error {
 	tasks := make(map[int]TaskObserved, len(p.Tasks))
 
 	for _, n := range p.Tasks {
-		t, ok := observed[n]
+		// Unchanged means the same as in Tasks, the last closed read, whatever a read that was cut off left in Pending.
+		t, ok := backlog.Tasks[n]
+		if _, isUnchanged := unchanged[n]; !ok || !isUnchanged {
+			t, ok = observed[n]
+		}
 
 		if !ok {
-			_, isUnchanged := unchanged[n]
-
-			if t, ok = backlog.Tasks[n]; !ok || !isUnchanged {
-				return invalidEvent(e, fmt.Sprintf("task #%d not observed in this read", n))
-			}
+			return invalidEvent(e, fmt.Sprintf("task #%d not observed in this read", n))
 		}
 
 		tasks[n] = t

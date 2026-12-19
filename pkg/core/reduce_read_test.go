@@ -69,6 +69,18 @@ func TestReduce_ReadKeepsNewestFacts(t *testing.T) {
 	assert.Equal(t, "second", got.Backlog.Tasks[1].Title)
 }
 
+// An issue the closing event lists as unchanged has the facts of the last closed read, even when a read that was cut
+// off observed it differently.
+func TestReduce_UnchangedBeatsCutOffRead(t *testing.T) {
+	in := observedState()
+	in.Backlog.Pending = in.Backlog.Pending.add(&TaskObserved{Number: 1, Title: "Cut off"})
+
+	got, _, err := Reduce(in, event(5, EventBacklogObserved, finishTime, `{"repo":"o/r","tasks":[1],"unchanged":[1]}`))
+
+	require.NoError(t, err)
+	assert.Equal(t, "One", got.Backlog.Tasks[1].Title)
+}
+
 func TestPendingTasks_MarshalJSON(t *testing.T) {
 	l := pendingOf(nil, 3, 1, 3)
 
