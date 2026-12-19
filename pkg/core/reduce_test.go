@@ -31,6 +31,22 @@ func startedState() State {
 
 var dueTime = time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 
+// pendingOf is the pending list of a read that observed the issues nums, in that order, with their facts in tasks.
+func pendingOf(tasks map[int]TaskObserved, nums ...int) *PendingTasks {
+	var l *PendingTasks
+
+	for _, n := range nums {
+		t, ok := tasks[n]
+		if !ok {
+			t = TaskObserved{Number: n}
+		}
+
+		l = l.add(&t)
+	}
+
+	return l
+}
+
 // observedState is a backlog of o/r with issues 1 and 2 in scope, observed at startTime.
 func observedState() State {
 	return State{Backlog: Backlog{
@@ -43,7 +59,7 @@ func observedState() State {
 // readingState is observedState in the middle of a new read that has observed issues 1 and 2 again.
 func readingState() State {
 	s := observedState()
-	s.Backlog.Pending = []int{1, 2}
+	s.Backlog.Pending = pendingOf(s.Backlog.Tasks, 1, 2)
 
 	return s
 }
@@ -51,7 +67,7 @@ func readingState() State {
 // observedStale is observedState, which may have changed since, after issue 2 was observed again.
 func observedStale() State {
 	s := observedState()
-	s.Backlog.Pending = []int{2}
+	s.Backlog.Pending = pendingOf(s.Backlog.Tasks, 2)
 	s.Backlog.Stale = true
 
 	return s
@@ -139,28 +155,34 @@ func TestReduce(t *testing.T) {
 				`{"number":7,"title":"Seven","body":"Blocked by: #6","labels":["bug"],"assignees":["me"],`+
 					`"milestone":{"title":"v1","due_on":"2027-01-01T00:00:00Z"},"open_sub_issues":2,`+
 					`"blocked_by":[{"repo":"o/r","number":6,"open":true}],"closing_prs":[{"number":9,"open":false}]}`),
-			want: State{Backlog: Backlog{Tasks: map[int]TaskObserved{7: {
+			want: State{Backlog: Backlog{Pending: (*PendingTasks)(nil).add(&TaskObserved{
 				Number: 7, Title: "Seven", Body: "Blocked by: #6", Labels: []string{"bug"}, Assignees: []string{"me"},
 				Milestone: &Milestone{Title: "v1", DueOn: &dueTime}, OpenSubIssues: 2,
 				BlockedBy:  []IssueRef{{Repo: "o/r", Number: 6, Open: true}},
 				ClosingPRs: []PullRef{{Number: 9}},
-			}}, Pending: []int{7}}},
+			})}},
 		},
 		{
-			name:  "task observed again replaces the facts",
+			name:  "task observed again waits for the read to end",
 			in:    observedState(),
 			event: event(4, EventTaskObserved, finishTime, `{"number":1,"title":"One, renamed"}`),
 			want: State{Backlog: Backlog{
 				Repo: "o/r", Viewer: "me", OpenIssues: []int{1, 2, 3}, Scope: []int{1, 2},
-				Tasks:      map[int]TaskObserved{1: {Number: 1, Title: "One, renamed"}, 2: {Number: 2, Title: "Two"}},
-				ObservedAt: startTime, Observed: true, Pending: []int{1},
+				Tasks:      map[int]TaskObserved{1: {Number: 1, Title: "One"}, 2: {Number: 2, Title: "Two"}},
+				ObservedAt: startTime, Observed: true,
+				Pending: (*PendingTasks)(nil).add(&TaskObserved{Number: 1, Title: "One, renamed"}),
 			}},
 		},
 		{
 			name:  "task observed twice in one read is pending once",
 			in:    readingState(),
 			event: event(4, EventTaskObserved, finishTime, `{"number":1,"title":"One"}`),
-			want:  readingState(),
+			want: func() State {
+				s := observedState()
+				s.Backlog.Pending = pendingOf(s.Backlog.Tasks, 1, 2, 1)
+
+				return s
+			}(),
 		},
 		{
 			name:    "task observed with no number",
@@ -176,7 +198,9 @@ func TestReduce(t *testing.T) {
 			name: "backlog observed",
 			in: State{Backlog: Backlog{Tasks: map[int]TaskObserved{
 				1: {Number: 1, Title: "One"}, 2: {Number: 2, Title: "Two"},
-			}, Pending: []int{2, 1}}},
+			}, Pending: pendingOf(map[int]TaskObserved{
+				1: {Number: 1, Title: "One"}, 2: {Number: 2, Title: "Two"},
+			}, 2, 1)}},
 			event: event(3, EventBacklogObserved, startTime,
 				`{"repo":"o/r","milestone":"v1","viewer":"me","open_issues":[1,2,3],"tasks":[1,2]}`),
 			want: State{Backlog: Backlog{

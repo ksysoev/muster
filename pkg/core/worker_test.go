@@ -267,7 +267,7 @@ func TestReduce_RunResumed(t *testing.T) {
 	in := workerState(PhaseWorking)
 	in.Run.Finished, in.Run.FinishedAt, in.Run.FinishReason = true, finishTime, ReasonInterrupted
 	in.Workers[2] = Worker{Issue: 2, Phase: PhaseStartFailed, StartFailure: StartFailedRefused}
-	in.Backlog.Pending = []int{1}
+	in.Backlog.Pending = pendingOf(in.Backlog.Tasks, 1)
 
 	got, cmds, err := Reduce(in, event(9, EventRunResumed, finishTime, `{"config":{"repo":"o/r","parallel":1}}`))
 

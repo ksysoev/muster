@@ -91,7 +91,7 @@ func TestReduce_Idle(t *testing.T) {
 	withWork := waiting(false)
 	withWork.Workers = map[int]Worker{1: {Issue: 1, ID: "a", Phase: PhaseEnded}}
 	withWork.Backlog = queueState(TaskObserved{Number: 1, ClosingPRs: []PullRef{{Number: 9, Open: true}}}, TaskObserved{Number: 2}).Backlog
-	withWork.Backlog.Pending = []int{1, 2}
+	withWork.Backlog.Pending = pendingOf(withWork.Backlog.Tasks, 1, 2)
 
 	ended := func(reason string) State {
 		s := waiting(false)

@@ -228,17 +228,8 @@ func applyTaskObserved(s *State, e *Event) error {
 		}
 	}
 
-	tasks := maps.Clone(backlog.Tasks)
-	if tasks == nil {
-		tasks = make(map[int]TaskObserved)
-	}
-
-	tasks[p.Number] = p
-	backlog.Tasks = tasks
-
-	if !slices.Contains(backlog.Pending, p.Number) {
-		backlog.Pending = append(slices.Clone(backlog.Pending), p.Number)
-	}
+	// Tasks is not changed: a state before this event may share it. The facts wait in Pending until the read is closed.
+	backlog.Pending = backlog.Pending.add(&p)
 
 	return nil
 }
@@ -256,12 +247,24 @@ func applyBacklogObserved(s *State, e *Event) error {
 		return err
 	}
 
+	observed := backlog.Pending.latest()
+
+	unchanged := make(map[int]struct{}, len(p.Unchanged))
+	for _, n := range p.Unchanged {
+		unchanged[n] = struct{}{}
+	}
+
 	tasks := make(map[int]TaskObserved, len(p.Tasks))
 
 	for _, n := range p.Tasks {
-		t, ok := backlog.Tasks[n]
-		if !ok || (!slices.Contains(backlog.Pending, n) && !slices.Contains(p.Unchanged, n)) {
-			return invalidEvent(e, fmt.Sprintf("task #%d not observed in this read", n))
+		t, ok := observed[n]
+
+		if !ok {
+			_, isUnchanged := unchanged[n]
+
+			if t, ok = backlog.Tasks[n]; !ok || !isUnchanged {
+				return invalidEvent(e, fmt.Sprintf("task #%d not observed in this read", n))
+			}
 		}
 
 		tasks[n] = t
