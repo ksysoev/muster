@@ -332,12 +332,14 @@ type runtimeChecker interface {
 	CheckAgents(ctx context.Context) error
 	// CheckSkill returns an error when the skill the workers run is missing.
 	CheckSkill() error
+	// CheckWorktreeHook returns an error that names the settings files that define a hook which can move worktrees.
+	CheckWorktreeHook() error
 }
 
 // preflight runs every check a run needs before anything is started and returns all failures together, so that they
 // can be fixed in one go.
 func preflight(ctx context.Context, auth authChecker, rt runtimeChecker) error {
-	err := errors.Join(rt.CheckAgents(ctx), auth.CheckAuth(ctx), rt.CheckSkill())
+	err := errors.Join(rt.CheckAgents(ctx), auth.CheckAuth(ctx), rt.CheckSkill(), rt.CheckWorktreeHook())
 	if err != nil {
 		return fmt.Errorf("startup checks failed, nothing was started:\n%w", err)
 	}
