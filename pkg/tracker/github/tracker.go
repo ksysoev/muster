@@ -44,13 +44,15 @@ func New(gh Runner) *Tracker {
 
 // ReadBacklog returns the open issues of repo ("owner/repo") in scope, with every page read: the issues of
 // milestone, matched by exact title first and else by number, or every open issue when milestone is empty.
+// When no milestone has that title and number is not 0, the milestone with that number is read: a run records it,
+// so that it goes on after the milestone is renamed.
 // It also reads the login of the user gh is logged in as and the numbers of every open issue of repo. The backlog's
 // Repo is the repository's canonical name as GitHub reports it, which may differ from repo in case or after a
 // rename or transfer.
 //
 // It returns an error wrapping ErrGHNotFound when gh is not installed, ErrNotLoggedIn when gh is not logged in,
 // ErrMilestoneNotFound when repo has no such milestone and ErrGraphQL when a query fails.
-func (t *Tracker) ReadBacklog(ctx context.Context, repo, milestone string) (core.BacklogRead, error) {
+func (t *Tracker) ReadBacklog(ctx context.Context, repo, milestone string, number int) (core.BacklogRead, error) {
 	r, err := t.query(repo)
 	if err != nil {
 		return core.BacklogRead{}, err
@@ -64,7 +66,7 @@ func (t *Tracker) ReadBacklog(ctx context.Context, repo, milestone string) (core
 	var ms *milestoneNode
 
 	if milestone = strings.TrimSpace(milestone); milestone != "" {
-		if ms, err = r.milestone(ctx, milestone); err != nil {
+		if ms, err = r.milestone(ctx, milestone, number); err != nil {
 			return core.BacklogRead{}, err
 		}
 	}
@@ -125,12 +127,52 @@ func (t *Tracker) MilestoneTitle(ctx context.Context, repo, milestone string) (s
 		return "", err
 	}
 
-	ms, err := r.milestone(ctx, strings.TrimSpace(milestone))
+	ms, err := r.milestone(ctx, strings.TrimSpace(milestone), 0)
 	if err != nil {
 		return "", err
 	}
 
 	return strings.TrimSpace(ms.Title), nil
+}
+
+// MilestoneNumber returns the number of milestone in repo ("owner/repo"), which a rename of the milestone keeps.
+// milestone is matched like MilestoneTitle matches it. The errors are those of MilestoneTitle.
+func (t *Tracker) MilestoneNumber(ctx context.Context, repo, milestone string) (int, error) {
+	r, err := t.query(repo)
+	if err != nil {
+		return 0, err
+	}
+
+	ms, err := r.milestone(ctx, strings.TrimSpace(milestone), 0)
+	if err != nil {
+		return 0, err
+	}
+
+	return ms.Number, nil
+}
+
+// RepoID returns the GitHub ID of repo ("owner/repo"), which a rename or transfer of the repository keeps. GitHub
+// answers for a name the repository had before as well, so the old and the new name give the same ID.
+//
+// It returns an error wrapping ErrGHNotFound when gh is not installed, ErrNotLoggedIn when gh is not logged in and
+// ErrGraphQL when GitHub does not answer with an ID.
+func (t *Tracker) RepoID(ctx context.Context, repo string) (string, error) {
+	r, err := t.query(repo)
+	if err != nil {
+		return "", err
+	}
+
+	out, err := t.gh.Run(ctx, "api", "repos/"+r.owner+"/"+r.name, "--jq", ".id")
+	if err != nil {
+		return "", r.queryError(err)
+	}
+
+	id := strings.TrimSpace(string(out))
+	if id == "" {
+		return "", fmt.Errorf("%w: no ID for repository %s/%s", ErrGraphQL, r.owner, r.name)
+	}
+
+	return id, nil
 }
 
 // CheckAuth returns an error unless gh is logged in to github.com. The error wraps ErrGHNotFound when gh is not
@@ -344,15 +386,24 @@ type milestoneNode struct {
 	Number int        `json:"number"`
 }
 
-// milestone returns the milestone of the repository that findMilestone finds for milestone, or an error wrapping
-// ErrMilestoneNotFound when there is none.
-func (r *repoQuery) milestone(ctx context.Context, milestone string) (*milestoneNode, error) {
+// milestone returns the milestone of the repository that findMilestone finds for milestone or else the one numbered
+// number, when that is not 0. It returns an error wrapping ErrMilestoneNotFound when there is none.
+func (r *repoQuery) milestone(ctx context.Context, milestone string, number int) (*milestoneNode, error) {
 	nodes, err := paginate[milestoneNode](ctx, r, milestonesQuery)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read milestones of %s/%s: %w", r.owner, r.name, err)
 	}
 
 	ms := findMilestone(nodes, milestone)
+
+	if ms == nil && number != 0 {
+		for i := range nodes {
+			if nodes[i].Number == number {
+				ms = &nodes[i]
+			}
+		}
+	}
+
 	if ms == nil {
 		return nil, fmt.Errorf("%w: %q in %s/%s", ErrMilestoneNotFound, milestone, r.owner, r.name)
 	}

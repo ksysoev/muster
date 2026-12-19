@@ -191,7 +191,7 @@ func TestTracker_ReadBacklog_MapsFacts(t *testing.T) {
 		},
 	}
 
-	got, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", "")
+	got, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", "", 0)
 
 	require.NoError(t, err)
 	assert.Equal(t, core.BacklogRead{
@@ -246,7 +246,7 @@ func TestTracker_ReadBacklog_Pagination(t *testing.T) {
 				}
 			}
 
-			got, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", tt.milestone)
+			got, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", tt.milestone, 0)
 
 			require.NoError(t, err)
 
@@ -301,7 +301,7 @@ func TestTracker_ReadBacklog_Milestone(t *testing.T) {
 				issueMilestone: map[int]int{1: 1, 2: 2, 3: 3},
 			}
 
-			got, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", tt.milestone)
+			got, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", tt.milestone, 0)
 
 			if tt.wantErr != "" {
 				require.ErrorIs(t, err, ErrMilestoneNotFound)
@@ -382,7 +382,7 @@ func TestTracker_ReadBacklog_Errors(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := New(tt.fake.runner(t)).ReadBacklog(context.Background(), tt.repo, "")
+			got, err := New(tt.fake.runner(t)).ReadBacklog(context.Background(), tt.repo, "", 0)
 
 			require.Error(t, err)
 
@@ -418,7 +418,7 @@ func TestTracker_ReadBacklog_TruncatedLists(t *testing.T) {
 			issue[tt.field] = more
 			f := &fakeGitHub{viewer: "me", issues: []map[string]any{plainIssue(4), issue}}
 
-			got, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", "")
+			got, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", "", 0)
 
 			require.ErrorIs(t, err, ErrGraphQL)
 			assert.ErrorContains(t, err, tt.want)
@@ -430,7 +430,7 @@ func TestTracker_ReadBacklog_TruncatedLists(t *testing.T) {
 func TestTracker_ReadBacklog_GraphQLCommandErrorKept(t *testing.T) {
 	f := &fakeGitHub{viewer: "me", graphQLErr: newCommandError([]string{"api", "graphql"}, 1, "gh: Something went wrong")}
 
-	_, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", "")
+	_, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", "", 0)
 
 	var cmdErr *CommandError
 
@@ -445,7 +445,7 @@ func TestTracker_ReadBacklog_RateLimited(t *testing.T) {
 	limited := &core.RateLimitError{Reset: reset, Err: newCommandError([]string{"api", "graphql"}, 1, "GraphQL: API rate limit exceeded")}
 	f := &fakeGitHub{viewer: "me", graphQLErr: limited}
 
-	_, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", "")
+	_, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", "", 0)
 
 	var got *core.RateLimitError
 
@@ -538,7 +538,7 @@ func TestTracker_ReadBacklog_CanonicalRepo(t *testing.T) {
 				issueMilestone: map[int]int{1: 1},
 			}
 
-			got, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", tt.milestone)
+			got, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", tt.milestone, 0)
 
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got.Backlog.Repo)
@@ -556,7 +556,7 @@ func TestTracker_ReadBacklog_StopsOnMissingCursor(t *testing.T) {
 		return []byte(`{"data":{"repository":{"page":{"nodes":[],"pageInfo":{"hasNextPage":true,"endCursor":""}}}}}`), nil
 	})
 
-	_, err := New(gh).ReadBacklog(context.Background(), "o/r", "")
+	_, err := New(gh).ReadBacklog(context.Background(), "o/r", "", 0)
 
 	require.ErrorIs(t, err, ErrGraphQL)
 	assert.ErrorContains(t, err, "next page has no new cursor")
@@ -624,4 +624,92 @@ func TestTracker_CheckAuth(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTracker_ReadBacklog_RecordedNumber(t *testing.T) {
+	milestones := []map[string]any{{"number": 1, "title": "B", "dueOn": nil}, {"number": 2, "title": "Other", "dueOn": nil}}
+
+	tests := []struct {
+		name      string
+		milestone string
+		want      string
+		number    int
+		wantErr   bool
+	}{
+		{name: "renamed milestone is read by its number", milestone: "A", number: 1, want: "B"},
+		{name: "the title wins while it matches", milestone: "Other", number: 1, want: "Other"},
+		{name: "no number, no milestone", milestone: "A", wantErr: true},
+		{name: "number of no milestone", milestone: "A", number: 9, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeGitHub{
+				viewer: "me", milestones: milestones,
+				issues:         []map[string]any{plainIssue(1), plainIssue(2)},
+				issueMilestone: map[int]int{1: 1, 2: 2},
+			}
+
+			got, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", tt.milestone, tt.number)
+
+			if tt.wantErr {
+				require.ErrorIs(t, err, ErrMilestoneNotFound)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got.Backlog.Milestone)
+		})
+	}
+}
+
+func TestTracker_MilestoneNumber(t *testing.T) {
+	f := &fakeGitHub{milestones: []map[string]any{{"number": 4, "title": "B", "dueOn": nil}}}
+
+	n, err := New(f.runner(t)).MilestoneNumber(context.Background(), "o/r", "B")
+	require.NoError(t, err)
+	assert.Equal(t, 4, n)
+
+	_, err = New(f.runner(t)).MilestoneNumber(context.Background(), "o/r", "A")
+	require.ErrorIs(t, err, ErrMilestoneNotFound)
+}
+
+func TestTracker_RepoID(t *testing.T) {
+	tests := []struct {
+		err     error
+		wantErr error
+		name    string
+		out     string
+		want    string
+	}{
+		{name: "id", out: "123456\n", want: "123456"},
+		{name: "empty answer", out: "\n", wantErr: ErrGraphQL},
+		{name: "not found", err: &CommandError{ExitCode: 1, Stderr: "gh: Not Found (HTTP 404)"}, wantErr: ErrGraphQL},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gh := NewMockRunner(t)
+			gh.EXPECT().Run(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, args ...string) ([]byte, error) {
+				assert.Equal(t, []string{"api", "repos/o/r", "--jq", ".id"}, args)
+
+				return []byte(tt.out), tt.err
+			})
+
+			got, err := New(gh).RepoID(context.Background(), "o/r")
+
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+
+	_, err := New(NewMockRunner(t)).RepoID(context.Background(), "bad")
+	require.Error(t, err)
 }

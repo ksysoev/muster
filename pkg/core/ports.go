@@ -31,8 +31,10 @@ type Clock interface {
 // A tracker that fails returns an error and never an empty backlog.
 type Tracker interface {
 	// ReadBacklog returns the open issues of repo ("owner/repo") in scope: those of milestone, given as its title or
-	// number, or every open issue when milestone is empty. The read is complete or it fails.
-	ReadBacklog(ctx context.Context, repo, milestone string) (BacklogRead, error)
+	// number, or every open issue when milestone is empty. When no milestone has that title, number, if it is not 0, is
+	// the number of the milestone to read: it is the number a run recorded, so that a milestone renamed on GitHub is
+	// still read. The read is complete or it fails.
+	ReadBacklog(ctx context.Context, repo, milestone string, number int) (BacklogRead, error)
 }
 
 // Runtime starts and observes workers. It reports facts; what follows from them is decided by Reduce.

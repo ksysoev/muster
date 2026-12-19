@@ -32,7 +32,9 @@ func newStatusCommand(flags *cmdFlags) *cobra.Command {
 			"The repository is given as owner/repo or a GitHub URL. Without one, the origin remote of the current\n" +
 			"directory is used. A run is identified by its repository and milestone; the milestone is read like\n" +
 			"\"muster run\" reads it: --milestone, then MUSTER_MILESTONE, then the config file.\n" +
-			"A milestone given by number is looked up on GitHub through gh; its title needs no lookup.\n\n" +
+			"A milestone given by number is looked up on GitHub through gh; its title needs no lookup. When no run has the\n" +
+			"names given, gh is asked for the IDs of the repository and milestone, to find a run that was started\n" +
+			"before either was renamed.\n\n" +
 			"The run's event log is only read, so status works while the run is going. A run whose process died\n" +
 			"without finishing it is shown as stopped; \"muster run\" resumes it.",
 		Args: cobra.MaximumNArgs(1),
@@ -57,7 +59,7 @@ func newStatusCommand(flags *cmdFlags) *cobra.Command {
 // A run whose log is missing or has no run_started event is reported as no run yet, which is not an error.
 // When a milestone number cannot be looked up, a run of the milestone with that number as its title is still shown,
 // with a warning.
-func runStatus(ctx context.Context, w io.Writer, titler milestoneTitler, configPath string, flagSet *pflag.FlagSet,
+func runStatus(ctx context.Context, w io.Writer, titler runLookup, configPath string, flagSet *pflag.FlagSet,
 	args []string,
 ) error {
 	v, err := loadSettings(configPath, flagSet)
@@ -75,7 +77,16 @@ func runStatus(ctx context.Context, w io.Writer, titler milestoneTitler, configP
 		return err
 	}
 
-	view, err := readRun(store.RunDir(stateHome, key.Repo, key.Milestone), store.InUse)
+	loc := runLocation{Dir: store.RunDir(stateHome, key.Repo, key.Milestone)}
+
+	// A milestone number that could not be looked up would fail the same way again.
+	if keyErr == nil {
+		if loc, err = locateRun(ctx, titler, stateHome, key); err != nil {
+			return err
+		}
+	}
+
+	view, err := readRun(loc.Dir, store.InUse)
 	if err != nil {
 		return err
 	}
@@ -90,7 +101,18 @@ func runStatus(ctx context.Context, w io.Writer, titler milestoneTitler, configP
 			slog.String("milestone", key.Milestone), slog.Any("error", keyErr))
 	}
 
+	loc.announce(w, key)
+
+	if loc.Renamed != nil {
+		// The recorded name is the old one until the run is resumed.
+		view.state.Run.Config.Repo = key.Repo
+	}
+
 	printStatus(w, key.Repo, key.Milestone, &view, systemClock{}.Now())
+
+	if !view.state.Run.Started && loc.LookupErr != nil {
+		_, _ = fmt.Fprintf(w, "A run under an old name of the repository or milestone could not be checked: %v\n", loc.LookupErr)
+	}
 
 	return nil
 }

@@ -125,8 +125,14 @@ type RunConfig struct {
 	Repo string `json:"repo"`
 	// Milestone is the milestone title or number the run is limited to, or empty for all open issues.
 	Milestone string `json:"milestone,omitempty"`
+	// RepoID is the repository's GitHub ID, which a rename or transfer keeps. It is empty when it could not be read
+	// and in logs written before it was recorded.
+	RepoID string `json:"repo_id,omitempty"`
 	// PermissionMode is the permission mode of the workers.
 	PermissionMode string `json:"permission_mode"`
+	// MilestoneNumber is the number of the milestone the run is limited to, which a rename keeps, or 0 for none or
+	// when it could not be read.
+	MilestoneNumber int `json:"milestone_number,omitempty"`
 	// Parallel is the number of workers running at once.
 	Parallel int `json:"parallel"`
 	// UpdateEvery is the number of minutes between progress updates.

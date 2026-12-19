@@ -25,7 +25,7 @@ type finalReport struct {
 func (r *finalReport) print(w io.Writer) {
 	s := r.s
 
-	_, _ = fmt.Fprintf(w, "Final report for %s, %s: %s\n\n", cleanText(s.Run.Config.Repo), scopeText(s.Run.Config.Milestone), r.status())
+	_, _ = fmt.Fprintf(w, "Final report for %s, %s: %s\n\n", cleanText(s.Run.Config.Repo), scopeText(currentMilestone(s)), r.status())
 
 	r.issues(w)
 
@@ -319,4 +319,14 @@ func (r *finalReport) watched() []string {
 	}
 
 	return append(lines, "started meanwhile: "+strings.Join(refs, ", "))
+}
+
+// currentMilestone returns the title the run's milestone has on GitHub as of the last backlog read, which differs from
+// the configured one after a rename, and else the configured title.
+func currentMilestone(s *core.State) string {
+	if s.Run.Config.Milestone != "" && s.Backlog.Observed && s.Backlog.Milestone != "" {
+		return s.Backlog.Milestone
+	}
+
+	return s.Run.Config.Milestone
 }

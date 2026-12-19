@@ -141,6 +141,9 @@ func TestStatus(t *testing.T) {
 				writeRun(t, home, "ksysoev/muster", tt.milestone, tt.events...)
 			}
 
+			// A name without a run is looked up as a renamed run, which finds none.
+			fakeGH(t, renamedGH)
+
 			out, err := statusCmd(t, tt.args...)
 
 			require.NoError(t, err)
@@ -349,6 +352,8 @@ func TestStatus_RepoFromGitRemote(t *testing.T) {
 	stateHome(t)
 
 	t.Run("origin remote", func(t *testing.T) {
+		fakeGH(t, renamedGH)
+
 		dir := t.TempDir()
 		git(t, dir, "init", "--quiet")
 		git(t, dir, "remote", "add", "origin", "git@github.com:Owner/Repo.git")

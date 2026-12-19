@@ -67,7 +67,7 @@ func newWorld(blockers map[int][]int) *world {
 	}
 }
 
-func (w *world) ReadBacklog(ctx context.Context, repo, _ string) (core.BacklogRead, error) {
+func (w *world) ReadBacklog(ctx context.Context, repo, _ string, _ int) (core.BacklogRead, error) {
 	w.reads++
 
 	if w.onBacklog != nil {
@@ -391,8 +391,8 @@ type assigned struct {
 	issue int
 }
 
-func (a assigned) ReadBacklog(ctx context.Context, repo, milestone string) (core.BacklogRead, error) {
-	read, err := a.world.ReadBacklog(ctx, repo, milestone)
+func (a assigned) ReadBacklog(ctx context.Context, repo, milestone string, number int) (core.BacklogRead, error) {
+	read, err := a.world.ReadBacklog(ctx, repo, milestone, number)
 
 	for i := range read.Tasks {
 		if read.Tasks[i].Number == a.issue {
@@ -711,14 +711,14 @@ func (f *slow) PullRequestState(ctx context.Context, repo, url string) (core.Pul
 // awayOnce is a world whose second read of the backlog fails.
 type awayOnce struct{ *world }
 
-func (a *awayOnce) ReadBacklog(ctx context.Context, repo, milestone string) (core.BacklogRead, error) {
+func (a *awayOnce) ReadBacklog(ctx context.Context, repo, milestone string, number int) (core.BacklogRead, error) {
 	if a.reads == 1 {
 		a.reads++
 
 		return core.BacklogRead{}, errors.New("no network")
 	}
 
-	return a.world.ReadBacklog(ctx, repo, milestone)
+	return a.world.ReadBacklog(ctx, repo, milestone, number)
 }
 
 // Starts that stay unclear do not keep each other's run alive.

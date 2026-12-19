@@ -23,9 +23,9 @@ func (_m *MockTracker) EXPECT() *MockTracker_Expecter {
 	return &MockTracker_Expecter{mock: &_m.Mock}
 }
 
-// ReadBacklog provides a mock function with given fields: ctx, repo, milestone
-func (_m *MockTracker) ReadBacklog(ctx context.Context, repo string, milestone string) (BacklogRead, error) {
-	ret := _m.Called(ctx, repo, milestone)
+// ReadBacklog provides a mock function with given fields: ctx, repo, milestone, number
+func (_m *MockTracker) ReadBacklog(ctx context.Context, repo string, milestone string, number int) (BacklogRead, error) {
+	ret := _m.Called(ctx, repo, milestone, number)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ReadBacklog")
@@ -33,17 +33,17 @@ func (_m *MockTracker) ReadBacklog(ctx context.Context, repo string, milestone s
 
 	var r0 BacklogRead
 	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string, string) (BacklogRead, error)); ok {
-		return rf(ctx, repo, milestone)
+	if rf, ok := ret.Get(0).(func(context.Context, string, string, int) (BacklogRead, error)); ok {
+		return rf(ctx, repo, milestone, number)
 	}
-	if rf, ok := ret.Get(0).(func(context.Context, string, string) BacklogRead); ok {
-		r0 = rf(ctx, repo, milestone)
+	if rf, ok := ret.Get(0).(func(context.Context, string, string, int) BacklogRead); ok {
+		r0 = rf(ctx, repo, milestone, number)
 	} else {
 		r0 = ret.Get(0).(BacklogRead)
 	}
 
-	if rf, ok := ret.Get(1).(func(context.Context, string, string) error); ok {
-		r1 = rf(ctx, repo, milestone)
+	if rf, ok := ret.Get(1).(func(context.Context, string, string, int) error); ok {
+		r1 = rf(ctx, repo, milestone, number)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -60,13 +60,14 @@ type MockTracker_ReadBacklog_Call struct {
 //   - ctx context.Context
 //   - repo string
 //   - milestone string
-func (_e *MockTracker_Expecter) ReadBacklog(ctx interface{}, repo interface{}, milestone interface{}) *MockTracker_ReadBacklog_Call {
-	return &MockTracker_ReadBacklog_Call{Call: _e.mock.On("ReadBacklog", ctx, repo, milestone)}
+//   - number int
+func (_e *MockTracker_Expecter) ReadBacklog(ctx interface{}, repo interface{}, milestone interface{}, number interface{}) *MockTracker_ReadBacklog_Call {
+	return &MockTracker_ReadBacklog_Call{Call: _e.mock.On("ReadBacklog", ctx, repo, milestone, number)}
 }
 
-func (_c *MockTracker_ReadBacklog_Call) Run(run func(ctx context.Context, repo string, milestone string)) *MockTracker_ReadBacklog_Call {
+func (_c *MockTracker_ReadBacklog_Call) Run(run func(ctx context.Context, repo string, milestone string, number int)) *MockTracker_ReadBacklog_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run(args[0].(context.Context), args[1].(string), args[2].(string))
+		run(args[0].(context.Context), args[1].(string), args[2].(string), args[3].(int))
 	})
 	return _c
 }
@@ -76,7 +77,7 @@ func (_c *MockTracker_ReadBacklog_Call) Return(_a0 BacklogRead, _a1 error) *Mock
 	return _c
 }
 
-func (_c *MockTracker_ReadBacklog_Call) RunAndReturn(run func(context.Context, string, string) (BacklogRead, error)) *MockTracker_ReadBacklog_Call {
+func (_c *MockTracker_ReadBacklog_Call) RunAndReturn(run func(context.Context, string, string, int) (BacklogRead, error)) *MockTracker_ReadBacklog_Call {
 	_c.Call.Return(run)
 	return _c
 }

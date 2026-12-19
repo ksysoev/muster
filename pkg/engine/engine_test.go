@@ -67,7 +67,7 @@ func (f *fixture) backlog(numbers ...int) {
 		read.Tasks = append(read.Tasks, core.TaskObserved{Number: n, Title: "Issue"})
 	}
 
-	f.tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "").Return(read, nil).Once()
+	f.tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "", 0).Return(read, nil).Once()
 }
 
 // starts expects one start of a worker for issue.
@@ -363,6 +363,25 @@ func TestEngine_Run_NothingReady(t *testing.T) {
 	assert.Equal(t, core.ReasonDone, f.state.Run.FinishReason)
 }
 
+// The backlog of a milestone is read by the title and the number the run recorded, so that it goes on after the
+// milestone is renamed.
+func TestEngine_Run_ReadsMilestoneByRecordedNumber(t *testing.T) {
+	f := newFixture(t, store.NewMemory(fixedClock{}))
+	f.tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "A", 7).
+		Return(core.BacklogRead{Backlog: core.BacklogObserved{Repo: "o/r", Milestone: "B", Viewer: "me"}}, nil).Once()
+
+	cfg := testConfig()
+	cfg.Milestone, cfg.MilestoneNumber, cfg.RepoID = "A", 7, "42"
+
+	err := New(Config{
+		Store: f.store, Tracker: f.tracker, Forge: f.forge, Runtime: f.runtime, PollInterval: time.Millisecond,
+		PullRequestInterval: time.Nanosecond, Clock: &tickingClock{},
+	}).Run(t.Context(), cfg)
+
+	require.NoError(t, err)
+	assert.Equal(t, "B", f.replayed(t).Backlog.Milestone)
+}
+
 // A refused start would hit the next issue as well, so the run ends; the next run may try the same issue again.
 func TestEngine_Run_Refused(t *testing.T) {
 	s := store.NewMemory(fixedClock{})
@@ -425,7 +444,7 @@ func TestEngine_Run_InterruptAndResume(t *testing.T) {
 	log, _ = openLog(t, dir)
 	f = newFixture(t, log)
 	f.observes(7, nil, state(core.WorkerWorking))
-	f.tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "").Return(core.BacklogRead{}, errors.New("no network")).Once()
+	f.tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "", 0).Return(core.BacklogRead{}, errors.New("no network")).Once()
 	f.observes(7, nil, finished(7, core.ResultStopped))
 	f.backlog(7, 8)
 	f.starts(8, core.WorkerRef{ID: testID}, nil)
@@ -443,8 +462,8 @@ func TestEngine_Run_InterruptedEarly(t *testing.T) {
 		defer cancel()
 
 		f := newFixture(t, store.NewMemory(fixedClock{}))
-		f.tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "").
-			RunAndReturn(func(ctx context.Context, _, _ string) (core.BacklogRead, error) {
+		f.tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "", 0).
+			RunAndReturn(func(ctx context.Context, _, _ string, _ int) (core.BacklogRead, error) {
 				cancel()
 
 				return core.BacklogRead{}, ctx.Err()
@@ -658,7 +677,7 @@ func TestEngine_Run_WorkersUnreadable(t *testing.T) {
 
 func TestEngine_Run_BacklogFails(t *testing.T) {
 	f := newFixture(t, store.NewMemory(fixedClock{}))
-	f.tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "").Return(core.BacklogRead{}, errors.New("gh broke"))
+	f.tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "", 0).Return(core.BacklogRead{}, errors.New("gh broke"))
 
 	require.ErrorContains(t, f.run(t.Context()), "gh broke")
 	assert.True(t, f.replayed(t).Run.Finished, "the run must not look like it is still going")

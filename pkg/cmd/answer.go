@@ -95,7 +95,9 @@ func runAnswer(cmd *cobra.Command, configPath, repo string, yes bool, args []str
 		repoArgs = []string{repo}
 	}
 
-	key, err := resolveRunKey(ctx, github.New(github.ExecRunner{}), repoArgs, v.GetString(keyMilestone))
+	tracker := github.New(github.ExecRunner{})
+
+	key, err := resolveRunKey(ctx, tracker, repoArgs, v.GetString(keyMilestone))
 	if err != nil {
 		return err
 	}
@@ -105,7 +107,14 @@ func runAnswer(cmd *cobra.Command, configPath, repo string, yes bool, args []str
 		return err
 	}
 
-	a := newAnswerer(key, store.RunDir(stateHome, key.Repo, key.Milestone), cmd.ErrOrStderr())
+	loc, err := locateRun(ctx, tracker, stateHome, key)
+	if err != nil {
+		return err
+	}
+
+	loc.announce(cmd.ErrOrStderr(), key)
+
+	a := newAnswerer(key, loc.Dir, cmd.ErrOrStderr())
 	a.yes = yes
 
 	if !fromInput(args[1:]) {
