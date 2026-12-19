@@ -370,3 +370,24 @@ func TestStatus_SameTableAsRun(t *testing.T) {
 
 	assert.Contains(t, status.String(), run.String())
 }
+
+// A batch that only moved the last activity of a worker prints no table.
+func TestReporter_BatchOfActivityOnly(t *testing.T) {
+	var out bytes.Buffer
+
+	r := &reporter{w: &out, now: func() time.Time { return mixNow }}
+	r.state = loadMix(t, 92)
+
+	r.batch(&r.state)
+	assert.Contains(t, out.String(), "| 13 |")
+
+	out.Reset()
+
+	s := r.state
+	w := s.Workers[13]
+	w.ActiveAt = w.ActiveAt.Add(time.Hour)
+	s.Workers[13] = w
+
+	r.batch(&s)
+	assert.Empty(t, out.String())
+}

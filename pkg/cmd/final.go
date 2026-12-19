@@ -262,6 +262,11 @@ func (r *finalReport) worktrees() []string {
 			continue
 		}
 
+		// Its cleanup was cut short, and the next run goes on with it.
+		if (w.PullRequest == core.PullRequestMerged || w.Merge.State == core.MergeDone) && w.NotesFailed == "" {
+			continue
+		}
+
 		lines = append(lines, fmt.Sprintf("%s .claude/worktrees/%s: %s", issueRef(issue), w.Worktree, worktreeReason(&w)))
 	}
 

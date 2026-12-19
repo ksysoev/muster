@@ -275,7 +275,19 @@ func (w *Worker) Progressed(o *WorkerObserved) bool {
 		return false
 	}
 
-	return o.Step != w.Step || o.ActiveAt.Sub(w.ActiveAt) >= ProgressEvery
+	return (o.Step != "" && o.Step != w.Step) || o.ActiveAt.Sub(w.ActiveAt) >= ProgressEvery
+}
+
+// setProgress takes over what o says of where the worker is and when it last did something. What o does not know leaves
+// what was known.
+func (w *Worker) setProgress(o *WorkerObserved) {
+	if o.Step != "" {
+		w.Step = o.Step
+	}
+
+	if !o.ActiveAt.IsZero() {
+		w.ActiveAt = o.ActiveAt
+	}
 }
 
 // asksAnew reports whether o, which is blocked on the same kind of thing as w, asks something else than w. A time or a
@@ -343,7 +355,7 @@ func applyWorkerStarting(s *State, e *Event) error {
 		return invalidEvent(e, fmt.Sprintf("issue #%d already has a worker", p.Issue))
 	}
 
-	if WaitsForWork(s) {
+	if WaitsForWork(s) && !slices.Contains(s.Watch.Started, p.Issue) {
 		s.Watch.Started = append(slices.Clone(s.Watch.Started), p.Issue)
 	}
 
@@ -431,7 +443,7 @@ func applyWorkerObserved(s *State, e *Event) error {
 	// An observation that only tells how far the worker is leaves everything else as it was, the time it was seen so
 	// as well: an idle worker is not new for it.
 	if (p.Step != "" || !p.ActiveAt.IsZero()) && !w.Changed(&p) {
-		w.Step, w.ActiveAt = p.Step, p.ActiveAt
+		w.setProgress(&p)
 		s.setWorker(&w)
 
 		return nil
@@ -453,7 +465,7 @@ func applyWorkerObserved(s *State, e *Event) error {
 	w.Ask, w.Why = p.Ask, p.Why
 	w.EndState = p.EndState
 	w.Since = e.Time
-	w.Step, w.ActiveAt = p.Step, p.ActiveAt
+	w.setProgress(&p)
 	w.endFix(&s.Run.Config)
 
 	// The answer is kept while the worker goes on, so that the same question cannot be answered again if it comes back.

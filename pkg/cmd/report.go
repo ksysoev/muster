@@ -33,6 +33,10 @@ type reporter struct {
 	waiting string
 	// state is the state after the last event.
 	state core.State
+	// printed counts the lines printed, so that a batch that said nothing and changed nothing prints no table.
+	printed int
+	// tableAt is the value of printed when the last table was printed.
+	tableAt int
 	// mu guards what the events and the timer both use.
 	mu sync.Mutex
 }
@@ -636,6 +640,8 @@ func (r *reporter) cleanup(e *core.Event, s *core.State) error {
 
 // line prints one line. Much of it comes from the workers, so it is cleaned.
 func (r *reporter) line(format string, args ...any) {
+	r.printed++
+
 	_, _ = fmt.Fprintln(r.w, cleanText(fmt.Sprintf(format, args...)))
 }
 
@@ -660,6 +666,11 @@ func (r *reporter) batch(s *core.State) {
 		return
 	}
 
+	// A batch that only moved the last activity of workers has nothing to add to what the user saw.
+	if t := buildStatusTable(&r.state, r.clock()); r.printed == r.tableAt && t.signature() == r.shown {
+		return
+	}
+
 	r.table()
 }
 
@@ -671,6 +682,7 @@ func (r *reporter) table() {
 	t.render(r.w, now)
 
 	r.shown = t.signature()
+	r.tableAt = r.printed
 }
 
 // tick prints the status table when something but the time of the workers' last activity changed since the last one.

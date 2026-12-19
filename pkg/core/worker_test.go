@@ -584,3 +584,12 @@ func TestWorker_Progressed(t *testing.T) {
 		})
 	}
 }
+
+func TestWorker_Progressed_UnknownStep(t *testing.T) {
+	w := Worker{Phase: PhaseWorking, Step: "planning"}
+
+	assert.False(t, w.Progressed(&WorkerObserved{State: WorkerWorking, ActiveAt: w.ActiveAt}), "an unreadable step is no news")
+
+	w.setProgress(&WorkerObserved{})
+	assert.Equal(t, "planning", w.Step)
+}
