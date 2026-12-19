@@ -80,6 +80,11 @@ func TestTextBlockers(t *testing.T) {
 		{name: "ref in a fenced dependencies section ignored", body: "## Dependencies\n```\n- #3\n```", want: nil},
 		{name: "longer closing fence", body: "```\nBlocked by #3\n````\nBlocked by #4", want: []int{4}},
 		{name: "shorter or other fence does not close", body: "````\n```\n~~~~\nBlocked by #3", want: nil},
+		{name: "bullet blocker line has no children", body: "- Depends on #3\n- Related: #12\n- Closes #13", want: []int{3}},
+		{name: "quoted blocker line has no children", body: "> Blocked by:\n> - #3", want: nil},
+		{name: "wrapped list item keeps the list", body: "Blocked by:\n- #3 needs the API\n  before this\n- #4", want: []int{3, 4}},
+		{name: "inline code with backticks is not a fence", body: "```Blocked by``` is a label\nBlocked by #3", want: []int{3}},
+		{name: "backtick fence with an info string", body: "```go\nBlocked by #3\n```\nBlocked by #4", want: []int{4}},
 		{name: "open fence runs to the end", body: "Blocked by: #2\n```\nBlocked by: #3", want: []int{2}},
 	}
 

@@ -62,7 +62,7 @@ func TextBlockers(body string) []int {
 			continue
 		}
 
-		if m := fenceRe.FindStringSubmatch(line); m != nil {
+		if m := fenceRe.FindStringSubmatch(line); len(m) > 1 && (m[1][0] != '`' || !backtickInInfo(line, m[1])) {
 			fence = m[1]
 
 			continue
@@ -84,9 +84,14 @@ func TextBlockers(body string) []int {
 
 		switch {
 		case isBlockerLine:
-			list = true
+			// A blocker line that is itself a list item or a quote has siblings, not children: its neighbours are
+			// not its list.
+			list = !listItemRe.MatchString(line) && !strings.HasPrefix(strings.TrimLeft(line, " "), ">")
 		case blankLineRe.MatchString(line):
-		case !listItemRe.MatchString(line):
+		case listItemRe.MatchString(line):
+		case line[0] == ' ' || line[0] == '\t':
+			// An indented line continues the current item.
+		default:
 			list = false
 		}
 
@@ -102,6 +107,12 @@ func TextBlockers(body string) []int {
 	slices.Sort(out)
 
 	return slices.Compact(out)
+}
+
+// backtickInInfo reports whether the text after the opening backtick fence holds a backtick, which makes the line
+// inline code and not a fence.
+func backtickInInfo(line, fence string) bool {
+	return strings.Contains(line[strings.Index(line, fence)+len(fence):], "`")
 }
 
 // closesFence reports whether line closes a fenced code block opened by fence: up to three spaces, then at least as
@@ -121,7 +132,7 @@ func closesFence(line, fence string) bool {
 // BuildQueue ("#n" for the same repository). The source is, in this order of preference, an issue named by a marker
 // such as "follow-up of #n", "follow-up to", "found in", "found while working on" or "source:" (case ignored, "#n"
 // or a github.com/<repo>/issues/n URL), else the first issue the body refers to ("#n" or such a URL) that is not one
-// of its blockers, open or not (those of "blockers" and those TextBlockers finds in the body). The issue itself is never its own source.
+// of its blockers (those of "blockers" and every one TextBlockers finds in the body, open or not). The issue itself is never its own source.
 func FollowUpSource(body, repo string, self int, blockers []string) int {
 	// The URL is matched ignoring case, as GitHub treats owner and repository names.
 	url := `(?i:github\.com/` + regexp.QuoteMeta(repo) + `/issues/)(\d+)`
