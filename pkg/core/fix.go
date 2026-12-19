@@ -192,9 +192,74 @@ func FixMessage(url string, kind VerdictKind, detail string, attempt int, path s
 		url, kind, attempt, MaxFixes, path, last)
 }
 
+// Limits of what the details file of a fix holds of the logs and reviews of a pull request.
+const (
+	// FixLogJobs is the number of failed jobs whose logs a red fix holds.
+	FixLogJobs = 3
+	// FixLogLines is the number of lines of the end of each failed log.
+	FixLogLines = 40
+	// FixLogLineChars is the number of characters of each line of a failed log.
+	FixLogLineChars = 300
+	// FixReviewChars is the number of characters of the body of a review.
+	FixReviewChars = 2000
+	// FixCommentChars is the number of characters of the body of a review comment.
+	FixCommentChars = 1000
+	// FixComments is the number of the newest review comments that the reader keeps when none is of the head commit.
+	FixComments = 20
+)
+
+// FixContext is what the details file of a fix holds besides the facts of the merge gate. It is read when the fix is
+// sent and written only into the file: it is not recorded in the event log.
+type FixContext struct {
+	// JobsErr says why the failed job logs could not be read, or is empty.
+	JobsErr string
+	// ReviewsErr says why the reviews and review comments could not be read, or is empty.
+	ReviewsErr string
+	// Jobs are the failed jobs that have a log, in the order they were found.
+	Jobs []FailedJob
+	// Reviews are the latest review of each reviewer that requests changes, oldest first.
+	Reviews []ChangesReview
+	// Comments are the inline review comments, oldest first: those made on the head commit, or else the newest ones.
+	Comments []ReviewComment
+}
+
+// FailedJob is the log of a failed job.
+type FailedJob struct {
+	// Name is the name of the job.
+	Name string
+	// Log is the end of what the job failed with, as lines.
+	Log string
+}
+
+// ChangesReview is a review that requests changes.
+type ChangesReview struct {
+	// At is when the review was submitted.
+	At time.Time
+	// Author is the reviewer's login.
+	Author string
+	// Body is the text of the review, which may be empty.
+	Body string
+}
+
+// ReviewComment is an inline comment of a review.
+type ReviewComment struct {
+	// Author is the login of the commenter.
+	Author string
+	// Path is the file the comment is on.
+	Path string
+	// Body is the text of the comment.
+	Body string
+	// Line is the line of the comment, zero when it has none.
+	Line int
+}
+
 // FixDetails returns the content of the file with the details of the fix p, in Markdown. It says what the verdict of
-// the merge gate tells, and how to find out more.
-func FixDetails(p *SendFix) string {
+// the merge gate tells, and how to find out more. c is what was read of the logs and reviews, or nil.
+func FixDetails(p *SendFix, c *FixContext) string {
+	if c == nil {
+		c = &FixContext{}
+	}
+
 	base := baseOf(p.Detail)
 
 	var b strings.Builder
@@ -212,6 +277,7 @@ func FixDetails(p *SendFix) string {
 		fmt.Fprintf(&b, "Failed checks: %s\n\n", strings.ReplaceAll(p.Detail, ",", ", "))
 		fmt.Fprintf(&b, "See `gh pr checks %s` and the logs of the failed runs (`gh run view <run-id> --log-failed`). "+
 			"Fix the cause, run the checks locally and push.\n", p.URL)
+		writeJobLogs(&b, c)
 	case VerdictConflict:
 		fmt.Fprintf(&b, "The pull request has conflicts with %s. Merge origin/%s into the branch (no rebase, no "+
 			"force-push), resolve the conflicts, run the checks and push.\n", base, base)
@@ -221,6 +287,7 @@ func FixDetails(p *SendFix) string {
 	case VerdictChangesRequested:
 		fmt.Fprintf(&b, "A reviewer requested changes. Read the reviews: `gh pr view %s --comments`. Address them and "+
 			"push.\n", p.URL)
+		writeReviews(&b, c)
 	default:
 	}
 
@@ -228,6 +295,109 @@ func FixDetails(p *SendFix) string {
 		"last step.\n")
 
 	return b.String()
+}
+
+// writeJobLogs writes the failed job logs of c, or what could not be read of them.
+func writeJobLogs(b *strings.Builder, c *FixContext) {
+	for i := range min(len(c.Jobs), FixLogJobs) {
+		j := &c.Jobs[i]
+		fmt.Fprintf(b, "\n## Failed job: %s\n\nLast lines of the failed log:\n\n", j.Name)
+		writeFenced(b, tailLines(j.Log, FixLogLines))
+	}
+
+	// Jobs that were read are kept when others could not be.
+	if c.JobsErr != "" {
+		fmt.Fprintf(b, "\nThe logs of the failed jobs could not be read: %s\n", c.JobsErr)
+	}
+}
+
+// writeReviews writes the reviews and review comments of c that request changes, or what could not be read of them.
+func writeReviews(b *strings.Builder, c *FixContext) {
+	if c.ReviewsErr != "" {
+		fmt.Fprintf(b, "\nThe reviews could not be read: %s\n", c.ReviewsErr)
+
+		return
+	}
+
+	for i := range c.Reviews {
+		r := &c.Reviews[i]
+		fmt.Fprintf(b, "\n## Review by %s, %s\n\n", r.Author, r.At.UTC().Format(time.RFC3339))
+		writeQuoted(b, cut(r.Body, FixReviewChars))
+	}
+
+	comments := c.Comments
+	if len(comments) == 0 {
+		return
+	}
+
+	b.WriteString("\n## Review comments\n")
+
+	for i := range comments {
+		cm := &comments[i]
+
+		where := cm.Path
+		if cm.Line > 0 {
+			where += ":" + strconv.Itoa(cm.Line)
+		}
+
+		fmt.Fprintf(b, "\n### %s\n\n", where)
+		writeQuoted(b, cut(cm.Body, FixCommentChars))
+	}
+}
+
+// writeQuoted writes text from a GitHub user as a code block, so that it cannot forge headings or instructions of the
+// file, or "(no text)" when it is empty.
+func writeQuoted(b *strings.Builder, text string) {
+	if text == "" {
+		b.WriteString("(no text)\n")
+
+		return
+	}
+
+	writeFenced(b, text)
+}
+
+// writeFenced writes text as a code block that its own backticks cannot end.
+func writeFenced(b *strings.Builder, text string) {
+	fence := "```"
+	for strings.Contains(text, fence) {
+		fence += "`"
+	}
+
+	fmt.Fprintf(b, "%s\n%s\n%s\n", fence, strings.TrimRight(text, "\n"), fence)
+}
+
+// tailLines returns the last n lines of s.
+func tailLines(s string, n int) string {
+	lines := strings.Split(strings.TrimRight(s, "\r\n"), "\n")
+	lines = lines[max(0, len(lines)-n):]
+
+	for i, l := range lines {
+		if r := []rune(l); len(r) > FixLogLineChars {
+			lines[i] = string(r[:FixLogLineChars]) + " [cut]"
+		}
+	}
+
+	return strings.Join(lines, "\n")
+}
+
+// cut returns s cut to at most n characters, with a mark when something was left out.
+func cut(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + " [cut]"
+	}
+
+	return s
+}
+
+// orNone returns s, or words for it when it is empty.
+func orNone(s string) string {
+	if s == "" {
+		return "(no text)"
+	}
+
+	return s
 }
 
 // baseOf returns the base branch that a verdict names in its detail, or words for it when it names none.
