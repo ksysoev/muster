@@ -76,14 +76,18 @@ type runConfig struct {
 	// Repo is "owner/repo".
 	Repo string
 	// Milestone is a milestone title, or empty for no milestone filter. With Repo it is the run's runKey.
-	Milestone      string
+	Milestone string
+	// RepoID and MilestoneNumber are what a rename keeps, filled in by runRun when GitHub tells them.
+	RepoID         string
 	PermissionMode string
 	// NotifyCommand is the command run with a message when something needs the user. Empty means none.
 	NotifyCommand string
-	Parallel      int
-	UpdateEvery   int
-	IdleExit      int
-	NoMerge       bool
+	// MilestoneNumber is the number of Milestone, 0 when unknown.
+	MilestoneNumber int
+	Parallel        int
+	UpdateEvery     int
+	IdleExit        int
+	NoMerge         bool
 }
 
 // newRunCommand creates the "run" subcommand.
@@ -202,8 +206,30 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 	notify := newNotifier(cfg.NotifyCommand)
 	defer func() { notify.close(ctx) }()
 
+	// A run that was renamed on GitHub is found under its old name and goes on there.
+	key := runKey{Repo: cfg.Repo, Milestone: cfg.Milestone}
+
+	loc, err := locateRun(ctx, tracker, stateHome, key)
+	if err != nil {
+		return err
+	}
+
+	loc.announce(cmd.OutOrStdout(), key)
+
+	// What a rename keeps is recorded, so that the run is found, and its backlog read, after one.
+	if loc.RepoID == "" && loc.LookupErr == nil {
+		_ = loc.identify(ctx, tracker, key)
+	}
+
+	if loc.LookupErr != nil {
+		slog.Warn("Could not read the repository or milestone ID, a renamed run is not found and the log does not record them",
+			slog.Any("error", loc.LookupErr))
+	}
+
+	cfg.RepoID, cfg.MilestoneNumber = loc.RepoID, loc.MilestoneNumber
+
 	// The log is opened before the checks, so that a second muster on the same run fails at once.
-	runDir := store.RunDir(stateHome, cfg.Repo, cfg.Milestone)
+	runDir := loc.Dir
 
 	log, err := store.Open(runDir, systemClock{})
 	if err != nil {
@@ -220,6 +246,15 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 	state, err := replay(events)
 	if err != nil {
 		return fmt.Errorf("failed to replay the run's event log: %w", err)
+	}
+
+	// A lookup that failed keeps what the log recorded before.
+	if cfg.RepoID == "" {
+		cfg.RepoID = state.Run.Config.RepoID
+	}
+
+	if cfg.MilestoneNumber == 0 && cfg.Milestone != "" {
+		cfg.MilestoneNumber = state.Run.Config.MilestoneNumber
 	}
 
 	runtime := claude.New(claude.ExecRunner{}, dir, gitDir, configDir)
@@ -292,7 +327,7 @@ func preflight(ctx context.Context, auth authChecker, rt runtimeChecker) error {
 // core returns the configuration as it is recorded in the run's log.
 func (c *runConfig) core() core.RunConfig {
 	return core.RunConfig{
-		Rounds: c.Rounds, Repo: c.Repo, Milestone: c.Milestone, PermissionMode: c.PermissionMode,
+		Rounds: c.Rounds, Repo: c.Repo, Milestone: c.Milestone, RepoID: c.RepoID, MilestoneNumber: c.MilestoneNumber, PermissionMode: c.PermissionMode,
 		Parallel: c.Parallel, UpdateEvery: c.UpdateEvery, IdleExit: c.IdleExit, NoMerge: c.NoMerge,
 	}
 }

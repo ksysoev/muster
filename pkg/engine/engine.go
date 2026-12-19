@@ -700,7 +700,7 @@ func (e *Engine) observeBacklog(ctx context.Context) error {
 
 	cfg := &e.state.Run.Config
 
-	err := observe.Backlog(ctx, e.cfg.Tracker, e.cfg.Store, &e.state.Backlog, cfg.Repo, cfg.Milestone)
+	err := observe.Backlog(ctx, e.cfg.Tracker, e.cfg.Store, &e.state.Backlog, cfg.Repo, cfg.Milestone, cfg.MilestoneNumber)
 	if err == nil {
 		if err := e.sync(ctx); err != nil {
 			return err

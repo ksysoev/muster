@@ -80,7 +80,7 @@ func runPlan(ctx context.Context, w io.Writer, tracker core.Tracker, clock core.
 ) error {
 	log := store.NewMemory(clock)
 
-	if err := observe.Backlog(ctx, tracker, log, &core.Backlog{}, repo, milestone); err != nil {
+	if err := observe.Backlog(ctx, tracker, log, &core.Backlog{}, repo, milestone, 0); err != nil {
 		return err
 	}
 

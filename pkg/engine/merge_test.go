@@ -43,10 +43,10 @@ func newMerger(blockers map[int][]int) *merger {
 
 func (m *merger) Now() time.Time { return m.now }
 
-func (m *merger) ReadBacklog(ctx context.Context, repo, milestone string) (core.BacklogRead, error) {
+func (m *merger) ReadBacklog(ctx context.Context, repo, milestone string, number int) (core.BacklogRead, error) {
 	m.now = m.now.Add(time.Minute)
 
-	return m.world.ReadBacklog(ctx, repo, milestone)
+	return m.world.ReadBacklog(ctx, repo, milestone, number)
 }
 
 func (*merger) issue(url string) int {

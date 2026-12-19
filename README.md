@@ -68,7 +68,7 @@ Not there yet: sending a pull request that does not pass back to its worker, and
 muster status [owner/repo] [--milestone <title or number>]
 ```
 
-`muster status` shows the state of a run: its repository, its scope, when it started and whether it is still running. A run whose process was killed before it could finish is shown as `stopped without finishing`; `muster run` resumes it. Without a repository it uses the origin remote of the current directory. A milestone given by number is looked up through `gh`, so its number and its title show the same run; its title works offline.
+`muster status` shows the state of a run: its repository, its scope, when it started and whether it is still running. A run whose process was killed before it could finish is shown as `stopped without finishing`; `muster run` resumes it. Without a repository it uses the origin remote of the current directory. A milestone given by number is looked up through `gh`, so its number and its title show the same run; its title works offline. When no run has the names given, `muster status` asks `gh` for the IDs of the repository and the milestone and finds a run that was started before either was renamed or transferred, in its old directory, and says so; `muster run` and `muster answer` do the same. When `gh` cannot be asked, `muster status` adds that a renamed run could not be checked. A run that muster started before it recorded these IDs is not found after a rename.
 
 Below that, `muster status` lists what needs you now, with its age and what to do:
 

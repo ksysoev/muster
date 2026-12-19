@@ -128,7 +128,7 @@ Waiting for you (never started):
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tracker := core.NewMockTracker(t)
-			tracker.EXPECT().ReadBacklog(mock.Anything, "ksysoev/muster", tt.milestone).Return(tt.read, nil)
+			tracker.EXPECT().ReadBacklog(mock.Anything, "ksysoev/muster", tt.milestone, 0).Return(tt.read, nil)
 
 			var out bytes.Buffer
 
@@ -161,7 +161,7 @@ func TestRunPlan_TrackerError(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tracker := core.NewMockTracker(t)
-			tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "").Return(core.BacklogRead{}, tt.err)
+			tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "", 0).Return(core.BacklogRead{}, tt.err)
 
 			var out bytes.Buffer
 
@@ -197,7 +197,7 @@ func TestCleanText(t *testing.T) {
 
 func TestRunPlan_CleansGitHubText(t *testing.T) {
 	tracker := core.NewMockTracker(t)
-	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "").Return(core.BacklogRead{
+	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "", 0).Return(core.BacklogRead{
 		Tasks: []core.TaskObserved{
 			{Number: 1, Title: "Evil\x1b]0;pwned\x07\ttitle\nsecond line"},
 			{Number: 2, Title: "Taken", Assignees: []string{"al\x1b[2Jice"}},
@@ -217,7 +217,7 @@ func TestRunPlan_CleansGitHubText(t *testing.T) {
 
 func TestRunPlan_InvalidObservation(t *testing.T) {
 	tracker := core.NewMockTracker(t)
-	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "").Return(core.BacklogRead{
+	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "", 0).Return(core.BacklogRead{
 		Tasks:   []core.TaskObserved{{Number: 0, Title: "no number"}},
 		Backlog: core.BacklogObserved{Repo: "o/r"},
 	}, nil)

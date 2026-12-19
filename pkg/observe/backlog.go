@@ -17,15 +17,16 @@ import (
 // ErrUnreadable is wrapped by the error Backlog returns when the tracker fails. Nothing is recorded then.
 var ErrUnreadable = errors.New("failed to read the backlog")
 
-// Backlog reads the backlog of repo in scope of milestone (a title or number, empty for every open issue) through
+// Backlog reads the backlog of repo in scope of milestone (a title or number, empty for every open issue; number is the
+// number the milestone had when the run recorded it, 0 if unknown, and finds it after a rename) through
 // t and records it in s: one task_observed event per issue in scope, in ascending issue number, then the
 // backlog_observed event that closes the read. last is the backlog as s has it so far: issues whose facts are still the
 // same are only named by the closing event, so that reading often does not swell the log. Nothing is appended when the
 // read fails. When the store fails part way, the task_observed events appended before the failure stay in s, but
 // backlog_observed is appended last, so the read is never closed: reducing the events leaves the backlog's scope as it
 // was.
-func Backlog(ctx context.Context, t core.Tracker, s core.Store, last *core.Backlog, repo, milestone string) error {
-	read, err := t.ReadBacklog(ctx, repo, milestone)
+func Backlog(ctx context.Context, t core.Tracker, s core.Store, last *core.Backlog, repo, milestone string, number int) error {
+	read, err := t.ReadBacklog(ctx, repo, milestone, number)
 	if err != nil {
 		return fmt.Errorf("%w of %s: %w", ErrUnreadable, repo, err)
 	}

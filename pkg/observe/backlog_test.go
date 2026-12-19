@@ -30,11 +30,11 @@ func TestBacklog(t *testing.T) {
 	}
 
 	tracker := core.NewMockTracker(t)
-	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "1").Return(read, nil)
+	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "1", 0).Return(read, nil)
 
 	s := store.NewMemory(fixedClock{})
 
-	require.NoError(t, Backlog(context.Background(), tracker, s, &core.Backlog{}, "o/r", "1"))
+	require.NoError(t, Backlog(context.Background(), tracker, s, &core.Backlog{}, "o/r", "1", 0))
 
 	events, err := s.ReadFrom(context.Background(), 0)
 	require.NoError(t, err)
@@ -76,10 +76,10 @@ func TestBacklog_Unchanged(t *testing.T) {
 	}
 
 	tracker := core.NewMockTracker(t)
-	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "").Return(core.BacklogRead{
+	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "", 0).Return(core.BacklogRead{
 		Tasks: []core.TaskObserved{same, {Number: 2, Title: "Two"}, {Number: 3, Title: "Three"}}, Backlog: closing(1, 2, 3),
 	}, nil).Once()
-	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "").Return(core.BacklogRead{
+	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "", 0).Return(core.BacklogRead{
 		Tasks: []core.TaskObserved{same, {Number: 2, Title: "Two", Body: "new"}, {Number: 4}}, Backlog: closing(1, 2, 4),
 	}, nil).Once()
 
@@ -103,10 +103,10 @@ func TestBacklog_Unchanged(t *testing.T) {
 		return types
 	}
 
-	require.NoError(t, Backlog(t.Context(), tracker, s, &state.Backlog, "o/r", ""))
+	require.NoError(t, Backlog(t.Context(), tracker, s, &state.Backlog, "o/r", "", 0))
 	assert.Len(t, replay(1), 4)
 
-	require.NoError(t, Backlog(t.Context(), tracker, s, &state.Backlog, "o/r", ""))
+	require.NoError(t, Backlog(t.Context(), tracker, s, &state.Backlog, "o/r", "", 0))
 	assert.Equal(t, []core.EventType{core.EventTaskObserved, core.EventTaskObserved, core.EventBacklogObserved}, replay(5))
 
 	assert.Equal(t, []int{1, 2, 4}, state.Backlog.Scope)
@@ -134,7 +134,7 @@ func TestBacklog_Errors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tracker := core.NewMockTracker(t)
-			tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "").Return(core.BacklogRead{
+			tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "", 0).Return(core.BacklogRead{
 				Tasks:   []core.TaskObserved{{Number: 1}},
 				Backlog: core.BacklogObserved{Repo: "o/r", Tasks: []int{1}},
 			}, tt.readErr)
@@ -148,7 +148,7 @@ func TestBacklog_Errors(t *testing.T) {
 
 			s := store.NewMemory(fixedClock{})
 
-			err := Backlog(ctx, tracker, s, &core.Backlog{}, "o/r", "")
+			err := Backlog(ctx, tracker, s, &core.Backlog{}, "o/r", "", 0)
 
 			require.ErrorContains(t, err, tt.wantErr)
 
@@ -183,14 +183,14 @@ func (s *failingStore) Append(ctx context.Context, typ core.EventType, payload j
 
 func TestBacklog_StoreFailsPartWay(t *testing.T) {
 	tracker := core.NewMockTracker(t)
-	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "").Return(core.BacklogRead{
+	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "", 0).Return(core.BacklogRead{
 		Tasks:   []core.TaskObserved{{Number: 1}, {Number: 2}},
 		Backlog: core.BacklogObserved{Repo: "o/r", Tasks: []int{1, 2}},
 	}, nil)
 
 	mem := store.NewMemory(fixedClock{})
 
-	err := Backlog(context.Background(), tracker, &failingStore{Store: mem, ok: 1}, &core.Backlog{}, "o/r", "")
+	err := Backlog(context.Background(), tracker, &failingStore{Store: mem, ok: 1}, &core.Backlog{}, "o/r", "", 0)
 
 	require.ErrorContains(t, err, "failed to record task_observed: disk full")
 

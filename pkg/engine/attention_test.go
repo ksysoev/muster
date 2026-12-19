@@ -54,7 +54,7 @@ type look struct {
 
 func (s *scene) Now() time.Time { return s.now }
 
-func (s *scene) ReadBacklog(context.Context, string, string) (core.BacklogRead, error) {
+func (s *scene) ReadBacklog(context.Context, string, string, int) (core.BacklogRead, error) {
 	tasks := []core.TaskObserved{{Number: 7, Title: "Seven"}}
 	if len(s.backlogs) > 0 {
 		tasks = s.backlogs[min(s.reads, len(s.backlogs)-1)]

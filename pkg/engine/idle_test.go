@@ -45,14 +45,14 @@ func (w *watched) opens(issue int, blockers ...int) {
 
 func (w *watched) Now() time.Time { return w.now }
 
-func (w *watched) ReadBacklog(ctx context.Context, repo, milestone string) (core.BacklogRead, error) {
+func (w *watched) ReadBacklog(ctx context.Context, repo, milestone string, number int) (core.BacklogRead, error) {
 	w.now = w.now.Add(5 * time.Minute)
 
 	if then := w.then[w.reads+1]; then != nil {
 		then()
 	}
 
-	read, err := w.world.ReadBacklog(ctx, repo, milestone)
+	read, err := w.world.ReadBacklog(ctx, repo, milestone, number)
 
 	for i := range read.Tasks {
 		if label := w.labels[read.Tasks[i].Number]; label != "" {

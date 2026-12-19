@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ksysoev/muster/pkg/core"
 	"github.com/ksysoev/muster/pkg/store"
 )
 
@@ -106,6 +107,7 @@ const fakeGHScript = `cd '%GITHUB%' || exit 1
 case "$1 $2" in
 "auth status") exit 0 ;;
 "api user") echo me ;;
+"api repos/o/repo") echo 42 ;;
 "api graphql")
   case "$*" in *isInMergeQueue*)
     n="$*"; n="${n##*number=}"; state=OPEN; queued=false; conclusion=SUCCESS
@@ -496,6 +498,38 @@ func TestRun_NothingReady(t *testing.T) {
 	require.NoError(t, w.muster(t.Context(), &out))
 	assert.True(t, strings.HasSuffix(out.messages(), "Run finished: nothing ready. Left: blocked #9 (by #7)\n"), out.messages())
 	assert.Len(t, w.starts(t), 2)
+}
+
+// A run whose repository was renamed is found by the ID it recorded and goes on in its directory, with no second log.
+func TestRun_FoundAfterRename(t *testing.T) {
+	w := newWorld(t)
+	w.write(t, "status: failed no network", w.bin, "result-7")
+	w.write(t, "status: failed no network", w.bin, "result-8")
+
+	require.NoError(t, w.muster(t.Context(), io.Discard))
+
+	// The run is where the names of its time put it, now not those of the repository.
+	dir := store.RunDir(w.home, "o/repo", "")
+	old := filepath.Join(w.home, "muster", "old-name-12345678")
+	require.NoError(t, os.Rename(dir, old))
+
+	events, err := store.Load(filepath.Join(old, store.LogFile))
+	require.NoError(t, err)
+
+	state, err := replay(events)
+	require.NoError(t, err)
+	assert.Equal(t, "42", state.Run.Config.RepoID)
+
+	var out output
+
+	require.NoError(t, w.muster(t.Context(), &out))
+	assert.Contains(t, out.String(), "Using the run directory "+old)
+	assert.NoDirExists(t, dir, "no second log is started")
+
+	events, err = store.Load(filepath.Join(old, store.LogFile))
+	require.NoError(t, err)
+	assert.True(t, slices.ContainsFunc(events, func(e core.Event) bool { return e.Type == core.EventRunResumed }),
+		"the log in the old directory is resumed")
 }
 
 // A run with --idle-exit goes on when its queue is empty, tells what changes and starts what comes up. After Ctrl-C it
