@@ -303,3 +303,15 @@ func TestStatus_RunStartedUnderNewNameFoundByOldName(t *testing.T) {
 	assert.Contains(t, out, dir)
 	assert.Contains(t, out, "status: stopped without finishing")
 }
+
+func TestCurrentMilestone(t *testing.T) {
+	s := &core.State{}
+	s.Run.Config.Milestone = "A"
+	assert.Equal(t, "A", currentMilestone(s))
+
+	s.Backlog.Observed, s.Backlog.Milestone = true, "B"
+	assert.Equal(t, "B", currentMilestone(s))
+
+	s.Run.Config.Milestone = ""
+	assert.Empty(t, currentMilestone(s))
+}

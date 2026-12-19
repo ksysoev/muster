@@ -77,9 +77,13 @@ func runStatus(ctx context.Context, w io.Writer, titler runLookup, configPath st
 		return err
 	}
 
-	loc, err := locateRun(ctx, titler, stateHome, key)
-	if err != nil {
-		return err
+	loc := runLocation{Dir: store.RunDir(stateHome, key.Repo, key.Milestone)}
+
+	// A milestone number that could not be looked up would fail the same way again.
+	if keyErr == nil {
+		if loc, err = locateRun(ctx, titler, stateHome, key); err != nil {
+			return err
+		}
 	}
 
 	view, err := readRun(loc.Dir, store.InUse)
