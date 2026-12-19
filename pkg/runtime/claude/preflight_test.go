@@ -248,3 +248,18 @@ func TestRuntime_CheckWorktreeHook(t *testing.T) {
 		})
 	}
 }
+func TestRuntime_CheckWorktreeHook_WarnsAboutBrokenFile(t *testing.T) {
+	var logs bytes.Buffer
+
+	prev := slog.Default()
+
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+
+	r, _ := newTestRuntime(t)
+	writeFile(t, "{oops", r.configDir, "settings.json")
+
+	require.NoError(t, r.CheckWorktreeHook())
+	assert.Contains(t, logs.String(), "level=WARN")
+	assert.Contains(t, logs.String(), "settings.json")
+}
