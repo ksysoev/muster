@@ -19,8 +19,9 @@ const loginWarning = 48 * time.Hour
 type billingSource interface {
 	// Auth returns how Claude Code is logged in.
 	Auth(ctx context.Context) (claude.Auth, error)
-	// APIKeySources names the places that give Claude Code an API key, without the key.
-	APIKeySources() []string
+	// MeteredSources names the places that make the workers bill metered usage instead of the subscription, given
+	// how Claude Code is logged in, without any secret.
+	MeteredSources(auth claude.Auth) []string
 }
 
 // billingCheck makes sure that the user knows who pays for the workers before any is started.
@@ -40,9 +41,8 @@ type billingCheck struct {
 // run prints the warnings. It returns an error when the workers have neither a valid login nor an API key, or when
 // they would bill an API key and the user does not agree.
 func (b *billingCheck) run(ctx context.Context) error {
-	keys := b.source.APIKeySources()
-
 	auth, err := b.source.Auth(ctx)
+	keys := b.source.MeteredSources(auth)
 
 	switch {
 	case ctx.Err() != nil:
@@ -62,7 +62,7 @@ func (b *billingCheck) run(ctx context.Context) error {
 	}
 
 	if len(keys) > 0 {
-		b.warn("the workers would bill an API key instead of your subscription: %s", strings.Join(keys, ", "))
+		b.warn("the workers would bill metered usage instead of your subscription: %s", strings.Join(keys, ", "))
 
 		if err := b.confirm(ctx); err != nil {
 			return err
@@ -88,7 +88,7 @@ func (b *billingCheck) confirm(ctx context.Context) error {
 	}
 
 	if b.in == nil {
-		return errors.New("a worker would bill an API key, and you cannot be asked as standard input is in use: pass --yes to accept that")
+		return errors.New("a worker would bill metered usage, and you cannot be asked as standard input is in use: pass --yes to accept that")
 	}
 
 	_, _ = fmt.Fprint(b.out, "Continue? [y/N] ")
@@ -109,7 +109,7 @@ func (b *billingCheck) confirm(ctx context.Context) error {
 		case "y", "yes":
 			return nil
 		default:
-			return errors.New("not started: the workers would bill an API key (pass --yes to accept that)")
+			return errors.New("not started: the workers would bill metered usage (pass --yes to accept that)")
 		}
 	}
 }

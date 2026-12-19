@@ -24,7 +24,7 @@ type fakeBilling struct {
 
 func (f *fakeBilling) Auth(context.Context) (claude.Auth, error) { return f.auth, f.err }
 
-func (f *fakeBilling) APIKeySources() []string { return f.keys }
+func (f *fakeBilling) MeteredSources(claude.Auth) []string { return f.keys }
 
 func TestBillingCheck(t *testing.T) {
 	now := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
@@ -48,7 +48,7 @@ func TestBillingCheck(t *testing.T) {
 		},
 		{
 			name: "key, yes", source: fakeBilling{auth: loggedIn, keys: key}, input: "y\n",
-			want: []string{"would bill an API key instead of your subscription: apiKeyHelper in /c/settings.json", "Continue? [y/N]"},
+			want: []string{"would bill metered usage instead of your subscription: apiKeyHelper in /c/settings.json", "Continue? [y/N]"},
 		},
 		{name: "key, YES without a newline", source: fakeBilling{auth: loggedIn, keys: key}, input: "YES"},
 		{name: "key, no", source: fakeBilling{auth: loggedIn, keys: key}, input: "n\n", wantErr: "--yes"},
@@ -56,7 +56,7 @@ func TestBillingCheck(t *testing.T) {
 		{name: "key, no terminal", source: fakeBilling{auth: loggedIn, keys: key}, wantErr: "--yes"},
 		{
 			name: "key, --yes", source: fakeBilling{auth: loggedIn, keys: key}, yes: true,
-			want: []string{"would bill an API key"}, not: []string{"Continue?"},
+			want: []string{"would bill metered usage"}, not: []string{"Continue?"},
 		},
 		{
 			name: "login expires soon", source: fakeBilling{auth: claude.Auth{LoggedIn: true, LoginExpiresAt: now.Add(48 * time.Hour)}},
@@ -67,16 +67,16 @@ func TestBillingCheck(t *testing.T) {
 			wantErr: "the Claude Code login expired at 2026-12-17T10:00:00Z: run `claude auth login`",
 		},
 		{
-			name: "login expired, with a key", yes: true, want: []string{"login expired at 2026-12-17T10:00:00Z", "would bill an API key"},
+			name: "login expired, with a key", yes: true, want: []string{"login expired at 2026-12-17T10:00:00Z", "would bill metered usage"},
 			source: fakeBilling{auth: claude.Auth{LoggedIn: true, LoginExpiresAt: now}, keys: key},
 		},
 		{
-			name: "login expires soon, with a key", yes: true, want: []string{"login expires at 2026-12-17T11:00:00Z", "would bill an API key"},
+			name: "login expires soon, with a key", yes: true, want: []string{"login expires at 2026-12-17T11:00:00Z", "would bill metered usage"},
 			source: fakeBilling{auth: claude.Auth{LoggedIn: true, LoginExpiresAt: now.Add(time.Hour)}, keys: key},
 		},
 		{name: "expiry not known", source: fakeBilling{auth: claude.Auth{LoggedIn: true}}, not: []string{"Warning"}},
 		{name: "logged out", wantErr: "run `claude auth login`"},
-		{name: "logged out with a key", source: fakeBilling{keys: key}, yes: true, want: []string{"would bill an API key"}},
+		{name: "logged out with a key", source: fakeBilling{keys: key}, yes: true, want: []string{"would bill metered usage"}},
 		{
 			name: "login not readable", source: fakeBilling{err: errors.New("odd output")},
 			want: []string{"Warning: cannot check the Claude Code login: odd output"},

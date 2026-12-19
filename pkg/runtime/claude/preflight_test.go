@@ -50,11 +50,17 @@ func TestRuntime_Auth(t *testing.T) {
 	}{
 		{
 			name: "logged in",
-			out:  `{"loggedIn":true,"authMethod":"claude.ai","loginExpiresAt":"2026-12-26T07:24:40.951Z","email":"x"}`,
+			out:  `{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","loginExpiresAt":"2026-12-26T07:24:40.951Z","email":"x"}`,
 			want: Auth{
 				LoggedIn:       true,
+				Method:         "claude.ai",
+				Provider:       "firstParty",
 				LoginExpiresAt: time.Date(2026, 12, 26, 7, 24, 40, 951_000_000, time.UTC),
 			},
+		},
+		{
+			name: "login kind", out: `{"loggedIn":true,"authMethod":"third_party","apiProvider":"bedrock"}`,
+			want: Auth{LoggedIn: true, Method: "third_party", Provider: "bedrock"},
 		},
 		{name: "logged in, expiry not known", out: `{"loggedIn":true,"loginExpiresAt":null}`, want: Auth{LoggedIn: true}},
 		{name: "logged out exits with an error", out: `{"loggedIn":false}`, runErr: runErr, want: Auth{}},
@@ -83,18 +89,33 @@ func TestRuntime_Auth(t *testing.T) {
 	}
 }
 
-func TestRuntime_APIKeySources(t *testing.T) {
+func TestRuntime_MeteredSources(t *testing.T) {
 	const helper, env = `{"apiKeyHelper":"get-secret"}`, `{"env":{"ANTHROPIC_API_KEY":"sk-secret","OTHER":1}}`
 
 	tests := []struct {
-		files map[string]string // relative to the test's directory
-		name  string
-		env   string
-		want  []string // %DIR% is the test's directory
+		files   map[string]string // relative to the test's directory
+		name    string
+		env     string
+		token   string
+		bedrock string
+		auth    Auth
+		want    []string // %DIR% is the test's directory
 	}{
 		{name: "none", files: map[string]string{"conf/settings.json": `{"env":{"X":"1"}}`}},
 		{name: "environment", env: "sk-secret", want: []string{"ANTHROPIC_API_KEY in the environment"}},
 		{name: "user helper", files: map[string]string{"conf/settings.json": helper}, want: []string{"apiKeyHelper in %DIR%/conf/settings.json"}},
+		{name: "auth token", token: "tok-secret", want: []string{"ANTHROPIC_AUTH_TOKEN in the environment"}},
+		{name: "bedrock switch", bedrock: "1", want: []string{"CLAUDE_CODE_USE_BEDROCK in the environment"}},
+		{name: "bedrock switch off", bedrock: "0"},
+		{
+			name:  "vertex and token in settings",
+			files: map[string]string{"conf/settings.json": `{"env":{"CLAUDE_CODE_USE_VERTEX":"1","ANTHROPIC_AUTH_TOKEN":"tok-secret","CLAUDE_CODE_USE_BEDROCK":"false"}}`},
+			want:  []string{"env.ANTHROPIC_AUTH_TOKEN in %DIR%/conf/settings.json", "env.CLAUDE_CODE_USE_VERTEX in %DIR%/conf/settings.json"},
+		},
+		{name: "metered login", auth: Auth{Method: "api_key"}, want: []string{"the login (authMethod api_key)"}},
+		{name: "console helper login", auth: Auth{Method: "api_key_helper"}, want: []string{"the login (authMethod api_key_helper)"}},
+		{name: "other provider", auth: Auth{Method: "claude.ai", Provider: "vertex"}, want: []string{"the login (apiProvider vertex)"}},
+		{name: "subscription logins", auth: Auth{Method: "oauth_token", Provider: "firstParty"}},
 		{
 			name: "every file",
 			files: map[string]string{
@@ -119,6 +140,9 @@ func TestRuntime_APIKeySources(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			t.Setenv("ANTHROPIC_API_KEY", tt.env)
+			t.Setenv("ANTHROPIC_AUTH_TOKEN", tt.token)
+			t.Setenv("CLAUDE_CODE_USE_BEDROCK", tt.bedrock)
+			t.Setenv("CLAUDE_CODE_USE_VERTEX", "")
 
 			for name, data := range tt.files {
 				writeFile(t, data, dir, filepath.FromSlash(name))
@@ -132,7 +156,7 @@ func TestRuntime_APIKeySources(t *testing.T) {
 				want = append(want, replaceDir(w, dir))
 			}
 
-			got := r.APIKeySources()
+			got := r.MeteredSources(tt.auth)
 
 			assert.Equal(t, want, got)
 
@@ -143,8 +167,11 @@ func TestRuntime_APIKeySources(t *testing.T) {
 	}
 }
 
-func TestRuntime_APIKeySources_WarnsAboutBrokenFile(t *testing.T) {
+func TestRuntime_MeteredSources_WarnsAboutBrokenFile(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "")
+	t.Setenv("CLAUDE_CODE_USE_BEDROCK", "")
+	t.Setenv("CLAUDE_CODE_USE_VERTEX", "")
 
 	var logs bytes.Buffer
 
@@ -156,7 +183,7 @@ func TestRuntime_APIKeySources_WarnsAboutBrokenFile(t *testing.T) {
 	r, _ := newTestRuntime(t)
 	writeFile(t, "{oops", r.configDir, "settings.json")
 
-	assert.Empty(t, r.APIKeySources())
+	assert.Empty(t, r.MeteredSources(Auth{}))
 	assert.Contains(t, logs.String(), "level=WARN")
 	assert.Contains(t, logs.String(), "settings.json")
 }
