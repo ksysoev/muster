@@ -72,7 +72,17 @@ const rateLimitTimeout = 15 * time.Second
 // may inherit the pipes and keep them open.
 const pipeDelay = 5 * time.Second
 
-// ExecRunner runs the gh executable. No call takes longer than a minute. The zero value runs "gh" from PATH.
+// withCallTimeout returns ctx limited to callTimeout when it has no deadline. A deadline that the caller set, such as
+// that of a merge, is kept as it is, however far away it is.
+func withCallTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok {
+		return context.WithCancel(ctx)
+	}
+
+	return context.WithTimeout(ctx, callTimeout)
+}
+
+// ExecRunner runs the gh executable. A call takes no longer than a minute unless the caller sets a deadline. The zero value runs "gh" from PATH.
 type ExecRunner struct {
 	// Path is the gh executable to run, "gh" when empty.
 	Path string
@@ -152,7 +162,7 @@ func (r ExecRunner) run(ctx context.Context, args ...string) ([]byte, error) {
 		path = "gh"
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := withCallTimeout(ctx)
 	defer cancel()
 
 	var stderr bytes.Buffer
