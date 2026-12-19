@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
+	"sync"
 	"time"
 
 	"github.com/ksysoev/muster/pkg/core"
@@ -58,6 +60,8 @@ type Config struct {
 	// OnBatch, when set, is called after each look and the commands that followed from it, when that recorded events, with
 	// the state after them. It is not called for the events of earlier processes.
 	OnBatch func(*core.State)
+	// inline makes the calls that run beside the loop run in it instead, so that tests see one order of events.
+	inline bool
 	// PollInterval is the time between two looks at the workers, DefaultPollInterval when zero. The other intervals are
 	// checked as often, so shorter ones have no effect. A call that failed is made again after PollInterval, and after
 	// twice as long each time it fails again, up to core.MaxRetryDelay.
@@ -86,13 +90,23 @@ type Engine struct {
 	pending []core.Command
 	// ended holds the issues whose worker the last look found ended.
 	ended map[int]bool
-	cfg   Config
-	state core.State
+	// jobCtx is the context of the calls that run beside the loop, canceled when work returns. It is nil outside work.
+	jobCtx context.Context //nolint:containedctx // it is the lifetime of the jobs, not a request's
+	// cancelJobs cancels jobCtx.
+	cancelJobs context.CancelFunc
+	// done delivers the jobs that ended to the loop, which records what they found.
+	done chan jobDone
+	// inflight holds the ids of the jobs that have not been settled yet.
+	inflight map[string]bool
+	cfg      Config
+	state    core.State
 	// seq is the sequence number of the last event in state.
 	seq uint64
 	// firstPullRequest is the issue the next look at the pull requests begins with: the first one that the last look had
 	// no time for, or 0.
 	firstPullRequest int
+	// jobs counts the goroutines of the jobs.
+	jobs sync.WaitGroup
 	// backlogFailures is the number of reads of the backlog that failed in a row.
 	backlogFailures int
 	// workersUnread is true while some workers cannot be read although their sessions can be listed, so that it is
@@ -136,7 +150,7 @@ func New(cfg Config) *Engine { //nolint:gocritic // hugeParam: called once per r
 		cfg.Clock = systemClock{}
 	}
 
-	return &Engine{cfg: cfg}
+	return &Engine{cfg: cfg, done: make(chan jobDone), inflight: make(map[string]bool)}
 }
 
 // Run starts the run, or resumes it when the log has one, and works through the queue until core finds that nothing can
@@ -201,13 +215,17 @@ func (e *Engine) replay(ctx context.Context) error {
 // result is not held up by GitHub, and the backlog last, as the other two may have changed it. The commands that follow
 // from one look are executed before the next one, so nothing is started on what an earlier look saw.
 func (e *Engine) work(ctx context.Context) error {
+	e.jobCtx = e.startJobs(ctx)
+
+	defer e.stopJobs()
+
 	// What an earlier process left undone is settled first.
 	if err := e.execute(ctx); err != nil {
 		return err
 	}
 
 	looks := []func(context.Context) error{
-		e.observeAgents, e.takeAnswers, e.observePullRequests, e.observeIdle, e.observeBacklog,
+		e.collect, e.observeAgents, e.takeAnswers, e.observePullRequests, e.observeIdle, e.observeBacklog,
 	}
 
 	for {
@@ -220,25 +238,30 @@ func (e *Engine) work(ctx context.Context) error {
 				return err
 			}
 
-			// Before the commands, as one of them may finish the run.
-			if e.looked {
-				if err := e.attend(ctx, 0); err != nil {
-					return err
-				}
-			}
-
-			err := e.execute(ctx)
-			e.batch()
-
-			if err != nil || e.state.Run.Finished {
+			if err := e.follow(ctx); err != nil || e.state.Run.Finished {
 				return err
 			}
 		}
 
-		if err := e.wait(ctx); err != nil {
+		if err := e.wait(ctx); err != nil || e.state.Run.Finished {
 			return err
 		}
 	}
+}
+
+// follow does what a look led to: it records what needs the user, executes the commands and tells OnBatch.
+func (e *Engine) follow(ctx context.Context) error {
+	// Before the commands, as one of them may finish the run.
+	if e.looked {
+		if err := e.attend(ctx, 0); err != nil {
+			return err
+		}
+	}
+
+	err := e.execute(ctx)
+	e.batch()
+
+	return err
 }
 
 // batch tells OnBatch that events were recorded since it was told last.
@@ -413,27 +436,45 @@ func (e *Engine) findWorker(ctx context.Context, cmd *core.Command) error {
 }
 
 // lookForWorker does the work of findWorker. The look is a call of core.CallAgents, so it is not made while that call
-// is to be made again later, and how it went is recorded as how that call went.
+// is to be made again later, and how it went is recorded as how that call went. It is made beside the loop, as it may
+// take until 2 minutes after the start.
 func (e *Engine) lookForWorker(ctx context.Context, p *core.FindWorker) error {
 	started := e.cfg.Clock.Now()
 	if !e.due(core.CallAgents, started) {
 		return nil
 	}
 
-	failed, err := e.find(ctx, p)
-	if err != nil {
-		return err
-	}
+	return e.spawnFind(ctx, p, started)
+}
 
-	if err := e.settleAgents(ctx, started, failed, true); err != nil {
-		return err
-	}
+// spawnFind looks for the session of the worker that p is about beside the loop, unless a look is under way. When it
+// ends, the session is recorded, or that there is none, and how the look went is recorded as how the calls of
+// core.CallAgents that began at the time started went.
+func (e *Engine) spawnFind(ctx context.Context, p *core.FindWorker, started time.Time) error {
+	return e.spawn(ctx, "find_worker/"+strconv.Itoa(p.Issue), func(jobCtx context.Context) func(context.Context) error {
+		ref, ok, failed := e.cfg.Runtime.FindWorker(jobCtx, *p)
 
-	if failed != nil {
-		return e.leaveStarting(ctx, p.Issue, unknownStart(p.Issue, failed))
-	}
+		return func(ctx context.Context) error {
+			if failed == nil {
+				if err := e.found(ctx, p, ref, ok); err != nil {
+					return err
+				}
+			}
 
-	return nil
+			// While the list works for the active workers, a look that fails is not a failure of the call.
+			if failed == nil || len(e.activeWorkers()) == 0 {
+				if err := e.settleAgents(ctx, started, failed, true); err != nil {
+					return err
+				}
+			}
+
+			if failed != nil {
+				return e.leaveStarting(ctx, p.Issue, unknownStart(p.Issue, failed))
+			}
+
+			return nil
+		}
+	})
 }
 
 // unknownStart returns the error that it is not known whether the worker for issue was started, as err says.
@@ -441,21 +482,16 @@ func unknownStart(issue int, err error) error {
 	return fmt.Errorf("failed to find out whether the worker for issue #%d was started: %w", issue, err)
 }
 
-// find looks for the session of the worker that p is about and records whether there is one. It returns failed, the
-// runtime's error, and has recorded nothing, when that cannot be told, and err when what it found cannot be recorded.
-func (e *Engine) find(ctx context.Context, p *core.FindWorker) (failed, err error) {
-	ref, ok, failed := e.cfg.Runtime.FindWorker(ctx, *p)
-	if failed != nil {
-		return failed, nil
-	}
-
+// found records the outcome of a look for the session of the worker that p is about: the session ref when ok, else
+// that there is none.
+func (e *Engine) found(ctx context.Context, p *core.FindWorker, ref core.WorkerRef, ok bool) error {
 	e.startUnknown = false
 
 	if ok {
-		return nil, e.recordStarted(ctx, p.Issue, ref)
+		return e.recordStarted(ctx, p.Issue, ref)
 	}
 
-	return nil, e.record(ctx, core.EventWorkerStartFailed, core.WorkerStartFailed{
+	return e.record(ctx, core.EventWorkerStartFailed, core.WorkerStartFailed{
 		Issue: p.Issue, Kind: core.StartFailedNoSession, Reason: "the start was cut short and left no session",
 	})
 }
@@ -566,26 +602,31 @@ func (e *Engine) deleteBranch(ctx context.Context, cmd *core.Command) error {
 	return e.record(ctx, core.EventBranchDeleted, core.BranchDeleted{Issue: p.Issue})
 }
 
-// keepNotes keeps the notes of a worker and records what became of them. When ctx is canceled before they are
-// kept nothing is recorded, and the next run starts the cleanup again.
+// keepNotes keeps the notes of a worker and records what became of them. It does not hold up the loop: the notes are
+// kept beside it, and what became of them is recorded when that ends. When ctx is canceled before they are kept nothing
+// is recorded, and the next run starts the cleanup again.
 func (e *Engine) keepNotes(ctx context.Context, cmd *core.Command) error {
 	var p core.KeepNotes
 	if err := decode(cmd, &p); err != nil {
 		return err
 	}
 
-	kept, err := e.cfg.Runtime.KeepNotes(ctx, p)
+	return e.spawn(ctx, cmd.ID, func(jobCtx context.Context) func(context.Context) error {
+		kept, err := e.cfg.Runtime.KeepNotes(jobCtx, p)
 
-	switch {
-	case err != nil && ctx.Err() != nil:
-		return ctx.Err()
-	case err != nil:
-		kept = core.NotesKept{Outcome: core.NotesFailed, Reason: err.Error()}
-	}
+		return func(ctx context.Context) error {
+			switch {
+			case err != nil && ctx.Err() != nil:
+				return ctx.Err()
+			case err != nil:
+				kept = core.NotesKept{Outcome: core.NotesFailed, Reason: err.Error()}
+			}
 
-	kept.Issue, kept.ID = p.Issue, p.ID
+			kept.Issue, kept.ID = p.Issue, p.ID
 
-	return e.record(ctx, core.EventNotesKept, kept)
+			return e.record(ctx, core.EventNotesKept, kept)
+		}
+	})
 }
 
 // removeWorker removes a worker and records how that went. Once begun, canceling ctx does not stop it.
@@ -956,8 +997,7 @@ func (e *Engine) observeAgents(ctx context.Context) error {
 		return e.probeAgents(ctx, started)
 	}
 
-	issue, found, read, err := e.observeStarts(ctx)
-	if err != nil {
+	if err := e.observeStarts(ctx, started); err != nil {
 		return err
 	}
 
@@ -966,12 +1006,8 @@ func (e *Engine) observeAgents(ctx context.Context) error {
 		return err
 	}
 
-	// Only the list of sessions is the call. A worker whose notes cannot be read does not make it fail, and neither does a
-	// start look that failed when the list was read for the active workers.
+	// Only the list of sessions is the call. A worker whose notes cannot be read does not make it fail.
 	failed := listFailure(unread)
-	if failed == nil && !looked {
-		failed = found
-	}
 
 	others := unread != nil && failed == nil
 	if others && !e.workersUnread {
@@ -980,15 +1016,7 @@ func (e *Engine) observeAgents(ctx context.Context) error {
 
 	e.workersUnread = others
 
-	if err := e.settleAgents(ctx, started, failed, read || looked); err != nil {
-		return err
-	}
-
-	if found != nil {
-		return e.leaveStarting(ctx, issue, unknownStart(issue, found))
-	}
-
-	return nil
+	return e.settleAgents(ctx, started, failed, looked)
 }
 
 // watchesAgents reports whether a worker is active, also one whose start is not settled, so that claude agents is called.
@@ -1037,10 +1065,9 @@ func (e *Engine) observeResults(ctx context.Context) error {
 	return nil
 }
 
-// observeStarts looks for the sessions of workers whose start is not settled, until a look fails. It returns failed, the
-// runtime's error, with the issue it was about, and read, whether a look was made; err when what was found cannot be
-// recorded.
-func (e *Engine) observeStarts(ctx context.Context) (issue int, failed error, read bool, err error) {
+// observeStarts starts a look, beside the loop, for the session of every worker whose start is not settled, unless one is
+// under way. What a look finds is recorded when it ends.
+func (e *Engine) observeStarts(ctx context.Context, started time.Time) error {
 	for _, n := range slices.Sorted(maps.Keys(e.state.Workers)) {
 		w := e.state.Workers[n]
 		if w.Phase != core.PhaseStarting {
@@ -1049,14 +1076,12 @@ func (e *Engine) observeStarts(ctx context.Context) (issue int, failed error, re
 
 		p := core.FindWorker{Issue: n, Name: w.Name, Worktree: w.Worktree, RequestedAt: w.RequestedAt}
 
-		read = true
-
-		if failed, err = e.find(ctx, &p); failed != nil || err != nil {
-			return n, failed, read, err
+		if err := e.spawnFind(ctx, &p, started); err != nil {
+			return err
 		}
 	}
 
-	return 0, nil, read, nil
+	return nil
 }
 
 // observeWorkers looks at the active workers once and records what changed. Workers that cannot be read are left as

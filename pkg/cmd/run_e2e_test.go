@@ -358,8 +358,8 @@ func TestRun_EndToEnd(t *testing.T) {
 	assert.Contains(t, second.messages(), "#7 already has session repo-7 (aaaa0007)")
 
 	kept := filepath.Join(w.gitDir(t), "implement-issue", "7")
-	assert.Contains(t, second.messages(), "#7 → https://github.com/o/repo/pull/40 (ci=green)\n"+
-		"#7: notes kept in "+kept+"\n#7: worker aaaa0007 removed\n")
+	assert.Contains(t, second.messages(), "#7 → https://github.com/o/repo/pull/40 (ci=green)\n")
+	assert.Contains(t, second.messages(), "#7: notes kept in "+kept+"\n#7: worker aaaa0007 removed\n")
 	assert.Contains(t, second.messages(), "#8 stopped: needs a decision — claude attach aaaa0008\n")
 	assert.Equal(t, 1, strings.Count(second.messages(), "Waiting for you"), second.messages())
 	assert.True(t, strings.HasSuffix(second.messages(), "#7: pull request is merged\nRun finished: done\n"), second.messages())
@@ -446,8 +446,9 @@ func TestRun_Merges(t *testing.T) {
 	kept := filepath.Join(w.gitDir(t), "implement-issue")
 	assert.Contains(t, out.messages(), "#7: pull request failed its checks: tests — muster sends it back to its worker\n"+
 		"#7: pull request sent back to worker aaaa0007: red, attempt 1/2 (https://github.com/o/repo/pull/40)\n")
-	assert.Contains(t, out.messages(), "#7: pull request passed, merging it\n#7 merged → unblocks #9\n"+
-		"#7: notes kept in "+filepath.Join(kept, "7")+"\n#7: worker aaaa0007 removed\n")
+	assert.Contains(t, out.messages(), "#7: pull request passed, merging it\n#7 merged → unblocks #9\n")
+	// The notes are kept beside the loop, so what else happens meanwhile is printed in between.
+	assert.Contains(t, out.messages(), "#7: notes kept in "+filepath.Join(kept, "7")+"\n#7: worker aaaa0007 removed\n")
 
 	// The worker got the message, with the details in its notes, and its first result was set aside.
 	sent, err := os.ReadFile(filepath.Join(w.bin, "messages-7"))
@@ -707,7 +708,8 @@ func TestRun_CleanupFails(t *testing.T) {
 			w.write(t, "1", w.github, "merge-in")
 			require.NoError(t, w.muster(t.Context(), &again))
 			assert.Contains(t, again.messages(), "#7: worker aaaa0007 removed\n")
-			assert.Contains(t, again.messages(), "#7: pull request is merged\nRun finished: done\n")
+			assert.Contains(t, again.messages(), "#7: pull request is merged\n")
+			assert.True(t, strings.HasSuffix(again.messages(), "Run finished: done\n"), again.messages())
 			assert.NoDirExists(t, worktree)
 			assert.FileExists(t, filepath.Join(w.gitDir(t), "implement-issue", "7", "result.md"))
 		})

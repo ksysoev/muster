@@ -135,7 +135,7 @@ var merged = append(slices.Clone(cleaned), core.EventPullRequestObserved)
 func (f *fixture) run(ctx context.Context) error {
 	return New(Config{
 		Store: f.store, Tracker: f.tracker, Forge: f.forge, Runtime: f.runtime, PollInterval: time.Millisecond, PullRequestInterval: time.Nanosecond,
-		Clock: &tickingClock{},
+		Clock: &tickingClock{}, inline: true,
 		OnEvent: func(e core.Event, s *core.State) {
 			f.events = append(f.events, e)
 			f.state = *s
@@ -375,7 +375,7 @@ func TestEngine_Run_ReadsMilestoneByRecordedNumber(t *testing.T) {
 
 	err := New(Config{
 		Store: f.store, Tracker: f.tracker, Forge: f.forge, Runtime: f.runtime, PollInterval: time.Millisecond,
-		PullRequestInterval: time.Nanosecond, Clock: &tickingClock{},
+		PullRequestInterval: time.Nanosecond, Clock: &tickingClock{}, inline: true,
 	}).Run(t.Context(), cfg)
 
 	require.NoError(t, err)
