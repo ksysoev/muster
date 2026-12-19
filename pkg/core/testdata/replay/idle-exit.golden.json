@@ -66,6 +66,7 @@
         },
         "id": "aaaa0001",
         "name": "r-1",
+        "title": "Issue 1",
         "worktree": "issue-1",
         "phase": "finished",
         "issue": 1
@@ -73,6 +74,15 @@
     },
     "seen": {
       "1": "ready"
+    },
+    "added": [
+      1
+    ],
+    "watch": {
+      "started": [
+        1
+      ],
+      "total": 2160000000000
     },
     "idle": {
       "started_at": "2026-12-17T10:20:00Z",

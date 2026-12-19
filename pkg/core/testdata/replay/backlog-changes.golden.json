@@ -46,6 +46,7 @@
         },
         "id": "aaaa0001",
         "name": "r-1",
+        "title": "Issue 1",
         "worktree": "issue-1",
         "phase": "finished",
         "issue": 1
@@ -55,6 +56,9 @@
       "2": "ready",
       "4": "ready"
     },
+    "added": [
+      4
+    ],
     "backlog": {
       "observed_at": "2026-12-17T10:07:00Z",
       "tasks": {

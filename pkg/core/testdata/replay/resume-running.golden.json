@@ -26,6 +26,7 @@
         "since": "2026-12-17T10:07:00Z",
         "id": "aaaa0007",
         "name": "muster-7",
+        "title": "Issue 7",
         "worktree": "issue-7",
         "phase": "working",
         "issue": 7

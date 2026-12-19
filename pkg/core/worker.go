@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 )
 
@@ -134,6 +135,10 @@ type WorkerObserved struct {
 	Ask string `json:"ask,omitempty"`
 	// Why says what a worker that waits for a permission is doing, from its notes. It may be empty.
 	Why string `json:"why,omitempty"`
+	// Step is where the worker is in its work, as its notes tell, such as "reviewing (round 2)". It may be empty.
+	Step string `json:"step,omitempty"`
+	// ActiveAt is when the worker last did something, as its transcript and notes tell, zero when unknown.
+	ActiveAt time.Time `json:"active_at,omitzero"`
 	// State is the worker's state.
 	State WorkerState `json:"state"`
 	// BlockedOn is set if and only if State is WorkerBlocked.
@@ -173,6 +178,9 @@ type Worker struct {
 	MergedAt time.Time `json:"merged_at,omitzero"`
 	// Since is when the worker was seen to be as it is now, zero until it was observed.
 	Since time.Time `json:"since,omitzero"`
+	// ActiveAt is when the worker was last seen to do something, as of the last event that said so. It is zero when
+	// unknown.
+	ActiveAt time.Time `json:"active_at,omitzero"`
 	// Gate is what the merge gate said about the reported pull request last. It is forgotten when the run is resumed.
 	Gate Verdict `json:"gate,omitzero"`
 	// Result is the reported result, or nil.
@@ -186,6 +194,14 @@ type Worker struct {
 	ID string `json:"id,omitempty"`
 	// Name is the name of the worker's session.
 	Name string `json:"name"`
+	// Title is the title of the worker's issue when the worker was asked for, empty when it was not known.
+	Title string `json:"title,omitempty"`
+	// Step is where the worker is in its work, as its notes told when it was last observed. It may be empty.
+	Step string `json:"step,omitempty"`
+	// NotesDir is where the notes of the worker were kept, empty before or when there are none.
+	NotesDir string `json:"notes_dir,omitempty"`
+	// NotesFailed is the reason the notes of the worker could not be kept, empty when they could.
+	NotesFailed string `json:"notes_failed,omitempty"`
 	// Worktree is the name of the worker's git worktree, not its path.
 	Worktree string `json:"worktree"`
 	// Phase is where the worker is in its life.
@@ -246,6 +262,20 @@ func (w *Worker) Changed(o *WorkerObserved) bool {
 	}
 
 	return w.asksAnew(o)
+}
+
+// ProgressEvery is how far the time of the last activity of a worker must move to be worth an event of its own.
+const ProgressEvery = 5 * time.Minute
+
+// Progressed reports whether o, which says nothing else that is new, tells where the worker is or that it did something
+// since the last event. The time of the activity is recorded only when it moved by ProgressEvery, so that a worker that
+// works does not fill the log.
+func (w *Worker) Progressed(o *WorkerObserved) bool {
+	if o.State == WorkerEnded || (o.Step == "" && o.ActiveAt.IsZero()) {
+		return false
+	}
+
+	return o.Step != w.Step || o.ActiveAt.Sub(w.ActiveAt) >= ProgressEvery
 }
 
 // asksAnew reports whether o, which is blocked on the same kind of thing as w, asks something else than w. A time or a
@@ -313,8 +343,13 @@ func applyWorkerStarting(s *State, e *Event) error {
 		return invalidEvent(e, fmt.Sprintf("issue #%d already has a worker", p.Issue))
 	}
 
+	if WaitsForWork(s) {
+		s.Watch.Started = append(slices.Clone(s.Watch.Started), p.Issue)
+	}
+
 	s.setWorker(&Worker{
 		Issue: p.Issue, Name: p.Name, Worktree: p.Worktree, Phase: PhaseStarting, RequestedAt: e.Time,
+		Title: s.Backlog.Tasks[p.Issue].Title,
 	})
 
 	return nil
@@ -341,7 +376,7 @@ func applyWorkerStarted(s *State, e *Event) error {
 	w.Phase = PhaseStarted
 	w.StartedAt = e.Time
 	s.setWorker(&w)
-	s.Idle = nil
+	s.stopWatching(e.Time)
 
 	return nil
 }
@@ -393,6 +428,15 @@ func applyWorkerObserved(s *State, e *Event) error {
 		return invalidEvent(e, reason)
 	}
 
+	// An observation that only tells how far the worker is leaves everything else as it was, the time it was seen so
+	// as well: an idle worker is not new for it.
+	if (p.Step != "" || !p.ActiveAt.IsZero()) && !w.Changed(&p) {
+		w.Step, w.ActiveAt = p.Step, p.ActiveAt
+		s.setWorker(&w)
+
+		return nil
+	}
+
 	if p.BlockedOn != BlockedOnQuestion || !p.AskedAt.Equal(w.AskedAt) || p.Ask != w.Ask {
 		w.NotSent = ""
 	}
@@ -409,6 +453,7 @@ func applyWorkerObserved(s *State, e *Event) error {
 	w.Ask, w.Why = p.Ask, p.Why
 	w.EndState = p.EndState
 	w.Since = e.Time
+	w.Step, w.ActiveAt = p.Step, p.ActiveAt
 	w.endFix(&s.Run.Config)
 
 	// The answer is kept while the worker goes on, so that the same question cannot be answered again if it comes back.

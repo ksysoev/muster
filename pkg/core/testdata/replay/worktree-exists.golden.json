@@ -40,6 +40,7 @@
       "7": {
         "requested_at": "2026-12-17T10:05:00Z",
         "name": "muster-7",
+        "title": "Issue 7",
         "worktree": "issue-7",
         "phase": "start_failed",
         "start_failure": "worktree_exists",

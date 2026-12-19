@@ -48,6 +48,8 @@ type fixture struct {
 	runtime *core.MockRuntime
 	forge   *core.MockForge
 	events  []core.Event
+	// batches holds the state after each batch of events that OnBatch was told of.
+	batches []core.State
 	state   core.State
 }
 
@@ -138,6 +140,7 @@ func (f *fixture) run(ctx context.Context) error {
 			f.events = append(f.events, e)
 			f.state = *s
 		},
+		OnBatch: func(s *core.State) { f.batches = append(f.batches, *s) },
 	}).Run(ctx, testConfig())
 }
 
@@ -180,6 +183,11 @@ func state(s core.WorkerState) core.Observation {
 	return core.Observation{Observed: core.WorkerObserved{Issue: 7, ID: testID, State: s}}
 }
 
+// progress is issue 7's worker working at the step step, which it last did something at at.
+func progress(step string, at time.Time) core.Observation {
+	return core.Observation{Observed: core.WorkerObserved{Issue: 7, ID: testID, State: core.WorkerWorking, Step: step, ActiveAt: at}}
+}
+
 func finished(issue int, status core.ResultStatus) core.Observation {
 	return core.Observation{Finished: &core.WorkerFinished{Issue: issue, ID: testID, Status: status, PRURL: "https://x/1", Reason: "why"}}
 }
@@ -209,6 +217,24 @@ func TestEngine_Run_OneWorker(t *testing.T) {
 				f.cleansUp(7)
 			},
 			want:   append([]core.EventType{core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerObserved, core.EventWorkerFinished}, merged...),
+			reason: core.ReasonDone, phase: core.PhaseFinished,
+		},
+		{
+			name: "progress is recorded when it is news",
+			setup: func(f *fixture) {
+				f.backlog(7)
+				f.starts(7, ref, nil)
+				f.observes(7, nil, progress("planning", startTime))
+				f.observes(7, nil, progress("planning", startTime.Add(time.Minute))) // the same step, a little later
+				f.observes(7, nil, progress("planning", startTime.Add(core.ProgressEvery)))
+				f.observes(7, nil, progress("implementing", startTime.Add(core.ProgressEvery)))
+				f.observes(7, nil, finished(7, core.ResultStopped))
+				f.backlog(7)
+			},
+			want: []core.EventType{
+				core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerObserved, core.EventWorkerObserved,
+				core.EventWorkerObserved, core.EventWorkerFinished,
+			},
 			reason: core.ReasonDone, phase: core.PhaseFinished,
 		},
 		{
@@ -833,4 +859,28 @@ func TestEngine_Run_InterruptedCleanup(t *testing.T) {
 			assert.Equal(t, core.CleanupDone, f.replayed(t).Workers[7].Cleanup)
 		})
 	}
+}
+
+// OnBatch is told of every look that recorded events, with the state after them, and not of one that recorded none.
+func TestEngine_Run_Batches(t *testing.T) {
+	f := newFixture(t, store.NewMemory(&tickingClock{}))
+	f.backlog(7)
+	f.starts(7, core.WorkerRef{ID: testID}, nil)
+	f.observes(7, nil, state(core.WorkerWorking))
+	f.observes(7, nil, state(core.WorkerWorking)) // nothing new, so no batch
+	f.observes(7, nil, finished(7, core.ResultStopped))
+	f.backlog(7)
+
+	require.NoError(t, f.run(t.Context()))
+	require.NotEmpty(t, f.batches)
+
+	phases := map[core.WorkerPhase]bool{}
+
+	for i := range f.batches {
+		phases[f.batches[i].Workers[7].Phase] = true
+	}
+
+	assert.True(t, phases[core.PhaseWorking], "the batch with the observation")
+	assert.True(t, phases[core.PhaseFinished], "the batch with the result")
+	assert.True(t, f.state.Run.Finished)
 }

@@ -198,8 +198,10 @@ func applyNotesKept(s *State, e *Event) error {
 	switch p.Outcome {
 	case NotesAlreadyKept, NotesCopied, NotesNone:
 		w.Cleanup = CleanupRemove
+		w.NotesDir, w.NotesFailed = p.Dir, ""
 	case NotesFailed:
 		w.Cleanup = CleanupFailed
+		w.NotesFailed = p.Reason
 	default:
 		return invalidEvent(e, fmt.Sprintf("unknown outcome %q", p.Outcome))
 	}

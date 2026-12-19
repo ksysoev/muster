@@ -118,6 +118,7 @@
         },
         "id": "aaaa0007",
         "name": "muster-7",
+        "title": "Issue 7",
         "worktree": "issue-7",
         "phase": "finished",
         "pull_request": "merged",
@@ -132,6 +133,7 @@
       "8": {
         "requested_at": "2026-12-17T10:32:00Z",
         "name": "muster-8",
+        "title": "Issue 8",
         "worktree": "issue-8",
         "phase": "starting",
         "issue": 8

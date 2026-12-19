@@ -10,6 +10,11 @@ type State struct {
 	// Seen holds the status of every issue in scope as the user last heard of it, by issue number: what the next read of the
 	// backlog is compared with. It is nil until the run has read the backlog, and outlives a pause of the run.
 	Seen map[int]Status `json:"seen,omitzero"`
+	// Added holds the numbers of the issues that appeared in the backlog after the run's first read of it, in the order they
+	// were told of, gone ones included.
+	Added []int `json:"added,omitempty"`
+	// Watch is what the waits for new work of the run came to so far.
+	Watch Watch `json:"watch,omitzero"`
 	// Idle is the wait for new work, or nil when the run does not wait. A finished run keeps it.
 	Idle *Idle `json:"idle,omitempty"`
 	// Degraded holds the calls of providers that fail, by call name (one of the Call constants), until they work again.
@@ -20,6 +25,15 @@ type State struct {
 	Backlog Backlog `json:"backlog"`
 	// Run is the lifecycle of the run.
 	Run Run `json:"run"`
+}
+
+// Watch is what the waits for new work of a run came to, kept after each of them is over.
+type Watch struct {
+	// Started holds the numbers of the issues whose workers were asked for while the run waited for new work, in order.
+	Started []int `json:"started,omitempty"`
+	// Total is how long the run waited for new work in the waits that are over, a wait that was cut short by a resumed
+	// run not counted.
+	Total time.Duration `json:"total,omitempty"`
 }
 
 // Backlog is the backlog of a repository as last observed. The zero Backlog has not been observed yet.

@@ -88,6 +88,8 @@ func applyIdleExpired(s *State, e *Event) error {
 		return invalidEvent(e, "the run does not wait for new work")
 	}
 
+	s.Watch.Total += e.Time.Sub(s.Idle.StartedAt)
+
 	idle := *s.Idle
 	idle.Expired = true
 	s.Idle = &idle
@@ -104,4 +106,30 @@ func keepsWait(s *State, cfg *RunConfig) bool {
 	}
 
 	return !s.Run.Finished || s.Run.FinishReason == ReasonInterrupted || s.Run.FinishReason == ReasonError
+}
+
+// stopWatching ends the wait for new work, if there is one that has not run out, at the time at, which is the zero time
+// when nobody knows how long it lasted.
+func (s *State) stopWatching(at time.Time) {
+	if WaitsForWork(s) && !at.IsZero() {
+		s.Watch.Total += at.Sub(s.Idle.StartedAt)
+	}
+
+	s.Idle = nil
+}
+
+// Watched returns how long the run waited for new work, counting a wait that is not over until the run's end or now.
+func Watched(s *State, now time.Time) time.Duration {
+	total := s.Watch.Total
+
+	if WaitsForWork(s) {
+		end := now
+		if s.Run.Finished {
+			end = s.Run.FinishedAt
+		}
+
+		total += max(end.Sub(s.Idle.StartedAt), 0)
+	}
+
+	return total
 }
