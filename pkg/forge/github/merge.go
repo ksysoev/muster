@@ -17,8 +17,8 @@ import (
 var (
 	// ErrNotMergeable means a pull request was closed, so that it cannot be merged.
 	ErrNotMergeable = errors.New("the pull request is closed")
-	// ErrNoMethod means a repository allows no way to merge that muster knows.
-	ErrNoMethod = errors.New("the repository allows neither squash nor merge commits nor rebase")
+	// ErrNoMethod means the repository settings and the base branch rules allow no way to merge that muster knows.
+	ErrNoMethod = errors.New("no merge method is allowed by the repository settings and the base branch rules")
 	// ErrNotMerged means the branch of a pull request that is not merged was to be deleted.
 	ErrNotMerged = errors.New("the pull request is not merged")
 	// ErrFork means a branch is in a fork and not in the repository.
@@ -37,9 +37,9 @@ const (
 	branchTimeout = time.Minute
 )
 
-// MergePullRequest merges a pull request at the commit cmd.Head, which GitHub checks. It squashes when the repository and
-// the rules of the base branch allow that, else makes a merge commit, else rebases. A repository with a merge queue decides itself and takes the
-// request only; the result is core.MergeQueued then.
+// MergePullRequest merges a pull request at the commit cmd.Head, which GitHub checks. It squashes when the repository
+// and the rules of the base branch allow that, else makes a merge commit, else rebases. A repository with a merge
+// queue decides itself and takes the request only; the result is core.MergeQueued then.
 //
 // A pull request that is merged already is core.MergeDone without a method. When gh fails, the pull request is looked at
 // once more, as it may have been merged nevertheless.
@@ -83,9 +83,9 @@ func (f *Forge) MergePullRequest(ctx context.Context, cmd core.MergePullRequest)
 }
 
 // mergeMethod returns the best way to merge that repo allows for the pull request, named like the flag of gh pr merge.
-// The rules that are active on the base branch of the pull request narrow what the repository allows: a pull request rule
-// can list the methods it allows, and a rule for a linear history excludes merge commits. When the rules cannot be read,
-// the settings of the repository decide alone.
+// The rules that are active on the base branch of the pull request narrow what the repository allows: a pull
+// request rule can list the methods it allows, and a rule for a linear history excludes merge commits. When the
+// rules cannot be read, the settings of the repository decide alone.
 func (f *Forge) mergeMethod(ctx context.Context, repo, number string) (string, error) {
 	out, err := f.gh.Run(ctx, "repo", "view", repo, "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed")
 	if err != nil {
