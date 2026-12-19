@@ -96,6 +96,9 @@ type Engine struct {
 	cancelJobs context.CancelFunc
 	// done delivers the jobs that ended to the loop, which records what they found.
 	done chan jobDone
+	// startUnknown holds the issues whose start nobody can tell the outcome of and is left for later, so that each is
+	// logged once.
+	startUnknown map[int]bool
 	// inflight holds the ids of the jobs that have not been settled yet.
 	inflight map[string]bool
 	cfg      Config
@@ -112,8 +115,6 @@ type Engine struct {
 	// workersUnread is true while some workers cannot be read although their sessions can be listed, so that it is
 	// logged once.
 	workersUnread bool
-	// startUnknown is true while a start that nobody can tell the outcome of is left for later, so that it is logged once.
-	startUnknown bool
 	// answersUnreadable is true while the answers of other processes cannot be taken, so that a lasting failure is logged
 	// once.
 	answersUnreadable bool
@@ -150,7 +151,7 @@ func New(cfg Config) *Engine { //nolint:gocritic // hugeParam: called once per r
 		cfg.Clock = systemClock{}
 	}
 
-	return &Engine{cfg: cfg, done: make(chan jobDone), inflight: make(map[string]bool)}
+	return &Engine{cfg: cfg, done: make(chan jobDone), inflight: make(map[string]bool), startUnknown: make(map[int]bool)}
 }
 
 // Run starts the run, or resumes it when the log has one, and works through the queue until core finds that nothing can
@@ -213,7 +214,9 @@ func (e *Engine) replay(ctx context.Context) error {
 
 // work executes commands and observes until the run is finished or ctx is canceled. The workers come first, so that a
 // result is not held up by GitHub, and the backlog last, as the other two may have changed it. The commands that follow
-// from one look are executed before the next one, so nothing is started on what an earlier look saw.
+// from one look are executed before the next one, so nothing is started on what an earlier look saw. Keeping notes and
+// looking for sessions can take minutes, so they run beside the loop: what they find is recorded by the loop once they
+// end, at the next look or during the wait, and dropped when what it was for is over by then.
 func (e *Engine) work(ctx context.Context) error {
 	e.jobCtx = e.startJobs(ctx)
 
@@ -444,28 +447,82 @@ func (e *Engine) lookForWorker(ctx context.Context, p *core.FindWorker) error {
 		return nil
 	}
 
-	return e.spawnFind(ctx, p, started)
+	r := beginFinds(started)
+
+	if err := e.spawnFind(ctx, p, r); err != nil {
+		return err
+	}
+
+	return e.endFinds(ctx, r)
 }
 
-// spawnFind looks for the session of the worker that p is about beside the loop, unless a look is under way. When it
-// ends, the session is recorded, or that there is none, and how the look went is recorded as how the calls of
-// core.CallAgents that began at the time started went.
-func (e *Engine) spawnFind(ctx context.Context, p *core.FindWorker, started time.Time) error {
-	return e.spawn(ctx, "find_worker/"+strconv.Itoa(p.Issue), func(jobCtx context.Context) func(context.Context) error {
+// findRound is the looks for sessions that began at the same time, which are recorded as one call of core.CallAgents
+// once all have ended.
+type findRound struct {
+	// started is when the round began.
+	started time.Time
+	// failed is the first error of a look, nil while all worked.
+	failed error
+	// left is the number of looks that have not ended, and 1 more while looks may still be begun.
+	left int
+	// looked is true once a look was begun. A round without looks records nothing.
+	looked bool
+}
+
+// beginFinds opens a round of looks that begins at the time started. endFinds closes it.
+func beginFinds(started time.Time) *findRound { return &findRound{started: started, left: 1} }
+
+// endFinds marks one look of r as ended, with the error failed, or closes r to more looks, and records how the round
+// went once all its looks have ended: as a failure when one of them failed. While the list works for the active
+// workers, a look that fails is not a failure of the call.
+func (e *Engine) endFinds(ctx context.Context, r *findRound, failed ...error) error {
+	for _, err := range failed {
+		if r.failed == nil {
+			r.failed = err
+		}
+	}
+
+	r.left--
+
+	if r.left > 0 || !r.looked {
+		return nil
+	}
+
+	if r.failed != nil && len(e.activeWorkers()) > 0 {
+		return nil
+	}
+
+	return e.settleAgents(ctx, r.started, r.failed, true)
+}
+
+// spawnFind looks for the session of the worker that p is about beside the loop, as a look of the round r, unless a
+// look for it is under way. When it ends, the session is recorded, or that there is none.
+func (e *Engine) spawnFind(ctx context.Context, p *core.FindWorker, r *findRound) error {
+	id := "find_worker/" + strconv.Itoa(p.Issue)
+	if e.inflight[id] {
+		return nil
+	}
+
+	r.left++
+	r.looked = true
+
+	return e.spawn(ctx, id, func(jobCtx context.Context) func(context.Context) error {
 		ref, ok, failed := e.cfg.Runtime.FindWorker(jobCtx, *p)
 
 		return func(ctx context.Context) error {
+			// The loop went on meanwhile, and something else may have settled the start.
+			if w := e.state.Workers[p.Issue]; w.Phase != core.PhaseStarting {
+				return e.endFinds(ctx, r)
+			}
+
 			if failed == nil {
 				if err := e.found(ctx, p, ref, ok); err != nil {
 					return err
 				}
 			}
 
-			// While the list works for the active workers, a look that fails is not a failure of the call.
-			if failed == nil || len(e.activeWorkers()) == 0 {
-				if err := e.settleAgents(ctx, started, failed, true); err != nil {
-					return err
-				}
+			if err := e.endFinds(ctx, r, failed); err != nil {
+				return err
 			}
 
 			if failed != nil {
@@ -485,7 +542,7 @@ func unknownStart(issue int, err error) error {
 // found records the outcome of a look for the session of the worker that p is about: the session ref when ok, else
 // that there is none.
 func (e *Engine) found(ctx context.Context, p *core.FindWorker, ref core.WorkerRef, ok bool) error {
-	e.startUnknown = false
+	delete(e.startUnknown, p.Issue)
 
 	if ok {
 		return e.recordStarted(ctx, p.Issue, ref)
@@ -503,14 +560,14 @@ func (e *Engine) settleAgents(ctx context.Context, started time.Time, failed err
 
 // leaveStarting returns err, which says why it is not known whether the worker of issue was started, unless the run
 // has other workers or pull requests to watch or waits for new work. Then the worker stays starting, and takes up its
-// slot, until it is known; that is logged once, until a look tells.
+// slot, until it is known; that is logged once for each issue, until a look tells.
 func (e *Engine) leaveStarting(ctx context.Context, issue int, err error) error {
 	keep := ctx.Err() == nil && e.watching()
-	if keep && !e.startUnknown {
+	if keep && !e.startUnknown[issue] {
 		slog.Warn("Looking for a session again later", slog.Int("issue", issue), slog.Any("error", err))
 	}
 
-	e.startUnknown = true
+	e.startUnknown[issue] = true
 
 	if !keep {
 		return err
@@ -615,6 +672,13 @@ func (e *Engine) keepNotes(ctx context.Context, cmd *core.Command) error {
 		kept, err := e.cfg.Runtime.KeepNotes(jobCtx, p)
 
 		return func(ctx context.Context) error {
+			// The loop went on meanwhile: the pull request may have been closed, which skips the cleanup.
+			if w := e.state.Workers[p.Issue]; w.Cleanup != core.CleanupKeepNotes || w.ID != p.ID {
+				slog.Debug("Notes kept for a cleanup that is over", slog.Int("issue", p.Issue), slog.String("cleanup", string(w.Cleanup)))
+
+				return nil
+			}
+
 			switch {
 			case err != nil && ctx.Err() != nil:
 				return ctx.Err()
@@ -1066,8 +1130,10 @@ func (e *Engine) observeResults(ctx context.Context) error {
 }
 
 // observeStarts starts a look, beside the loop, for the session of every worker whose start is not settled, unless one is
-// under way. What a look finds is recorded when it ends.
+// under way. What a look finds is recorded when it ends, and how the looks went once all of them have ended.
 func (e *Engine) observeStarts(ctx context.Context, started time.Time) error {
+	r := beginFinds(started)
+
 	for _, n := range slices.Sorted(maps.Keys(e.state.Workers)) {
 		w := e.state.Workers[n]
 		if w.Phase != core.PhaseStarting {
@@ -1076,12 +1142,12 @@ func (e *Engine) observeStarts(ctx context.Context, started time.Time) error {
 
 		p := core.FindWorker{Issue: n, Name: w.Name, Worktree: w.Worktree, RequestedAt: w.RequestedAt}
 
-		if err := e.spawnFind(ctx, &p, started); err != nil {
+		if err := e.spawnFind(ctx, &p, r); err != nil {
 			return err
 		}
 	}
 
-	return nil
+	return e.endFinds(ctx, r)
 }
 
 // observeWorkers looks at the active workers once and records what changed. Workers that cannot be read are left as

@@ -1,9 +1,13 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -168,4 +172,133 @@ func decodeNotesKept(t *testing.T, ev *core.Event) core.NotesKept {
 	require.NoError(t, json.Unmarshal(ev.Payload, &kept))
 
 	return kept
+}
+
+// settleJobs waits for n jobs of e to end and records what they found.
+func settleJobs(t *testing.T, e *Engine, n int) {
+	t.Helper()
+
+	for range n {
+		select {
+		case d := <-e.done:
+			require.NoError(t, e.settleJob(t.Context(), d))
+		case <-time.After(10 * time.Second):
+			require.FailNow(t, "a job did not end")
+		}
+	}
+}
+
+// keepNotesCommand is the command that keeps the notes of the worker of issue 7.
+func keepNotesCommand(t *testing.T) *core.Command {
+	t.Helper()
+
+	raw, err := json.Marshal(core.KeepNotes{Issue: 7, ID: testID, RequestedAt: startTime})
+	require.NoError(t, err)
+
+	return &core.Command{ID: "keep_notes/7", Type: core.CommandKeepNotes, Payload: raw}
+}
+
+// What became of the notes is recorded when the job ends, a failure too, and is dropped when the cleanup is over by
+// then, for example because the pull request was closed meanwhile. One job at a time keeps them.
+func TestEngine_KeepNotesBesideTheLoop(t *testing.T) {
+	tests := []struct {
+		error error
+		name  string
+		phase core.CleanupPhase
+		want  []core.EventType
+		over  bool
+	}{
+		{name: "kept", want: []core.EventType{core.EventNotesKept}, phase: core.CleanupRemove},
+		{name: "failed", error: errors.New("disk full"), want: []core.EventType{core.EventNotesKept}, phase: core.CleanupFailed},
+		{name: "cleanup over meanwhile", over: true, want: []core.EventType{}, phase: core.CleanupSkipped},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			release := make(chan struct{})
+
+			runtime := core.NewMockRuntime(t)
+			runtime.EXPECT().KeepNotes(mock.Anything, core.KeepNotes{Issue: 7, ID: testID, RequestedAt: startTime}).
+				RunAndReturn(func(context.Context, core.KeepNotes) (core.NotesKept, error) {
+					<-release
+
+					return core.NotesKept{Outcome: core.NotesCopied, Dir: "/git/notes", From: "/job/notes"}, tt.error
+				}).Once()
+
+			w := core.Worker{Issue: 7, ID: testID, Phase: core.PhaseFinished, Cleanup: core.CleanupKeepNotes, RequestedAt: startTime}
+			e, log := engineWith(t, runtime, nil, w)
+			e.jobCtx = e.startJobs(t.Context())
+
+			defer e.stopJobs()
+
+			require.NoError(t, e.keepNotes(t.Context(), keepNotesCommand(t)))
+			require.NoError(t, e.keepNotes(t.Context(), keepNotesCommand(t)), "asked for again while the notes are kept")
+
+			if tt.over {
+				w.Cleanup = core.CleanupSkipped
+				e.state.Workers[7] = w
+			}
+
+			close(release)
+			settleJobs(t, e, 1)
+
+			assert.Equal(t, tt.want, types(t, log))
+
+			assert.Equal(t, tt.phase, e.state.Workers[7].Cleanup)
+		})
+	}
+}
+
+// The looks for sessions of one round are recorded as one call of claude agents, and a start that is not known is
+// logged once for each issue, also when the look for another issue finds its session.
+func TestEngine_FindsOfOneRound(t *testing.T) {
+	var logs bytes.Buffer
+
+	prev := slog.Default()
+
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+
+	workers := make([]core.Worker, 0, 3)
+	for _, n := range []int{7, 8, 9} {
+		workers = append(workers, core.Worker{
+			Issue: n, Name: "o-" + strconv.Itoa(n), Worktree: "issue-" + strconv.Itoa(n), Phase: core.PhaseStarting, RequestedAt: startTime,
+		})
+	}
+
+	round := 1
+	runtime := core.NewMockRuntime(t)
+	runtime.EXPECT().FindWorker(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, p core.FindWorker) (core.WorkerRef, bool, error) {
+			if round == 2 && p.Issue == 8 {
+				return core.WorkerRef{ID: "id-8"}, true, nil
+			}
+
+			return core.WorkerRef{}, false, errors.New("no list")
+		})
+
+	e, log := engineWith(t, runtime, nil, workers...)
+	// The run waits for new work, so a start that is not known does not end it.
+	e.state.Idle = &core.Idle{StartedAt: startTime, Until: startTime.Add(time.Hour)}
+	e.jobCtx = e.startJobs(t.Context())
+
+	defer e.stopJobs()
+
+	require.NoError(t, e.observeAgents(t.Context()))
+	settleJobs(t, e, 3)
+
+	failures, _ := degradations(t, log)
+	assert.Len(t, failures, 1, "one round, one failure")
+
+	round = 2
+	clock, ok := e.cfg.Clock.(*manualClock)
+	require.True(t, ok)
+
+	clock.now = e.state.Degraded[core.CallAgents].RetryAt
+
+	require.NoError(t, e.observeAgents(t.Context()))
+	settleJobs(t, e, 3)
+
+	assert.Equal(t, core.PhaseStarted, e.state.Workers[8].Phase)
+	assert.Equal(t, 3, strings.Count(logs.String(), "Looking for a session again later"), logs.String())
 }
