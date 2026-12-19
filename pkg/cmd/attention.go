@@ -51,6 +51,9 @@ func attentionText(item *core.Attention, s *core.State) string {
 	case core.AttentionMergeDropped:
 		what = ref + ": GitHub took the pull request off its merge queue and did not merge it (" + item.Text + ")"
 		action = "merge or close it yourself, muster does not ask again"
+	case core.AttentionCINeedsUser:
+		what = ref + ": the checks of its pull request wait for a person (" + item.Text + ")"
+		action = "approve the workflow runs or run the checks again; muster does not re-run CI and merges once they pass"
 	case core.AttentionUnreadable:
 		what = "cannot read the workers' states for " + minutes(core.UnreadableAfter) + detail(item.Text)
 		action = "check claude agents --json"
