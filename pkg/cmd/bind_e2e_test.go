@@ -76,6 +76,19 @@ func TestRun_BoundToCheckout(t *testing.T) {
 		assert.Contains(t, out, "repo: o/repo")
 	})
 
+	t.Run("another clone while the log is locked", func(t *testing.T) {
+		originRepo(t, "git@github.com:o/repo.git")
+
+		log, err := store.Open(store.RunDir(w.home, "o/repo", ""), systemClock{})
+		require.NoError(t, err)
+
+		defer func() { require.NoError(t, log.Close()) }()
+
+		err = w.muster(t.Context(), io.Discard)
+
+		require.ErrorContains(t, err, "belongs to the checkout "+w.checkoutOf(t))
+	})
+
 	t.Run("linked worktree", func(t *testing.T) {
 		linked := filepath.Join(t.TempDir(), "linked")
 		git(t, w.repo, "worktree", "add", "--quiet", linked)
@@ -150,4 +163,22 @@ func TestRun_LogWithoutCheckout(t *testing.T) {
 	require.NoError(t, w.muster(t.Context(), &out))
 	assert.NotContains(t, out.String(), "moved")
 	assert.True(t, samePath(w.repo, w.checkoutOf(t)))
+}
+
+// An answer from a clone whose run is bound to a checkout that is gone is not refused for that reason.
+func TestAnswer_BoundCheckoutGone(t *testing.T) {
+	w := newWorld(t)
+	w.failedWorkers(t)
+
+	require.NoError(t, w.muster(t.Context(), io.Discard))
+
+	first := w.checkoutOf(t)
+
+	originRepo(t, "git@github.com:o/repo.git")
+	require.NoError(t, os.RemoveAll(first))
+
+	_, err := answerCmd(t.Context(), "", "7", "text")
+
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "belongs to the checkout")
 }

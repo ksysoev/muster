@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/ksysoev/muster/pkg/store"
 )
 
 // findCheckout returns the main checkout of the git repository the current directory belongs to, also when that is a
@@ -170,17 +171,17 @@ func gitOutput(ctx context.Context, args ...string) (string, error) {
 // bindCheckout settles which checkout the run belongs to when "muster run" in the checkout dir resumes or starts the
 // run of repo whose log recorded bound, and returns the checkout to record. A run without a recorded checkout is
 // adopted by dir. One bound to another checkout that is still a clone of repo is refused. One whose checkout is gone
-// moves to dir, and that is said on w.
-func bindCheckout(ctx context.Context, w io.Writer, dir, repo, bound string) (string, error) {
+// moves to dir, and movedFrom is the checkout it left.
+func bindCheckout(ctx context.Context, dir, repo, bound string) (checkout, movedFrom string, err error) {
 	if err := checkBound(ctx, dir, repo, bound); err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	if bound != "" && !samePath(bound, dir) {
-		_, _ = fmt.Fprintf(w, "The run moved from %s, which is gone or no longer a clone of %s, to %s.\n", cleanText(bound), repo, dir)
+		movedFrom = bound
 	}
 
-	return dir, nil
+	return dir, movedFrom, nil
 }
 
 // checkBound returns an error that names the checkout bound unless the run may go on in dir: bound is empty, is dir, or
@@ -212,11 +213,42 @@ func isCloneOf(ctx context.Context, dir, repo string) bool {
 	}
 
 	top, err := gitOutput(ctx, "-C", dir, "rev-parse", "--show-toplevel")
-	if err != nil || !samePath(strings.TrimSuffix(top, "\n"), dir) {
+	if err != nil {
+		return unreadable(ctx, err)
+	}
+
+	if !samePath(strings.TrimSuffix(top, "\n"), dir) {
 		return false
 	}
 
 	remotes, err := gitOutput(ctx, "-C", dir, "remote", "-v")
+	if err != nil {
+		return unreadable(ctx, err)
+	}
 
-	return err == nil && hasRemote(remotes, repo)
+	return hasRemote(remotes, repo)
+}
+
+// unreadable reports whether a failed git call says nothing about the checkout: the run was interrupted, or git refuses
+// to read a directory of another owner. The checkout then counts as still there, so that a run is never taken over
+// because of a check that failed.
+func unreadable(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || strings.Contains(err.Error(), "dubious ownership")
+}
+
+// recordedCheckout returns the checkout that the log in the run directory runDir recorded, read without opening the
+// log for writing. It is empty when there is none, or when the log cannot be read: the check after the log is opened
+// decides then.
+func recordedCheckout(runDir string) string {
+	events, err := store.Load(filepath.Join(runDir, store.LogFile))
+	if err != nil {
+		return ""
+	}
+
+	state, err := replay(events)
+	if err != nil {
+		return ""
+	}
+
+	return state.Run.Config.Checkout
 }

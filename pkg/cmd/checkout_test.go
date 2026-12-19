@@ -1,10 +1,9 @@
 package cmd
 
 import (
-	"io"
+	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -145,37 +144,34 @@ func TestBindCheckout(t *testing.T) {
 	gone := filepath.Join(t.TempDir(), "gone")
 
 	t.Run("not recorded yet", func(t *testing.T) {
-		var out strings.Builder
-
-		got, err := bindCheckout(t.Context(), &out, here, "o/r", "")
+		got, moved, err := bindCheckout(t.Context(), here, "o/r", "")
 
 		require.NoError(t, err)
 		assert.Equal(t, here, got)
-		assert.Empty(t, out.String())
+		assert.Empty(t, moved)
 	})
 
 	t.Run("same checkout", func(t *testing.T) {
-		got, err := bindCheckout(t.Context(), io.Discard, here, "o/r", here)
+		got, moved, err := bindCheckout(t.Context(), here, "o/r", here)
 
 		require.NoError(t, err)
 		assert.Equal(t, here, got)
+		assert.Empty(t, moved)
 	})
 
 	t.Run("gone", func(t *testing.T) {
-		var out strings.Builder
-
-		got, err := bindCheckout(t.Context(), &out, here, "o/r", gone)
+		got, moved, err := bindCheckout(t.Context(), here, "o/r", gone)
 
 		require.NoError(t, err)
 		assert.Equal(t, here, got)
-		assert.Contains(t, out.String(), "moved from "+gone+",")
+		assert.Equal(t, gone, moved)
 	})
 
 	t.Run("a file", func(t *testing.T) {
 		file := filepath.Join(t.TempDir(), "f")
 		require.NoError(t, os.WriteFile(file, nil, 0o600))
 
-		_, err := bindCheckout(t.Context(), io.Discard, here, "o/r", file)
+		_, _, err := bindCheckout(t.Context(), here, "o/r", file)
 
 		require.NoError(t, err)
 	})
@@ -185,17 +181,29 @@ func TestBindCheckout(t *testing.T) {
 		git(t, other, "init", "--quiet")
 		git(t, other, "remote", "add", "origin", "git@github.com:o/r.git")
 
-		_, err := bindCheckout(t.Context(), io.Discard, here, "o/r", other)
+		_, _, err := bindCheckout(t.Context(), here, "o/r", other)
 
 		require.ErrorContains(t, err, other)
 		require.ErrorContains(t, err, "run muster from there")
+	})
+
+	t.Run("interrupted check keeps the binding", func(t *testing.T) {
+		other := t.TempDir()
+		git(t, other, "init", "--quiet")
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		_, _, err := bindCheckout(ctx, here, "o/r", other)
+
+		require.ErrorContains(t, err, other)
 	})
 
 	t.Run("a subdirectory of a clone is not the checkout", func(t *testing.T) {
 		sub := filepath.Join(here, "sub")
 		require.NoError(t, os.Mkdir(sub, 0o750))
 
-		_, err := bindCheckout(t.Context(), io.Discard, here, "o/r", sub)
+		_, _, err := bindCheckout(t.Context(), here, "o/r", sub)
 
 		require.NoError(t, err)
 	})

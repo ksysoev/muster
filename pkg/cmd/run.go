@@ -230,8 +230,14 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 
 	cfg.RepoID, cfg.MilestoneNumber = loc.RepoID, loc.MilestoneNumber
 
-	// The log is opened before the checks, so that a second muster on the same run fails at once.
+	// Another clone is refused before the log is opened, which takes its lock and may repair its end.
 	runDir := loc.Dir
+
+	if err := checkBound(ctx, dir, cfg.Repo, recordedCheckout(runDir)); err != nil {
+		return err
+	}
+
+	// The log is opened before the checks, so that a second muster on the same run fails at once.
 
 	log, err := store.Open(runDir, systemClock{})
 	if err != nil {
@@ -260,7 +266,9 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 	}
 
 	// A run belongs to the checkout it was started in. Nothing is recorded before this is settled.
-	cfg.Checkout, err = bindCheckout(ctx, cmd.OutOrStdout(), dir, cfg.Repo, state.Run.Config.Checkout)
+	var movedFrom string
+
+	cfg.Checkout, movedFrom, err = bindCheckout(ctx, dir, cfg.Repo, state.Run.Config.Checkout)
 	if err != nil {
 		return err
 	}
@@ -277,6 +285,11 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 	}
 	if err := billing.run(ctx); err != nil {
 		return notStarted(ctx, err)
+	}
+
+	if movedFrom != "" {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "The run moved from %s, which is gone or no longer a clone of %s, to %s.\n",
+			cleanText(movedFrom), cfg.Repo, dir)
 	}
 
 	report := &reporter{w: cmd.OutOrStdout(), notifier: notify, configDir: configDir}
