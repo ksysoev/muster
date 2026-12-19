@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -132,4 +133,78 @@ func TestHasRemote(t *testing.T) {
 			assert.Equal(t, tt.want, hasRemote("origin\t"+tt.remote+" (fetch)\n", "o/r"))
 		})
 	}
+}
+
+func TestBindCheckout(t *testing.T) {
+	originRepo(t, "git@github.com:o/r.git")
+
+	here, err := os.Getwd()
+	require.NoError(t, err)
+
+	gone := filepath.Join(t.TempDir(), "gone")
+
+	t.Run("not recorded yet", func(t *testing.T) {
+		got, moved, err := bindCheckout(t.Context(), here, "o/r", "")
+
+		require.NoError(t, err)
+		assert.Equal(t, here, got)
+		assert.Empty(t, moved)
+	})
+
+	t.Run("same checkout", func(t *testing.T) {
+		got, moved, err := bindCheckout(t.Context(), here, "o/r", here)
+
+		require.NoError(t, err)
+		assert.Equal(t, here, got)
+		assert.Empty(t, moved)
+	})
+
+	t.Run("gone", func(t *testing.T) {
+		got, moved, err := bindCheckout(t.Context(), here, "o/r", gone)
+
+		require.NoError(t, err)
+		assert.Equal(t, here, got)
+		assert.Equal(t, gone, moved)
+	})
+
+	t.Run("a file", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "f")
+		require.NoError(t, os.WriteFile(file, nil, 0o600))
+
+		_, _, err := bindCheckout(t.Context(), here, "o/r", file)
+
+		require.NoError(t, err)
+	})
+
+	t.Run("another clone that exists", func(t *testing.T) {
+		other := t.TempDir()
+		git(t, other, "init", "--quiet")
+		git(t, other, "remote", "add", "origin", "git@github.com:o/r.git")
+
+		_, _, err := bindCheckout(t.Context(), here, "o/r", other)
+
+		require.ErrorContains(t, err, other)
+		require.ErrorContains(t, err, "run muster from there")
+	})
+
+	t.Run("interrupted check keeps the binding", func(t *testing.T) {
+		other := t.TempDir()
+		git(t, other, "init", "--quiet")
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		_, _, err := bindCheckout(ctx, here, "o/r", other)
+
+		require.ErrorContains(t, err, other)
+	})
+
+	t.Run("a subdirectory of a clone is not the checkout", func(t *testing.T) {
+		sub := filepath.Join(here, "sub")
+		require.NoError(t, os.Mkdir(sub, 0o750))
+
+		_, _, err := bindCheckout(t.Context(), here, "o/r", sub)
+
+		require.NoError(t, err)
+	})
 }

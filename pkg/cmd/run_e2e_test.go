@@ -848,13 +848,13 @@ func TestRun_APIKeyNeedsConfirmation(t *testing.T) {
 func TestRunConfig_core(t *testing.T) {
 	rounds := 2
 	cfg := runConfig{
-		Rounds: &rounds, Repo: "o/r", Milestone: "v1", PermissionMode: "auto", NotifyCommand: "secret", Parallel: 1,
+		Rounds: &rounds, Repo: "o/r", Milestone: "v1", PermissionMode: "auto", Checkout: "/src/r", NotifyCommand: "secret", Parallel: 1,
 		UpdateEvery: 5, IdleExit: 6, NoMerge: true,
 	}
 
 	raw, err := json.Marshal(cfg.core())
 
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"rounds":2,"repo":"o/r","milestone":"v1","permission_mode":"auto","parallel":1,"update_every":5,
+	assert.JSONEq(t, `{"rounds":2,"repo":"o/r","milestone":"v1","permission_mode":"auto","checkout":"/src/r","parallel":1,"update_every":5,
 		"idle_exit":6,"no_merge":true}`, string(raw))
 }

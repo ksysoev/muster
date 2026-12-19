@@ -336,6 +336,11 @@ func printStatus(w io.Writer, repo, milestone string, view *runView, now time.Ti
 
 	_, _ = fmt.Fprintf(w, "repo: %s\n", repo)
 	_, _ = fmt.Fprintf(w, "scope: %s\n", scope)
+
+	if run.Config.Checkout != "" {
+		_, _ = fmt.Fprintf(w, "checkout: %s\n", cleanText(run.Config.Checkout))
+	}
+
 	_, _ = fmt.Fprintf(w, "started: %s\n", formatTime(run.StartedAt))
 	_, _ = fmt.Fprintf(w, "status: %s\n", statusText(view))
 

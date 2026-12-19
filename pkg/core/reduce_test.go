@@ -384,3 +384,22 @@ func TestCore_NoIOClockOrRandomness(t *testing.T) {
 		})
 	}
 }
+
+// The checkout a run is bound to is part of its configuration: a start records it, a resume replaces it, and a log that
+// has none is read as unbound.
+func TestReduce_RunCheckout(t *testing.T) {
+	s, _, err := Reduce(State{}, event(1, EventRunStarted, startTime, `{"config":{"repo":"o/r","checkout":"/a"}}`))
+
+	require.NoError(t, err)
+	assert.Equal(t, "/a", s.Run.Config.Checkout)
+
+	s, _, err = Reduce(s, event(2, EventRunResumed, finishTime, `{"config":{"repo":"o/r","checkout":"/b"}}`))
+
+	require.NoError(t, err)
+	assert.Equal(t, "/b", s.Run.Config.Checkout)
+
+	s, _, err = Reduce(State{}, event(1, EventRunStarted, startTime, `{"config":{"repo":"o/r"}}`))
+
+	require.NoError(t, err)
+	assert.Empty(t, s.Run.Config.Checkout)
+}

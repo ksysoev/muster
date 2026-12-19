@@ -121,6 +121,18 @@ func runAnswer(cmd *cobra.Command, configPath, repo string, yes bool, args []str
 		a.in = cmd.InOrStdin()
 	}
 
+	// Outside a clone the answer can still be handed to a running muster, which has the checkout.
+	if dir, err := findCheckout(ctx, key.Repo); err == nil {
+		started, err := a.load()
+		if err != nil {
+			return err
+		}
+
+		if err := checkBound(ctx, dir, key.Repo, started.Run.Config.Checkout); err != nil {
+			return err
+		}
+	}
+
 	// What the user saw when they wrote the answer, so it is read before they type one.
 	state, err := a.question(issue)
 	if err != nil {
@@ -239,9 +251,8 @@ func newAnswerer(key runKey, dir string, out io.Writer) *answerer {
 	return a
 }
 
-// question returns the state of the run as the log has it. It returns an error when the run or the worker of issue is
-// not there, or when the worker has reached its end.
-func (a *answerer) question(issue int) (core.State, error) {
+// load returns the state of the run as the log has it.
+func (a *answerer) load() (core.State, error) {
 	events, err := store.Load(filepath.Join(a.dir, store.LogFile))
 	if err != nil {
 		return core.State{}, fmt.Errorf("failed to read the run's event log: %w", err)
@@ -250,6 +261,17 @@ func (a *answerer) question(issue int) (core.State, error) {
 	state, err := replay(events)
 	if err != nil {
 		return core.State{}, fmt.Errorf("failed to replay the run's event log: %w", err)
+	}
+
+	return state, nil
+}
+
+// question returns the state of the run as the log has it. It returns an error when the run or the worker of issue is
+// not there, or when the worker has reached its end.
+func (a *answerer) question(issue int) (core.State, error) {
+	state, err := a.load()
+	if err != nil {
+		return core.State{}, err
 	}
 
 	if !state.Run.Started {

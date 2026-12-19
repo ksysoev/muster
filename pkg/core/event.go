@@ -130,6 +130,9 @@ type RunConfig struct {
 	RepoID string `json:"repo_id,omitempty"`
 	// PermissionMode is the permission mode of the workers.
 	PermissionMode string `json:"permission_mode"`
+	// Checkout is the main checkout of the repository that the run belongs to, as an absolute path. It is empty in logs
+	// written before it was recorded.
+	Checkout string `json:"checkout,omitempty"`
 	// MilestoneNumber is the number of the milestone the run is limited to, which a rename keeps, or 0 for none or
 	// when it could not be read.
 	MilestoneNumber int `json:"milestone_number,omitempty"`
