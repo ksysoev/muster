@@ -70,6 +70,8 @@ func locateRun(ctx context.Context, ids runIdentifier, stateHome string, key run
 
 	if target, ok := followPointer(loc.Dir, key); ok {
 		loc.Dir, loc.Renamed = target.dir, &target.key
+		// The IDs the run's log recorded, which the pointer matched: the run keeps them, and GitHub is not asked.
+		loc.RepoID, loc.MilestoneNumber = target.repoID, target.number
 
 		return loc, nil
 	}
@@ -136,6 +138,9 @@ type foundRun struct {
 	last time.Time
 	key  runKey
 	dir  string
+	// repoID and number are the IDs the run's log recorded, set when it was found by a pointer.
+	repoID string
+	number int
 }
 
 // scannedRun is what a run directory's log says about the run, read without replaying it.
@@ -284,7 +289,7 @@ func followPointer(dir string, key runKey) (foundRun, bool) {
 		return foundRun{}, false
 	}
 
-	return foundRun{dir: target, key: runKey{Repo: run.cfg.Repo, Milestone: run.cfg.Milestone}, last: run.last}, true
+	return foundRun{dir: target, key: runKey{Repo: run.cfg.Repo, Milestone: run.cfg.Milestone}, last: run.last, repoID: p.RepoID, number: p.MilestoneNumber}, true
 }
 
 // writePointer stores in dir, the directory of the names that the run was looked for by, a pointer to the run directory

@@ -265,6 +265,8 @@ func TestLocateRun_PointerFollowedOffline(t *testing.T) {
 	assert.Empty(t, loc.Others)
 	require.NotNil(t, loc.Renamed)
 	assert.Equal(t, runKey{Repo: "o/old", Milestone: "A"}, *loc.Renamed)
+	assert.Equal(t, "42", loc.RepoID, "the IDs of the run are known, so run asks GitHub for none")
+	assert.Equal(t, 7, loc.MilestoneNumber)
 }
 
 func TestLocateRun_RealLogBeatsPointer(t *testing.T) {
