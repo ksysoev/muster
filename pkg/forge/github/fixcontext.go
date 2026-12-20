@@ -23,7 +23,7 @@ const fixTimeout = 90 * time.Second
 const checkRunsPage = 100
 
 // ansiPattern matches the escape sequences that colour a log.
-var ansiPattern = regexp.MustCompile("\x1b\\[[0-9;?]*[\\x20-\\x2f]*[@-~]")
+var ansiPattern = regexp.MustCompile("\x1b\\[[0-9;?]*[\\x20-\\x2f]*[\\x40-\\x7e]")
 
 // ReadFixContext reads the failed job logs of the pull request at url for VerdictRed, and its reviews and review
 // comments that request changes for VerdictChangesRequested. What cannot be read is told by the Err fields of the
