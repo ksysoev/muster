@@ -307,6 +307,7 @@ func TestLocateRun_StalePointer(t *testing.T) {
 		}},
 		{name: "target resumed with other IDs", breakIt: func(t *testing.T, _, target string) {
 			t.Helper()
+
 			raw, err := json.Marshal(core.RunResumed{Config: core.RunConfig{Repo: "o/old", RepoID: "99"}})
 			require.NoError(t, err)
 			appendRaw(t, target, day.Add(time.Minute), core.EventRunResumed, string(raw))
