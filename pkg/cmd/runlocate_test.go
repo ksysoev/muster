@@ -198,6 +198,215 @@ func TestLocateRun_SkipsUnreadableLogs(t *testing.T) {
 	assert.Empty(t, loc.Others)
 }
 
+func TestLocateRun_NoReplay(t *testing.T) {
+	home := t.TempDir()
+	day := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+
+	first := writeIDRun(t, home, &core.RunConfig{Repo: "o/a", RepoID: "42"}, day)
+
+	// An event that the reducer rejects: a replay of this log fails, a scan does not read it.
+	appendRaw(t, first, day.Add(2*time.Hour), core.EventType("bogus_event"), `{}`)
+
+	last := writeIDRun(t, home, &core.RunConfig{Repo: "o/b", RepoID: "42"}, day.Add(time.Hour))
+
+	loc, err := locateRun(t.Context(), &fakeIdentifier{repoID: "42"}, home, runKey{Repo: "o/c"})
+	require.NoError(t, err)
+
+	_, replayErr := replayDir(t, first)
+	require.Error(t, replayErr, "a replay of this log would fail")
+
+	assert.Equal(t, first, loc.Dir, "the log with the newest event wins, and it is found without a replay")
+	assert.Equal(t, []string{last}, loc.Others)
+}
+
+func TestLocateRun_ScanUsesLatestConfig(t *testing.T) {
+	home := t.TempDir()
+	day := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+
+	dir := writeIDRun(t, home, &core.RunConfig{Repo: "o/a", RepoID: "41"}, day)
+
+	raw, err := json.Marshal(core.RunResumed{Config: core.RunConfig{Repo: "o/a", RepoID: "42"}})
+	require.NoError(t, err)
+	appendRaw(t, dir, day.Add(time.Minute), core.EventRunResumed, string(raw))
+
+	run, ok := scanLog(filepath.Join(dir, store.LogFile))
+	require.True(t, ok)
+
+	assert.Equal(t, "42", run.cfg.RepoID)
+	assert.Equal(t, day, run.started)
+	assert.Equal(t, day.Add(time.Minute), run.last)
+}
+
+func TestLocateRun_PointerFollowedOffline(t *testing.T) {
+	home := t.TempDir()
+	day := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	key := runKey{Repo: "o/new", Milestone: "B"}
+
+	old := writeIDRun(t, home, &core.RunConfig{Repo: "o/old", Milestone: "A", RepoID: "42", MilestoneNumber: 7}, day)
+
+	loc, err := locateRun(t.Context(), &fakeIdentifier{repoID: "42", number: 7}, home, key)
+	require.NoError(t, err)
+	require.Equal(t, old, loc.Dir)
+
+	assert.FileExists(t, filepath.Join(store.RunDir(home, key.Repo, key.Milestone), pointerFile))
+
+	// The second time no question is asked and no log is scanned but the target's.
+	ids := &fakeIdentifier{err: errors.New("offline")}
+
+	other := writeIDRun(t, home, &core.RunConfig{Repo: "o/other", Milestone: "A", RepoID: "42", MilestoneNumber: 7}, day.Add(time.Hour))
+	require.NotEqual(t, old, other)
+
+	loc, err = locateRun(t.Context(), ids, home, key)
+	require.NoError(t, err)
+	require.NoError(t, loc.LookupErr)
+
+	assert.Zero(t, ids.calls)
+	assert.Equal(t, old, loc.Dir, "the pointer is followed, the newer run is not looked for")
+	assert.Empty(t, loc.Others)
+	require.NotNil(t, loc.Renamed)
+	assert.Equal(t, runKey{Repo: "o/old", Milestone: "A"}, *loc.Renamed)
+	assert.Equal(t, "42", loc.RepoID, "the IDs of the run are known, so run asks GitHub for none")
+	assert.Equal(t, 7, loc.MilestoneNumber)
+}
+
+func TestLocateRun_RealLogBeatsPointer(t *testing.T) {
+	home := t.TempDir()
+	day := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	key := runKey{Repo: "o/new"}
+
+	writeIDRun(t, home, &core.RunConfig{Repo: "o/old", RepoID: "42"}, day)
+
+	_, err := locateRun(t.Context(), &fakeIdentifier{repoID: "42"}, home, key)
+	require.NoError(t, err)
+
+	realDir := writeIDRun(t, home, &core.RunConfig{Repo: "o/new", RepoID: "42"}, day.Add(-time.Hour))
+
+	ids := &fakeIdentifier{repoID: "42"}
+
+	loc, err := locateRun(t.Context(), ids, home, key)
+	require.NoError(t, err)
+
+	assert.Equal(t, realDir, loc.Dir)
+	assert.Nil(t, loc.Renamed)
+	assert.Zero(t, ids.calls)
+}
+
+func TestLocateRun_StalePointer(t *testing.T) {
+	day := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	key := runKey{Repo: "o/new"}
+
+	tests := []struct {
+		breakIt func(t *testing.T, home, target string)
+		name    string
+	}{
+		{name: "target gone", breakIt: func(t *testing.T, _, target string) {
+			t.Helper()
+			require.NoError(t, os.RemoveAll(target))
+		}},
+		{name: "target log gone", breakIt: func(t *testing.T, _, target string) {
+			t.Helper()
+			require.NoError(t, os.Remove(filepath.Join(target, store.LogFile)))
+		}},
+		{name: "target resumed with other IDs", breakIt: func(t *testing.T, _, target string) {
+			t.Helper()
+
+			raw, err := json.Marshal(core.RunResumed{Config: core.RunConfig{Repo: "o/old", RepoID: "99"}})
+			require.NoError(t, err)
+			appendRaw(t, target, day.Add(time.Minute), core.EventRunResumed, string(raw))
+		}},
+		{name: "target unreadable", breakIt: func(t *testing.T, _, target string) {
+			t.Helper()
+			require.NoError(t, os.WriteFile(filepath.Join(target, store.LogFile), []byte("not json\n"), 0o600))
+		}},
+		{name: "pointer is garbage", breakIt: func(t *testing.T, home, _ string) {
+			t.Helper()
+			require.NoError(t, os.WriteFile(filepath.Join(store.RunDir(home, key.Repo, ""), pointerFile), []byte("{"), 0o600))
+		}},
+		{name: "pointer leaves the state home", breakIt: func(t *testing.T, home, _ string) {
+			t.Helper()
+			require.NoError(t, os.WriteFile(filepath.Join(store.RunDir(home, key.Repo, ""), pointerFile),
+				[]byte(`{"dir":"../x","repo_id":"42"}`), 0o600))
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			target := writeIDRun(t, home, &core.RunConfig{Repo: "o/old", RepoID: "42"}, day)
+
+			_, err := locateRun(t.Context(), &fakeIdentifier{repoID: "42"}, home, key)
+			require.NoError(t, err)
+
+			// Another run of the repository that the rescan finds when the target is no good.
+			good := writeIDRun(t, home, &core.RunConfig{Repo: "o/good", RepoID: "42"}, day.Add(time.Hour))
+
+			tt.breakIt(t, home, target)
+
+			ids := &fakeIdentifier{repoID: "42"}
+
+			loc, err := locateRun(t.Context(), ids, home, key)
+			require.NoError(t, err)
+
+			assert.Positive(t, ids.calls, "a stale pointer is a miss: GitHub is asked")
+			assert.Equal(t, good, loc.Dir, "the scan finds the right run, never the stale target")
+
+			// And the pointer names it from now on.
+			ids = &fakeIdentifier{err: errors.New("offline")}
+
+			loc, err = locateRun(t.Context(), ids, home, key)
+			require.NoError(t, err)
+
+			assert.Zero(t, ids.calls)
+			assert.Equal(t, good, loc.Dir)
+		})
+	}
+}
+
+func TestStatus_RenamedRun_SecondStatusNeedsNoGH(t *testing.T) {
+	originRepo(t, "https://github.com/o/r.git")
+
+	calls := fakeGH(t, renamedGH)
+	home := stateHome(t)
+	dir := writeIDRun(t, home, &core.RunConfig{Repo: "o/old", Milestone: "A", RepoID: "42", MilestoneNumber: 3}, time.Now())
+
+	out, err := statusCmd(t, "o/r", "--milestone", "v1.0")
+	require.NoError(t, err)
+	require.Contains(t, out, dir)
+	require.FileExists(t, calls)
+
+	calls = fakeGH(t, "exit 1")
+
+	out, err = statusCmd(t, "o/r", "--milestone", "v1.0")
+	require.NoError(t, err)
+
+	assert.Contains(t, out, dir)
+	assert.Contains(t, out, "status: stopped without finishing")
+	assert.NoFileExists(t, calls)
+}
+
+// appendRaw appends an event of type typ with the raw JSON payload to the log in dir, at time at.
+func appendRaw(t *testing.T, dir string, at time.Time, typ core.EventType, payload string) {
+	t.Helper()
+
+	l, err := store.Open(dir, atClock(at))
+	require.NoError(t, err)
+
+	defer func() { require.NoError(t, l.Close()) }()
+
+	_, err = l.Append(context.Background(), typ, []byte(payload))
+	require.NoError(t, err)
+}
+
+// replayDir replays the log in dir.
+func replayDir(t *testing.T, dir string) (core.State, error) {
+	t.Helper()
+
+	events, err := store.Load(filepath.Join(dir, store.LogFile))
+	require.NoError(t, err)
+
+	return replay(events)
+}
+
 // renamedGH answers gh for a repository with ID 42 and the milestones of milestonesScript, where "v1.0" is number 3.
 const renamedGH = `case "$2" in
 repos/*) echo 42; exit 0 ;;

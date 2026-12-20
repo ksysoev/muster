@@ -529,7 +529,8 @@ func TestRun_FoundAfterRename(t *testing.T) {
 
 	require.NoError(t, w.muster(t.Context(), &out))
 	assert.Contains(t, out.String(), "Using the run directory "+old)
-	assert.NoDirExists(t, dir, "no second log is started")
+	assert.NoFileExists(t, filepath.Join(dir, store.LogFile), "no second log is started")
+	assert.FileExists(t, filepath.Join(dir, pointerFile), "the names point at the run")
 
 	events, err = store.Load(filepath.Join(old, store.LogFile))
 	require.NoError(t, err)
