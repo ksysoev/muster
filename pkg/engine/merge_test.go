@@ -62,6 +62,10 @@ func (m *merger) done(issue int) {
 	delete(m.prs, issue)
 }
 
+func (m *merger) ReadFixContext(context.Context, string, string, core.VerdictKind) core.FixContext {
+	return core.FixContext{}
+}
+
 func (m *merger) ReadGate(_ context.Context, _, url string) (core.GateObserved, error) {
 	issue := m.issue(url)
 	m.looks[issue]++

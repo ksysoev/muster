@@ -104,6 +104,11 @@ type Forge interface {
 	// when it was before. It returns an error, and leaves the branch, when that belongs to a fork or has commits that the
 	// pull request does not.
 	DeleteBranch(ctx context.Context, cmd DeleteBranch) error
+	// ReadFixContext reads what the details file of a fix for the verdict kind of the pull request at url holds besides
+	// the facts of the merge gate: the failed job logs for VerdictRed, the reviews and review comments that request
+	// changes for VerdictChangesRequested, and nothing for other kinds. What cannot be read is told by the Err fields of
+	// the result, so that a fix is sent without it. Nothing it returns is recorded.
+	ReadFixContext(ctx context.Context, repo, url string, kind VerdictKind) FixContext
 }
 
 // ErrStartUnknown is wrapped by the error of Runtime.StartWorker when a session may or may not have been started.
