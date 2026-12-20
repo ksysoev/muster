@@ -50,6 +50,9 @@ const (
 	// AttentionFixUndelivered is a pull request that muster sent back to its worker without being sure that the message
 	// arrived, or whose fix could not be prepared, so that nothing was sent.
 	AttentionFixUndelivered AttentionKind = "fix_undelivered"
+	// AttentionCINeedsUser is a pull request whose checks wait for a person, such as a workflow run that needs approval.
+	// It is resolved once the verdict moves on.
+	AttentionCINeedsUser AttentionKind = "ci_needs_user"
 	// AttentionGaveUp is a pull request that muster gave up on after MaxFixes fixes, that was closed without being merged
 	// or whose worker ended while it was to fix it. It stays open for the rest of the run.
 	AttentionGaveUp AttentionKind = "gave_up"
@@ -58,7 +61,7 @@ const (
 // known reports whether k is one of the attention kinds.
 func (k AttentionKind) known() bool {
 	return k.ofIssue() || k.ofWorker() || k == AttentionUnreadable || k == AttentionGitHubUnreadable || k == AttentionNotClosed ||
-		k == AttentionMergeDropped || k == AttentionGaveUp
+		k == AttentionMergeDropped || k == AttentionGaveUp || k == AttentionCINeedsUser
 }
 
 // ofWorker reports whether an item of kind k is about an active worker.
@@ -321,6 +324,10 @@ func mergeAttention(s *State, w *Worker) (AttentionOpened, bool) {
 		}
 
 		return item, !closing(&s.Backlog, w) && slices.Contains(s.Backlog.OpenIssues, w.Issue)
+	case w.WaitsForMerge() && w.Gate.Kind == VerdictPending && w.Gate.Wait == WaitApproval && w.Merge.State != MergeQueued:
+		item.Kind, item.Text = AttentionCINeedsUser, w.Result.PRURL+": "+strings.ReplaceAll(w.Gate.Detail, ",", ", ")
+
+		return item, true
 	case w.WaitsForMerge() && w.Merge.State == MergeDropped:
 		item.Kind, item.Since = AttentionMergeDropped, w.Merge.AskedAt
 

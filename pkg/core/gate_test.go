@@ -101,6 +101,30 @@ func TestGate(t *testing.T) {
 			name: "pending checks", want: "pending ci b,c",
 			change: checks(Check{Name: "c", State: CheckPending}, Check{Name: "a", State: CheckPassed}, Check{Name: "b", State: CheckPending}),
 		},
+		{
+			name: "only a check that waits for a person", want: "pending approval a",
+			change: checks(Check{Name: "a", State: CheckNeedsUser}, Check{Name: "b", State: CheckPassed}),
+		},
+		{
+			name: "checks that wait for a person", want: "pending approval a,b",
+			change: checks(Check{Name: "b", State: CheckNeedsUser}, Check{Name: "a", State: CheckNeedsUser}, Check{Name: "a", State: CheckNeedsUser}),
+		},
+		{
+			name: "a failure wins over a wait for a person", want: "red c",
+			change: checks(Check{Name: "a", State: CheckNeedsUser}, Check{Name: "c", State: CheckFailed}),
+		},
+		{
+			name: "a check that runs comes before a wait for a person", want: "pending ci b",
+			change: checks(Check{Name: "a", State: CheckNeedsUser}, Check{Name: "b", State: CheckPending}),
+		},
+		{
+			name: "a wait for a person on a check that is not required", want: "pass abc",
+			change: checks(Check{Name: "a", State: CheckPassed, Required: true}, Check{Name: "b", State: CheckNeedsUser}),
+		},
+		{
+			name: "a required check that waits for a person while blocked", want: "pending approval test",
+			change: func(o *GateObserved) { o.Checks[0].State, o.MergeStatus = CheckNeedsUser, MergeStatusBlocked },
+		},
 		{name: "behind", want: "behind main", change: func(o *GateObserved) { o.MergeStatus = MergeStatusBehind }},
 		{
 			name: "behind with checks that run", want: "pending ci test",

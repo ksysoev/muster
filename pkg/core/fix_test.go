@@ -64,6 +64,8 @@ func TestMerge_FixWanted(t *testing.T) {
 		},
 		{name: "closed", change: closedByUser, want: []string{"give_up/1"}, giveUp: true},
 		{name: "pending", change: pending},
+		{name: "waits for approval", change: needsUser},
+		{name: "waits for approval after two fixes", change: needsUser, fix: func(f *Fix) { f.Attempts = 2 }},
 		{name: "draft", change: func(o *GateObserved) { o.Draft = true }},
 		{name: "in the merge queue", change: func(o *GateObserved) { red(o); queued(o) }},
 		{name: "dropped from the merge queue", change: red, merge: MergeDropped},

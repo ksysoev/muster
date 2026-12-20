@@ -93,6 +93,11 @@ func TestAttentionText(t *testing.T) {
 				"close it if it is done; what it blocks stays blocked until then",
 		},
 		{
+			name: "checks wait for a person", item: itemOf(core.AttentionCINeedsUser, "https://x/40: tests", ""),
+			want: "#7: the checks of its pull request wait for a person (https://x/40: tests) — " +
+				"approve the workflow runs or run the checks again; muster does not re-run CI and merges once they pass",
+		},
+		{
 			name: "dropped from the merge queue", item: itemOf(core.AttentionMergeDropped, "https://x/40", ""),
 			want: "#7: GitHub took the pull request off its merge queue and did not merge it (https://x/40) — " +
 				"merge or close it yourself, muster does not ask again",
