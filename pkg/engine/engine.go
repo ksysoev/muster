@@ -726,8 +726,14 @@ func (e *Engine) sendFix(ctx context.Context, cmd *core.Command) error {
 		return err
 	}
 
+	// What is read of the logs and reviews goes into the file only, and what could not be read does not stop the fix.
+	read := e.cfg.Forge.ReadFixContext(ctx, p.Repo, p.URL, p.Kind)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	path, err := e.cfg.Runtime.PrepareFix(ctx, core.PrepareFix{
-		Issue: p.Issue, ID: p.ID, File: p.File, Aside: p.Aside, Details: core.FixDetails(&p),
+		Issue: p.Issue, ID: p.ID, File: p.File, Aside: p.Aside, Details: core.FixDetails(&p, &read),
 	})
 
 	switch {

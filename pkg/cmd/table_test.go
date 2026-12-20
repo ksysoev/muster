@@ -137,6 +137,7 @@ func TestMergeText(t *testing.T) {
 		{name: "merged", want: "merged", w: core.Worker{PullRequest: core.PullRequestMerged}},
 		{name: "merged by muster", want: "merged", w: core.Worker{Merge: core.Merge{State: core.MergeDone}}},
 		{name: "ci", want: "waiting for CI", w: core.Worker{Gate: core.Verdict{Kind: core.VerdictPending, Wait: core.WaitChecks}}},
+		{name: "approval", want: "waiting for approval", w: core.Worker{Gate: core.Verdict{Kind: core.VerdictPending, Wait: core.WaitApproval}}},
 		{name: "review", want: "waiting for review", w: core.Worker{Gate: core.Verdict{Kind: core.VerdictPending, Wait: core.WaitReview}}},
 		{name: "mergeable", want: "waiting for GitHub", w: core.Worker{Gate: core.Verdict{Kind: core.VerdictPending, Wait: core.WaitMergeable}}},
 		{name: "blocked", want: "blocked by GitHub", w: core.Worker{Gate: core.Verdict{Kind: core.VerdictPending, Wait: core.WaitBlocked}}},

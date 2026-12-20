@@ -26,6 +26,9 @@ const (
 	CheckPassed  CheckState = "pass"
 	CheckFailed  CheckState = "fail"
 	CheckPending CheckState = "pending"
+	// CheckNeedsUser is a check that waits for a person, such as a workflow run that needs a maintainer's approval, or
+	// one that was canceled and not run again. Events recorded before it existed hold CheckFailed for these.
+	CheckNeedsUser CheckState = "needs_user"
 )
 
 // Mergeable is what GitHub says about conflicts between a pull request and its base branch.
@@ -163,6 +166,8 @@ const (
 	WaitReview Wait = "review"
 	// WaitMergeable is for GitHub to find out whether there are conflicts.
 	WaitMergeable Wait = "mergeable"
+	// WaitApproval is for a person to approve or run again the checks in Detail. Nothing muster or the worker does helps.
+	WaitApproval Wait = "approval"
 	// WaitBlocked is for a rule of the repository that muster does not know more about.
 	WaitBlocked Wait = "blocked"
 )
@@ -200,7 +205,7 @@ func (v *Verdict) same(o *Verdict) bool {
 // The checks that the base branch requires count, and when none of them is required all do. A request for changes counts
 // until something is pushed; then the pull request waits for another review.
 func Gate(o *GateObserved, now time.Time) Verdict {
-	failed, pending := countedChecks(o.Checks)
+	failed, pending, needsUser := countedChecks(o.Checks)
 	requestedAt, requested := changesRequested(o)
 
 	switch {
@@ -224,6 +229,8 @@ func Gate(o *GateObserved, now time.Time) Verdict {
 		return Verdict{Kind: VerdictPending, Wait: WaitChecks}
 	case o.MergeStatus == MergeStatusBehind:
 		return Verdict{Kind: VerdictBehind, Detail: o.Base}
+	case needsUser != "":
+		return Verdict{Kind: VerdictPending, Wait: WaitApproval, Detail: needsUser}
 	case requested || o.ReviewDecision == ReviewRequired:
 		return Verdict{Kind: VerdictPending, Wait: WaitReview}
 	case o.Mergeable != MergeableYes || o.MergeStatus == MergeStatusUnknown:
@@ -235,9 +242,9 @@ func Gate(o *GateObserved, now time.Time) Verdict {
 	}
 }
 
-// countedChecks returns the names of those checks that count and failed, and of those that have not finished, each
-// sorted and separated by commas.
-func countedChecks(checks []Check) (failed, pending string) {
+// countedChecks returns the names of those checks that count and failed, of those that have not finished and of those
+// that wait for a person, each sorted and separated by commas.
+func countedChecks(checks []Check) (failed, pending, needsUser string) {
 	required := slices.ContainsFunc(checks, func(c Check) bool { return c.Required })
 
 	names := func(state CheckState) string {
@@ -254,7 +261,7 @@ func countedChecks(checks []Check) (failed, pending string) {
 		return strings.Join(slices.Compact(out), ",")
 	}
 
-	return names(CheckFailed), names(CheckPending)
+	return names(CheckFailed), names(CheckPending), names(CheckNeedsUser)
 }
 
 // changesRequested reports whether changes are requested and when that was last done, zero when it is not known. Without

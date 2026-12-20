@@ -96,7 +96,7 @@ esac
 `
 
 // fakeGHScript answers what muster run asks gh about o/repo, which has the ready issues 7 and 8, issue 9 when the file
-// nine is there, which waits for issue 7, and no milestone. Pull request 4<n> is the one for issue 7+n. It is in the
+// nine is there, which waits for issue 7, and the milestones in the file milestones (a JSON list, none by default). Pull request 4<n> is the one for issue 7+n. It is in the
 // state in the file pr-4<n>, open when there is none, and 40 is listed with issue 7 while that file says OPEN; once the number in the file merge-in is used up, one look at a
 // time, every pull request is merged and its issue closed. Its files are in %GITHUB%.
 //
@@ -121,6 +121,10 @@ case "$1 $2" in
       "mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"abc'"$n"'","baseRefName":"main","isInMergeQueue":'"$queued"',
       "commits":{"nodes":[{"commit":{"oid":"abc'"$n"'","statusCheckRollup":{"contexts":{"nodes":[
       {"name":"tests","status":"COMPLETED","conclusion":"'"$conclusion"'"}]}}}}]}}}}}'
+    exit ;;
+  esac
+  case "$*" in *"milestones("*)
+    echo '{"data":{"repository":{"nameWithOwner":"o/repo","page":{"nodes":'"$(cat milestones 2>/dev/null || echo '[]')"'}}}}'
     exit ;;
   esac
   nodes=""
@@ -532,6 +536,50 @@ func TestRun_FoundAfterRename(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, slices.ContainsFunc(events, func(e core.Event) bool { return e.Type == core.EventRunResumed }),
 		"the log in the old directory is resumed")
+}
+
+// A run that recorded milestone 1, titled "A" then, goes on with it after a new milestone 2 took the title "A": the
+// recorded number is kept in the resumed run, and one line names both milestones.
+func TestRun_RecordedMilestoneWinsOverReusedTitle(t *testing.T) {
+	w := newWorld(t)
+	w.write(t, `[{"number":1,"title":"A","dueOn":null}]`, w.github, "milestones")
+	w.write(t, "status: failed no network", w.bin, "result-7")
+	w.write(t, "status: failed no network", w.bin, "result-8")
+
+	var first output
+
+	require.NoError(t, w.muster(t.Context(), &first, "--milestone", "A"))
+	assert.NotContains(t, first.messages(), "Warning")
+
+	// "A" is renamed to "B" and a new milestone takes the title "A".
+	w.write(t, `[{"number":1,"title":"B","dueOn":null},{"number":2,"title":"A","dueOn":null}]`, w.github, "milestones")
+
+	var out output
+
+	require.NoError(t, w.muster(t.Context(), &out, "--milestone", "A"))
+	assert.Contains(t, out.messages(),
+		"Warning: the run follows milestone #1, now titled \"B\". Another milestone, #2, now has the title \"A\" and is not used.\n")
+	assert.Equal(t, 1, strings.Count(out.messages(), "Warning"))
+
+	events, err := store.Load(filepath.Join(store.RunDir(w.home, "o/repo", "A"), store.LogFile))
+	require.NoError(t, err)
+
+	var numbers []int
+
+	for _, e := range events {
+		if e.Type != core.EventRunStarted && e.Type != core.EventRunResumed {
+			continue
+		}
+
+		var p struct {
+			Config core.RunConfig `json:"config"`
+		}
+
+		require.NoError(t, json.Unmarshal(e.Payload, &p))
+		numbers = append(numbers, p.Config.MilestoneNumber)
+	}
+
+	assert.Equal(t, []int{1, 1}, numbers, "run_started and run_resumed record the number 1")
 }
 
 // A run with --idle-exit goes on when its queue is empty, tells what changes and starts what comes up. After Ctrl-C it

@@ -265,6 +265,10 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 		cfg.MilestoneNumber = state.Run.Config.MilestoneNumber
 	}
 
+	// A recorded milestone number wins over the title: when another milestone has the run's title now, the run keeps
+	// following the one it recorded.
+	keepRecordedMilestone(ctx, cmd.OutOrStdout(), tracker, cfg, state.Run.Config.MilestoneNumber)
+
 	// A run belongs to the checkout it was started in. Nothing is recorded before this is settled.
 	var movedFrom string
 
@@ -584,4 +588,45 @@ func orNone(s string) string {
 	}
 
 	return s
+}
+
+// milestoneByNumber finds the current title of a milestone by its number.
+type milestoneByNumber interface {
+	// MilestoneTitleByNumber returns the title of the milestone numbered number in repo, or an error wrapping
+	// github.ErrMilestoneNotFound when there is none.
+	MilestoneTitleByNumber(ctx context.Context, repo string, number int) (string, error)
+}
+
+// keepRecordedMilestone makes cfg follow the milestone numbered recorded, which the run's log holds, when the
+// milestone that cfg.MilestoneNumber names (the one titled like the run now) is another one. It then says so on w, in
+// one line naming both. Nothing changes without a recorded number, when it equals cfg.MilestoneNumber, when no
+// milestone has it any more (the title is matched, as before), or when GitHub cannot be asked.
+func keepRecordedMilestone(ctx context.Context, w io.Writer, finder milestoneByNumber, cfg *runConfig, recorded int) {
+	if cfg.Milestone == "" || recorded == 0 || cfg.MilestoneNumber == recorded {
+		return
+	}
+
+	if cfg.MilestoneNumber == 0 {
+		// The title matches no milestone, or the lookup failed: the recorded number is what is left.
+		cfg.MilestoneNumber = recorded
+
+		return
+	}
+
+	title, err := finder.MilestoneTitleByNumber(ctx, cfg.Repo, recorded)
+	if errors.Is(err, github.ErrMilestoneNotFound) {
+		return
+	}
+
+	titled := cfg.MilestoneNumber
+	cfg.MilestoneNumber = recorded
+
+	if err != nil {
+		slog.Warn("Could not read the title of the recorded milestone", slog.Any("error", err))
+
+		return
+	}
+
+	_, _ = fmt.Fprintf(w, "Warning: the run follows milestone #%d, now titled %q. Another milestone, #%d, now has the title %q and is not used.\n",
+		recorded, cleanText(title), titled, cleanText(cfg.Milestone))
 }

@@ -419,6 +419,8 @@ func gateText(w *core.Worker) string {
 			return ""
 		case w.Gate.Wait == core.WaitChecks:
 			return "waits for its checks" + detail(names)
+		case w.Gate.Wait == core.WaitApproval:
+			return "waits for a person to approve its checks" + detail(names)
 		case w.Gate.Wait == core.WaitReview:
 			return "waits for a review"
 		case w.Gate.Wait == core.WaitBlocked:

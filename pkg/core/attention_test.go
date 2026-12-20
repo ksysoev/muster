@@ -324,3 +324,46 @@ func TestIdle(t *testing.T) {
 	assert.False(t, IdleUnchecked(&s))
 	assert.False(t, IdleWithoutPR(&s))
 }
+
+// A pull request whose checks wait for a person is one item, resolved once the verdict moves on, and no fix is used.
+func TestAttentionChanges_CINeedsUser(t *testing.T) {
+	s := merging(t)
+
+	assert.Empty(t, s.sees(0, needsUser))
+	assert.Equal(t, Verdict{Kind: VerdictPending, Wait: WaitApproval, Detail: "test"}, s.state.Workers[1].Gate)
+	assert.False(t, s.state.Workers[1].Fix.Wanted)
+
+	want := AttentionOpened{Kind: AttentionCINeedsUser, Issue: 1, Text: "https://x/1: test"}
+
+	opened, resolved := AttentionChanges(&s.state, startTime)
+	assert.Equal(t, []AttentionOpened{want}, opened)
+	assert.Empty(t, resolved)
+
+	s.do(0, EventAttentionOpened, want)
+
+	opened, resolved = AttentionChanges(&s.state, startTime.Add(time.Hour))
+	assert.Empty(t, opened, "one item for as long as the wait lasts")
+	assert.Empty(t, resolved)
+
+	t.Run("the checks pass", func(t *testing.T) {
+		next := *s
+		next.state = s.state
+
+		assert.Equal(t, merge, next.sees(time.Minute, nil))
+
+		opened, resolved := AttentionChanges(&next.state, startTime.Add(time.Minute))
+		assert.Empty(t, opened)
+		assert.Len(t, resolved, 1)
+		assert.Equal(t, AttentionCINeedsUser, resolved[0].Kind)
+	})
+
+	t.Run("the checks fail", func(t *testing.T) {
+		next := *s
+		next.state = s.state
+
+		assert.Equal(t, []string{"send_fix/1/1"}, next.sees(time.Minute, red), "the first attempt, none was used")
+
+		_, resolved := AttentionChanges(&next.state, startTime.Add(time.Minute))
+		assert.Len(t, resolved, 1)
+	})
+}
