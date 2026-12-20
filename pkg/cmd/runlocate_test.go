@@ -277,14 +277,14 @@ func TestLocateRun_RealLogBeatsPointer(t *testing.T) {
 	_, err := locateRun(t.Context(), &fakeIdentifier{repoID: "42"}, home, key)
 	require.NoError(t, err)
 
-	real := writeIDRun(t, home, &core.RunConfig{Repo: "o/new", RepoID: "42"}, day.Add(-time.Hour))
+	realDir := writeIDRun(t, home, &core.RunConfig{Repo: "o/new", RepoID: "42"}, day.Add(-time.Hour))
 
 	ids := &fakeIdentifier{repoID: "42"}
 
 	loc, err := locateRun(t.Context(), ids, home, key)
 	require.NoError(t, err)
 
-	assert.Equal(t, real, loc.Dir)
+	assert.Equal(t, realDir, loc.Dir)
 	assert.Nil(t, loc.Renamed)
 	assert.Zero(t, ids.calls)
 }
@@ -294,25 +294,33 @@ func TestLocateRun_StalePointer(t *testing.T) {
 	key := runKey{Repo: "o/new"}
 
 	tests := []struct {
-		name    string
 		breakIt func(t *testing.T, home, target string)
+		name    string
 	}{
-		{name: "target gone", breakIt: func(t *testing.T, _, target string) { require.NoError(t, os.RemoveAll(target)) }},
+		{name: "target gone", breakIt: func(t *testing.T, _, target string) {
+			t.Helper()
+			require.NoError(t, os.RemoveAll(target))
+		}},
 		{name: "target log gone", breakIt: func(t *testing.T, _, target string) {
+			t.Helper()
 			require.NoError(t, os.Remove(filepath.Join(target, store.LogFile)))
 		}},
 		{name: "target resumed with other IDs", breakIt: func(t *testing.T, _, target string) {
+			t.Helper()
 			raw, err := json.Marshal(core.RunResumed{Config: core.RunConfig{Repo: "o/old", RepoID: "99"}})
 			require.NoError(t, err)
 			appendRaw(t, target, day.Add(time.Minute), core.EventRunResumed, string(raw))
 		}},
 		{name: "target unreadable", breakIt: func(t *testing.T, _, target string) {
+			t.Helper()
 			require.NoError(t, os.WriteFile(filepath.Join(target, store.LogFile), []byte("not json\n"), 0o600))
 		}},
 		{name: "pointer is garbage", breakIt: func(t *testing.T, home, _ string) {
+			t.Helper()
 			require.NoError(t, os.WriteFile(filepath.Join(store.RunDir(home, key.Repo, ""), pointerFile), []byte("{"), 0o600))
 		}},
 		{name: "pointer leaves the state home", breakIt: func(t *testing.T, home, _ string) {
+			t.Helper()
 			require.NoError(t, os.WriteFile(filepath.Join(store.RunDir(home, key.Repo, ""), pointerFile),
 				[]byte(`{"dir":"../x","repo_id":"42"}`), 0o600))
 		}},
