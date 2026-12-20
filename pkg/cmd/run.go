@@ -629,5 +629,4 @@ func keepRecordedMilestone(ctx context.Context, w io.Writer, finder milestoneByN
 
 	_, _ = fmt.Fprintf(w, "Warning: the run follows milestone #%d, now titled %q. Another milestone, #%d, now has the title %q and is not used.\n",
 		recorded, cleanText(title), titled, cleanText(cfg.Milestone))
-
 }
