@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -390,5 +392,48 @@ func TestRun_EveryKeyHasFlagExceptNotify(t *testing.T) {
 		}
 
 		assert.NotNil(t, cmd.Flags().Lookup(flagName(key)), key)
+	}
+}
+
+type fakeTitleFinder struct {
+	err   error
+	title string
+}
+
+func (f fakeTitleFinder) MilestoneTitleByNumber(context.Context, string, int) (string, error) {
+	return f.title, f.err
+}
+
+func TestKeepRecordedMilestone(t *testing.T) {
+	tests := []struct {
+		finder     fakeTitleFinder
+		name       string
+		warning    string
+		cfgNumber  int
+		recorded   int
+		wantNumber int
+	}{
+		{name: "agree", finder: fakeTitleFinder{title: "B"}, cfgNumber: 1, recorded: 1, wantNumber: 1},
+		{name: "no recorded number", cfgNumber: 2, recorded: 0, wantNumber: 2},
+		{name: "title matches nothing", cfgNumber: 0, recorded: 1, wantNumber: 1},
+		{name: "recorded milestone deleted", finder: fakeTitleFinder{err: github.ErrMilestoneNotFound}, cfgNumber: 2, recorded: 1, wantNumber: 2},
+		{
+			name: "another milestone has the title", finder: fakeTitleFinder{title: "B"}, cfgNumber: 2, recorded: 1, wantNumber: 1,
+			warning: "Warning: the run follows milestone #1, now titled \"B\". Another milestone, #2, now has the title \"A\" and is not used.\n",
+		},
+		{name: "lookup fails", finder: fakeTitleFinder{err: errors.New("no network")}, cfgNumber: 2, recorded: 1, wantNumber: 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &runConfig{Repo: "o/r", Milestone: "A", MilestoneNumber: tt.cfgNumber}
+
+			var out strings.Builder
+
+			keepRecordedMilestone(t.Context(), &out, tt.finder, cfg, tt.recorded)
+
+			assert.Equal(t, tt.wantNumber, cfg.MilestoneNumber)
+			assert.Equal(t, tt.warning, out.String())
+		})
 	}
 }

@@ -637,7 +637,8 @@ func TestTracker_ReadBacklog_RecordedNumber(t *testing.T) {
 		wantErr   bool
 	}{
 		{name: "renamed milestone is read by its number", milestone: "A", number: 1, want: "B"},
-		{name: "the title wins while it matches", milestone: "Other", number: 1, want: "Other"},
+		{name: "the number wins while the title matches another milestone", milestone: "Other", number: 1, want: "B"},
+		{name: "the title matches when the number is 0", milestone: "Other", want: "Other"},
 		{name: "no number, no milestone", milestone: "A", wantErr: true},
 		{name: "number of no milestone", milestone: "A", number: 9, wantErr: true},
 	}
@@ -662,6 +663,34 @@ func TestTracker_ReadBacklog_RecordedNumber(t *testing.T) {
 			assert.Equal(t, tt.want, got.Backlog.Milestone)
 		})
 	}
+}
+
+// A milestone renamed to B, then another one titled A: the backlog read of the run that recorded number 1 reads the
+// issues of milestone 1, not those of the new A.
+func TestTracker_ReadBacklog_RecordedNumberOverReusedTitle(t *testing.T) {
+	f := &fakeGitHub{
+		viewer:         "me",
+		milestones:     []map[string]any{{"number": 1, "title": "B", "dueOn": nil}, {"number": 2, "title": "A", "dueOn": nil}},
+		issues:         []map[string]any{plainIssue(1), plainIssue(2)},
+		issueMilestone: map[int]int{1: 1, 2: 2},
+	}
+
+	got, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", "A", 1)
+	require.NoError(t, err)
+	assert.Equal(t, "B", got.Backlog.Milestone)
+	require.Len(t, got.Tasks, 1)
+	assert.Equal(t, 1, got.Tasks[0].Number)
+}
+
+func TestTracker_MilestoneTitleByNumber(t *testing.T) {
+	f := &fakeGitHub{milestones: []map[string]any{{"number": 4, "title": " B ", "dueOn": nil}, {"number": 5, "title": "4", "dueOn": nil}}}
+
+	title, err := New(f.runner(t)).MilestoneTitleByNumber(context.Background(), "o/r", 4)
+	require.NoError(t, err)
+	assert.Equal(t, "B", title)
+
+	_, err = New(f.runner(t)).MilestoneTitleByNumber(context.Background(), "o/r", 9)
+	require.ErrorIs(t, err, ErrMilestoneNotFound)
 }
 
 func TestTracker_MilestoneNumber(t *testing.T) {

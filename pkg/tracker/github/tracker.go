@@ -43,9 +43,10 @@ func New(gh Runner) *Tracker {
 }
 
 // ReadBacklog returns the open issues of repo ("owner/repo") in scope, with every page read: the issues of
-// milestone, matched by exact title first and else by number, or every open issue when milestone is empty.
-// When no milestone has that title and number is not 0, the milestone with that number is read: a run records it,
-// so that it goes on after the milestone is renamed.
+// milestone, matched by number first when number is not 0 and else by exact title or number, or every open issue when milestone is empty.
+// When number is not 0 and a milestone has it, that milestone is read whatever its title is now: a run records the
+// number, so that it goes on after the milestone is renamed, and does not switch to another milestone that took the
+// title later. Without such a milestone the title is matched.
 // It also reads the login of the user gh is logged in as and the numbers of every open issue of repo. The backlog's
 // Repo is the repository's canonical name as GitHub reports it, which may differ from repo in case or after a
 // rename or transfer.
@@ -133,6 +134,28 @@ func (t *Tracker) MilestoneTitle(ctx context.Context, repo, milestone string) (s
 	}
 
 	return strings.TrimSpace(ms.Title), nil
+}
+
+// MilestoneTitleByNumber returns the title, without surrounding white space, of the milestone of repo ("owner/repo")
+// numbered number, among open and closed milestones. The errors are those of MilestoneTitle.
+func (t *Tracker) MilestoneTitleByNumber(ctx context.Context, repo string, number int) (string, error) {
+	r, err := t.query(repo)
+	if err != nil {
+		return "", err
+	}
+
+	nodes, err := paginate[milestoneNode](ctx, r, milestonesQuery)
+	if err != nil {
+		return "", fmt.Errorf("failed to read milestones of %s/%s: %w", r.owner, r.name, err)
+	}
+
+	for i := range nodes {
+		if nodes[i].Number == number {
+			return strings.TrimSpace(nodes[i].Title), nil
+		}
+	}
+
+	return "", fmt.Errorf("%w: number %d in %s/%s", ErrMilestoneNotFound, number, r.owner, r.name)
 }
 
 // MilestoneNumber returns the number of milestone in repo ("owner/repo"), which a rename of the milestone keeps.
@@ -386,22 +409,28 @@ type milestoneNode struct {
 	Number int        `json:"number"`
 }
 
-// milestone returns the milestone of the repository that findMilestone finds for milestone or else the one numbered
-// number, when that is not 0. It returns an error wrapping ErrMilestoneNotFound when there is none.
+// milestone returns the milestone of the repository numbered number, when that is not 0 and there is one, or else the
+// one that findMilestone finds for milestone. It returns an error wrapping ErrMilestoneNotFound when there is none.
 func (r *repoQuery) milestone(ctx context.Context, milestone string, number int) (*milestoneNode, error) {
 	nodes, err := paginate[milestoneNode](ctx, r, milestonesQuery)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read milestones of %s/%s: %w", r.owner, r.name, err)
 	}
 
-	ms := findMilestone(nodes, milestone)
+	var ms *milestoneNode
 
-	if ms == nil && number != 0 {
+	if number != 0 {
 		for i := range nodes {
 			if nodes[i].Number == number {
 				ms = &nodes[i]
+
+				break
 			}
 		}
+	}
+
+	if ms == nil {
+		ms = findMilestone(nodes, milestone)
 	}
 
 	if ms == nil {
