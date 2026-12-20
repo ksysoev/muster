@@ -19,8 +19,11 @@ import (
 // fixTimeout limits the whole read of the logs and reviews that a fix holds.
 const fixTimeout = 90 * time.Second
 
+// checkRunsPage is the number of check runs that one read of a commit takes.
+const checkRunsPage = 100
+
 // ansiPattern matches the escape sequences that colour a log.
-var ansiPattern = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]")
+var ansiPattern = regexp.MustCompile("\x1b\\[[0-9;?]*[\\x20-\\x2f]*[@-~]")
 
 // ReadFixContext reads the failed job logs of the pull request at url for VerdictRed, and its reviews and review
 // comments that request changes for VerdictChangesRequested. What cannot be read is told by the Err fields of the
@@ -112,7 +115,7 @@ func (f *Forge) readFailedJobs(ctx context.Context, repo, sha string) ([]core.Fa
 		} `json:"check_runs"`
 	}
 
-	if err := f.getJSON(ctx, &runs, "api", fmt.Sprintf("repos/%s/commits/%s/check-runs?filter=latest&per_page=100", repo, sha)); err != nil {
+	if err := f.getJSON(ctx, &runs, "api", fmt.Sprintf("repos/%s/commits/%s/check-runs?filter=latest&per_page=%d", repo, sha, checkRunsPage)); err != nil {
 		return nil, err
 	}
 
@@ -143,6 +146,10 @@ func (f *Forge) readFailedJobs(ctx context.Context, repo, sha string) ([]core.Fa
 
 	if err := errors.Join(errs...); err != nil {
 		return jobs, err
+	}
+
+	if len(jobs) == 0 && len(runs.CheckRuns) >= checkRunsPage {
+		return nil, fmt.Errorf("only the first %d check runs were read, so a failed job may be missing", checkRunsPage)
 	}
 
 	return jobs, nil
@@ -191,14 +198,14 @@ func (f *Forge) readChangesReviews(ctx context.Context, repo, number string) ([]
 // apiComment is an inline review comment in GitHub's answer.
 type apiComment struct {
 	CreatedAt time.Time `json:"created_at"`
+	Line      *int      `json:"line"`
+	Original  *int      `json:"original_line"`
 	User      struct {
 		Login string `json:"login"`
 	} `json:"user"`
 	CommitID string `json:"commit_id"`
 	Path     string `json:"path"`
 	Body     string `json:"body"`
-	Line     *int   `json:"line"`
-	Original *int   `json:"original_line"`
 }
 
 // readReviewComments returns the inline review comments made on the commit head, oldest first, or the newest

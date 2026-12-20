@@ -191,8 +191,8 @@ func TestEngine_Run_Fixes(t *testing.T) {
 // The logs that are read go into the details file only, and a read that failed does not keep the fix from being sent.
 func TestEngine_Run_FixDetailsRead(t *testing.T) {
 	tests := []struct {
-		name    string
 		context core.FixContext
+		name    string
 		want    string
 	}{
 		{

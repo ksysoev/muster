@@ -136,7 +136,7 @@ func TestForge_ReadFixContext_ChangesRequested(t *testing.T) {
 	})
 
 	t.Run("newest comments when none is on the head commit", func(t *testing.T) {
-		var items []string
+		items := make([]string, 0, 25)
 
 		for i := range 25 {
 			items = append(items, fmt.Sprintf(`{"user":{"login":"a"},"commit_id":"old","path":"f.go","line":%d,"created_at":"2026-01-01T10:%02d:00Z","body":"c%d"}`, i+1, i, i))

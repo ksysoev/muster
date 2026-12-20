@@ -391,15 +391,6 @@ func cut(s string, n int) string {
 	return s
 }
 
-// orNone returns s, or words for it when it is empty.
-func orNone(s string) string {
-	if s == "" {
-		return "(no text)"
-	}
-
-	return s
-}
-
 // baseOf returns the base branch that a verdict names in its detail, or words for it when it names none.
 func baseOf(detail string) string {
 	if detail == "" {
