@@ -23,7 +23,7 @@ func TestExecRunner_run_KillsProcessGroup(t *testing.T) {
 	childFile := filepath.Join(dir, "child")
 	stub := filepath.Join(dir, "gh")
 	body := "#!/bin/sh\nsleep 60 >/dev/null 2>&1 &\necho $! > '" + childFile + "'\nwait\n"
-	require.NoError(t, os.WriteFile(stub, []byte(body), 0o700))
+	require.NoError(t, os.WriteFile(stub, []byte(body), 0o700)) //nolint:gosec // G306: the fake gh must be executable
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
