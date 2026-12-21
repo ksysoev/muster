@@ -38,11 +38,12 @@ const (
 )
 
 // MergePullRequest merges a pull request at the commit cmd.Head, which GitHub checks. It squashes when the repository
-// and the rules of the base branch allow that, else makes a merge commit, else rebases. A repository with a merge
+// and the rules of the base branch allow that, else makes a merge commit, else rebases. When GitHub refuses a method
+// and the pull request is still open, the next allowed one is tried at once, at the same commit. A repository with a merge
 // queue decides itself and takes the request only; the result is core.MergeQueued then.
 //
 // A pull request that is merged already is core.MergeDone without a method. When gh fails, the pull request is looked at
-// once more, as it may have been merged nevertheless.
+// once more, as it may have been merged nevertheless. When every method failed, the error lists each with its reason.
 func (f *Forge) MergePullRequest(ctx context.Context, cmd core.MergePullRequest) (core.MergeFinished, error) {
 	_, number, err := parsePullRequest(cmd.URL)
 	if err != nil {
@@ -63,36 +64,67 @@ func (f *Forge) MergePullRequest(ctx context.Context, cmd core.MergePullRequest)
 		return core.MergeFinished{}, ErrNotMergeable
 	}
 
-	method, unread, err := f.mergeMethod(ctx, cmd.Repo, number)
+	methods, unread, err := f.mergeMethods(ctx, cmd.Repo, number)
 	if err != nil {
 		return core.MergeFinished{}, err
 	}
 
-	_, mergeErr := f.gh.Run(ctx, "pr", "merge", number, "--repo", cmd.Repo, "--"+method, "--match-head-commit", cmd.Head)
+	var refused refusals
 
-	state, err = f.PullRequestState(ctx, cmd.Repo, cmd.URL)
+	for _, method := range methods {
+		_, mergeErr := f.gh.Run(ctx, "pr", "merge", number, "--repo", cmd.Repo, "--"+method, "--match-head-commit", cmd.Head)
 
-	switch {
-	case err == nil && state == core.PullRequestMerged:
-		return core.MergeFinished{State: core.MergeDone, Method: method}, nil
-	case mergeErr != nil && unread != nil:
-		return core.MergeFinished{}, fmt.Errorf("failed to merge the pull request (%w; %w)", mergeErr, unread)
-	case mergeErr != nil:
-		return core.MergeFinished{}, fmt.Errorf("failed to merge the pull request: %w", mergeErr)
-	default:
-		return core.MergeFinished{State: core.MergeQueued, Method: method}, nil
+		state, err = f.PullRequestState(ctx, cmd.Repo, cmd.URL)
+
+		switch {
+		case err == nil && state == core.PullRequestMerged:
+			return core.MergeFinished{State: core.MergeDone, Method: method}, nil
+		case mergeErr == nil:
+			return core.MergeFinished{State: core.MergeQueued, Method: method}, nil
+		}
+
+		refused = append(refused, fmt.Errorf("%s: %w", method, mergeErr))
+
+		// Only a pull request that is open for sure can be tried with the next method. GitHub does not tell a refused
+		// method from other failures in a way that is stable, so any failure moves on.
+		if err != nil || state != core.PullRequestOpen {
+			break
+		}
 	}
+
+	if unread != nil {
+		return core.MergeFinished{}, fmt.Errorf("failed to merge the pull request (%w; %w)", refused, unread)
+	}
+
+	return core.MergeFinished{}, fmt.Errorf("failed to merge the pull request: %w", refused)
 }
 
-// mergeMethod returns the best way to merge that repo allows for the pull request, named like the flag of gh pr merge.
-// The rules that are active on the base branch of the pull request narrow what the repository allows: a pull
-// request rule can list the methods it allows, and a rule for a linear history excludes merge commits. When the
-// rules cannot be read, the settings of the repository decide alone, and the second result tells why the rules are
-// unreadable; it is nil otherwise.
-func (f *Forge) mergeMethod(ctx context.Context, repo, number string) (method string, unread, err error) {
+// refusals holds the errors of the methods that were tried, in order. It reads as one line.
+type refusals []error
+
+// Error lists each method with its error.
+func (r refusals) Error() string {
+	parts := make([]string, len(r))
+	for i, err := range r {
+		parts[i] = err.Error()
+	}
+
+	return strings.Join(parts, "; ")
+}
+
+// Unwrap returns the errors of all methods.
+func (r refusals) Unwrap() []error { return r }
+
+// mergeMethods returns the ways to merge that repo allows for the pull request, best first (squash, merge, rebase),
+// named like the flags of gh pr merge. The rules that are active on the base branch of the pull request narrow what
+// the repository allows: a pull request rule can list the methods it allows, and a rule for a linear history excludes
+// merge commits. Classic branch protection is not read, as that takes admin rights, so GitHub may refuse the first
+// method; the caller then tries the next one. When the rules cannot be read, the settings of the repository decide
+// alone, and the second result tells why the rules are unreadable; it is nil otherwise.
+func (f *Forge) mergeMethods(ctx context.Context, repo, number string) (methods []string, unread, err error) {
 	out, err := f.gh.Run(ctx, "repo", "view", repo, "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed")
 	if err != nil {
-		return "", nil, fmt.Errorf("failed to read the repository's merge methods: %w", err)
+		return nil, nil, fmt.Errorf("failed to read the repository's merge methods: %w", err)
 	}
 
 	var allowed struct {
@@ -102,22 +134,29 @@ func (f *Forge) mergeMethod(ctx context.Context, repo, number string) (method st
 	}
 
 	if err := json.Unmarshal(out, &allowed); err != nil {
-		return "", nil, fmt.Errorf("%w: %w", ErrBadResponse, err)
+		return nil, nil, fmt.Errorf("%w: %w", ErrBadResponse, err)
 	}
 
 	byRules, unread := f.ruledMethods(ctx, repo, number)
 	permitted := func(method string) bool { return byRules == nil || byRules[method] }
 
-	switch {
-	case allowed.Squash && permitted("squash"):
-		return "squash", unread, nil
-	case allowed.Merge && permitted("merge"):
-		return "merge", unread, nil
-	case allowed.Rebase && permitted("rebase"):
-		return "rebase", unread, nil
-	default:
-		return "", nil, ErrNoMethod
+	if allowed.Squash && permitted("squash") {
+		methods = append(methods, "squash")
 	}
+
+	if allowed.Merge && permitted("merge") {
+		methods = append(methods, "merge")
+	}
+
+	if allowed.Rebase && permitted("rebase") {
+		methods = append(methods, "rebase")
+	}
+
+	if len(methods) == 0 {
+		return nil, nil, ErrNoMethod
+	}
+
+	return methods, unread, nil
 }
 
 // ruledMethods returns the methods that the rules on the base branch of a pull request allow, or nil when they do not
