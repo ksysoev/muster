@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/runtime/claude"
 	"github.com/ksysoev/muster/pkg/store"
 )
 
@@ -165,7 +166,7 @@ func (s *scene) Take(context.Context) ([]core.AnswerRequest, error) {
 // config is the configuration of an engine in the scene.
 func (s *scene) config(log core.Store) Config {
 	return Config{
-		Store: log, Tracker: s, Runtime: s, Forge: s, Clock: s, Answers: s, AnswerInterval: time.Hour,
+		Store: log, Tracker: s, Runtime: s, Forge: s, Clock: s, Answers: s, Hints: claude.Hints{}, AnswerInterval: time.Hour,
 		PollInterval: time.Millisecond, PullRequestInterval: time.Nanosecond, BacklogInterval: time.Nanosecond,
 	}
 }
@@ -600,7 +601,7 @@ func TestEngine_Answer_NotSent(t *testing.T) {
 	s.looks = sees(3, question)
 
 	r := core.AnswerRequest{ID: "r1", Issue: 7, Item: 7, Text: "A"}
-	err := New(Config{Store: log, Runtime: s, Clock: s}).Answer(t.Context(), r)
+	err := New(Config{Store: log, Runtime: s, Clock: s, Hints: claude.Hints{}}).Answer(t.Context(), r)
 
 	var notSent *NotSentError
 
@@ -609,7 +610,7 @@ func TestEngine_Answer_NotSent(t *testing.T) {
 
 	s.sendErr = nil
 
-	require.NoError(t, New(Config{Store: log, Runtime: s, Clock: s}).Answer(t.Context(), r))
+	require.NoError(t, New(Config{Store: log, Runtime: s, Clock: s, Hints: claude.Hints{}}).Answer(t.Context(), r))
 	assert.Len(t, s.sent, 2)
 }
 
@@ -666,7 +667,7 @@ func TestEngine_Answer(t *testing.T) {
 				r.Item = 7
 			}
 
-			err := New(Config{Store: log, Runtime: s, Clock: s}).Answer(t.Context(), r)
+			err := New(Config{Store: log, Runtime: s, Clock: s, Hints: claude.Hints{}}).Answer(t.Context(), r)
 			if tt.wantErr == "" {
 				require.NoError(t, err)
 			} else {
@@ -684,7 +685,7 @@ func TestEngine_Answer(t *testing.T) {
 
 				var refused *core.AnswerRefusedError
 
-				require.ErrorAs(t, New(Config{Store: log, Runtime: s, Clock: s}).Answer(t.Context(), r), &refused)
+				require.ErrorAs(t, New(Config{Store: log, Runtime: s, Clock: s, Hints: claude.Hints{}}).Answer(t.Context(), r), &refused)
 				assert.Contains(t, refused.Error(), "was answered")
 				assert.Len(t, s.sent, tt.sent, "a question is answered once")
 			}

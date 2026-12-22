@@ -9,10 +9,11 @@ import (
 )
 
 // attentionText says in one line what item is about and what the user can do, where s is the state it is open in. It
-// is what muster run prints, what the notify command gets and what muster status lists.
-func attentionText(item *core.Attention, s *core.State) string {
+// is what muster run prints, what the notify command gets and what muster status lists. The commands it names are those
+// of hints.
+func attentionText(item *core.Attention, s *core.State, hints core.Hints) string {
 	ref := issueRef(item.Issue)
-	attach := "claude attach " + item.Worker
+	attach := hints.Attach(item.Worker)
 
 	// Nobody starts it, with a worker of this run on it already, whatever becomes of the label.
 	notBefore := "; it is not started before"
@@ -28,7 +29,7 @@ func attentionText(item *core.Attention, s *core.State) string {
 	case core.AttentionQuestion:
 		what, action = ref+" asks"+detail(item.Text), answerCommand(item.Issue, s)+", or "+attach
 		if w := s.Workers[item.Issue]; w.Answer.Undelivered() {
-			action = attach + " and paste your answer, or claude rm " + item.Worker + " to give the worker up. Your answer: " + w.Answer.Text
+			action = attach + " and paste your answer, or " + hints.Remove(item.Worker) + " to give the worker up. Your answer: " + w.Answer.Text
 		}
 	case core.AttentionDialog:
 		what, action = ref+" waits in a dialog"+detail(item.Text), attach
@@ -56,12 +57,12 @@ func attentionText(item *core.Attention, s *core.State) string {
 		action = "approve the workflow runs or run the checks again; muster does not re-run CI and merges once they pass"
 	case core.AttentionUnreadable:
 		what = "cannot read the workers' states for " + minutes(core.UnreadableAfter) + detail(item.Text)
-		action = "check claude agents --json"
+		action = "check " + hints.InspectSessions()
 	case core.AttentionGitHubUnreadable:
 		what = "muster can't reach GitHub for " + minutes(core.UnreadableAfter) + detail(item.Text)
 		action = "check gh auth status and gh api rate_limit"
 	case core.AttentionFixUndelivered:
-		what, action = fixText(item, s)
+		what, action = fixText(item, s, hints)
 	case core.AttentionGaveUp:
 		w := s.Workers[item.Issue]
 		what = ref + ": muster gave up on its pull request " + item.Text + " (" + gaveUpText(&w) + ")"
@@ -71,17 +72,17 @@ func attentionText(item *core.Attention, s *core.State) string {
 			action = "it is yours now, its worktree is kept: " + w.Worktree
 		}
 	default:
-		what, action = ref+" needs you ("+string(item.Kind)+")", "claude agents"
+		what, action = ref+" needs you ("+string(item.Kind)+")", hints.Sessions()
 	}
 
 	return cleanText(what + " — " + action)
 }
 
 // fixText returns what attentionText says about item, of the kind core.AttentionFixUndelivered, where s is the state it
-// is open in.
-func fixText(item *core.Attention, s *core.State) (what, action string) {
+// is open in, naming the commands of hints.
+func fixText(item *core.Attention, s *core.State, hints core.Hints) (what, action string) {
 	ref := issueRef(item.Issue)
-	attach := "claude attach " + item.Worker
+	attach := hints.Attach(item.Worker)
 
 	w := s.Workers[item.Issue]
 	if w.FixNotStarted() {
@@ -91,6 +92,16 @@ func fixText(item *core.Attention, s *core.State) (what, action string) {
 
 	return ref + ": the fix of its pull request may not have reached the worker (" + item.Text + ")",
 		attach + " and paste: " + w.Fix.Text
+}
+
+// callName returns how the user is told of call: the agent's own command for CallAgents, as hints names it, and the
+// name of the call for the others.
+func callName(call string, hints core.Hints) string {
+	if call == core.CallAgents {
+		return hints.Sessions()
+	}
+
+	return call
 }
 
 // sendingText is attentionText for the question of a worker whose answer a process is sending right now.

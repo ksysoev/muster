@@ -49,6 +49,8 @@ type Config struct {
 	Runtime core.Runtime
 	// Forge reads the workers' pull requests and merges them.
 	Forge core.Forge
+	// Hints are the commands of the agent's program the user is told to type. It is required.
+	Hints core.Hints
 	// Clock tells how long something has needed the user, the system's time when nil. It must agree with the clock of
 	// Store.
 	Clock core.Clock
@@ -555,7 +557,7 @@ func (e *Engine) found(ctx context.Context, p *core.FindWorker, ref core.WorkerR
 
 // settleAgents records how the calls of core.CallAgents that began at the time started went, see settle.
 func (e *Engine) settleAgents(ctx context.Context, started time.Time, failed error, read bool) error {
-	return e.settle(ctx, core.ProviderClaude, core.CallAgents, started, failed, read, core.ErrWorkersUnreadable.Error()+": ")
+	return e.settle(ctx, core.ProviderAgent, core.CallAgents, started, failed, read, core.ErrWorkersUnreadable.Error()+": ")
 }
 
 // leaveStarting returns err, which says why it is not known whether the worker of issue was started, unless the run
@@ -1089,7 +1091,7 @@ func (e *Engine) observeAgents(ctx context.Context) error {
 	return e.settleAgents(ctx, started, failed, looked)
 }
 
-// watchesAgents reports whether a worker is active, also one whose start is not settled, so that claude agents is called.
+// watchesAgents reports whether a worker is active, also one whose start is not settled, so that the agent's session list is read.
 func (e *Engine) watchesAgents() bool {
 	for issue := range e.state.Workers {
 		if w := e.state.Workers[issue]; w.Active() {

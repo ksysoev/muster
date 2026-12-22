@@ -242,7 +242,7 @@ func TestReduce_AttentionEvents(t *testing.T) {
 			check: func(t *testing.T, s State) {
 				t.Helper()
 				assert.Equal(t, map[string]Degradation{
-					CallAgents: {Since: finishTime, Provider: ProviderClaude, Call: CallAgents, Error: "why", Failures: 1},
+					CallAgents: {Since: finishTime, Provider: ProviderAgent, Call: CallAgents, Error: "why", Failures: 1},
 				}, s.Degraded)
 			},
 		},
@@ -250,7 +250,7 @@ func TestReduce_AttentionEvents(t *testing.T) {
 			name: "unreadable twice", in: unreadable, typ: EventWorkersUnreadable, payload: `{"reason":"other"}`,
 			check: func(t *testing.T, s State) {
 				t.Helper()
-				assert.Equal(t, Degradation{Since: startTime, Provider: ProviderClaude, Call: CallAgents, Error: "other", Failures: 2},
+				assert.Equal(t, Degradation{Since: startTime, Provider: ProviderAgent, Call: CallAgents, Error: "other", Failures: 2},
 					s.Degraded[CallAgents])
 			},
 		},

@@ -47,15 +47,15 @@ type statusTable struct {
 }
 
 // buildStatusTable derives the table from s, at the time now. It reads nothing but s, so that the process that runs and
-// "muster status" show the same.
-func buildStatusTable(s *core.State, now time.Time) statusTable {
+// "muster status" show the same. The commands it names are those of hints.
+func buildStatusTable(s *core.State, now time.Time, hints core.Hints) statusTable {
 	t := statusTable{queue: queueLine(s)}
 
 	for _, issue := range slices.Sorted(maps.Keys(s.Workers)) {
 		w := s.Workers[issue]
 		t.rows = append(t.rows, statusRow{
 			issue: issue, title: workerTitle(s, &w), session: orDash(w.ID), phase: phaseText(&w), activeAt: w.ActiveAt,
-			pr: prCell(&w, s), blocked: blockedText(&w, s, now.Location()),
+			pr: prCell(&w, s), blocked: blockedText(&w, s, now.Location(), hints),
 		})
 	}
 
@@ -308,8 +308,8 @@ func gateMergeText(w *core.Worker, cfg *core.RunConfig) string {
 }
 
 // blockedText says what the worker w waits for, or "-" when it waits for nothing.
-func blockedText(w *core.Worker, s *core.State, loc *time.Location) string {
-	attach := "claude attach " + w.ID
+func blockedText(w *core.Worker, s *core.State, loc *time.Location, hints core.Hints) string {
+	attach := hints.Attach(w.ID)
 
 	switch w.Phase {
 	case core.PhaseFinished:
@@ -321,9 +321,9 @@ func blockedText(w *core.Worker, s *core.State, loc *time.Location) string {
 	case core.PhaseEnded:
 		return "ended (" + string(w.EndState) + ") with no result: " + attach
 	case core.PhaseBlocked:
-		return blockedOn(w, s)
+		return blockedOn(w, s, attach)
 	case core.PhaseIdle:
-		return idleText(w, s, loc)
+		return idleText(w, s, loc, attach)
 	default:
 		return answeredText(w, loc)
 	}
@@ -338,10 +338,8 @@ func notesIn(w *core.Worker) string {
 	return " (notes: " + w.NotesDir + ")"
 }
 
-// blockedOn says what the blocked worker w waits for.
-func blockedOn(w *core.Worker, s *core.State) string {
-	attach := "claude attach " + w.ID
-
+// blockedOn says what the blocked worker w waits for, where attach is the command that opens its session.
+func blockedOn(w *core.Worker, s *core.State, attach string) string {
 	for i := range s.Attention {
 		if a := &s.Attention[i]; a.Issue == w.Issue && a.Kind == core.AttentionStillBlocked {
 			return "still blocked after your answer: " + attach
@@ -362,8 +360,8 @@ func blockedOn(w *core.Worker, s *core.State) string {
 	}
 }
 
-// idleText says what is the matter with the idle worker w.
-func idleText(w *core.Worker, s *core.State, loc *time.Location) string {
+// idleText says what is the matter with the idle worker w, where attach is the command that opens its session.
+func idleText(w *core.Worker, s *core.State, loc *time.Location, attach string) string {
 	for i := range s.Attention {
 		a := &s.Attention[i]
 		if a.Issue != w.Issue {
@@ -374,9 +372,9 @@ func idleText(w *core.Worker, s *core.State, loc *time.Location) string {
 		case core.AttentionStalled:
 			return "stalled: idle with no result"
 		case core.AttentionNoResult:
-			return "done without result.md, PR open: claude attach " + w.ID
+			return "done without result.md, PR open: " + attach
 		case core.AttentionFixUndelivered:
-			return "fix may not have arrived: claude attach " + w.ID
+			return "fix may not have arrived: " + attach
 		default:
 		}
 	}

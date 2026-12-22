@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/runtime/claude"
 	"github.com/ksysoev/muster/pkg/store"
 )
 
@@ -135,7 +136,7 @@ var merged = append(slices.Clone(cleaned), core.EventPullRequestObserved)
 func (f *fixture) run(ctx context.Context) error {
 	return New(Config{
 		Store: f.store, Tracker: f.tracker, Forge: f.forge, Runtime: f.runtime, PollInterval: time.Millisecond, PullRequestInterval: time.Nanosecond,
-		Clock: &tickingClock{}, inline: true,
+		Clock: &tickingClock{}, Hints: claude.Hints{}, inline: true,
 		OnEvent: func(e core.Event, s *core.State) {
 			f.events = append(f.events, e)
 			f.state = *s
@@ -375,7 +376,7 @@ func TestEngine_Run_ReadsMilestoneByRecordedNumber(t *testing.T) {
 
 	err := New(Config{
 		Store: f.store, Tracker: f.tracker, Forge: f.forge, Runtime: f.runtime, PollInterval: time.Millisecond,
-		PullRequestInterval: time.Nanosecond, Clock: &tickingClock{}, inline: true,
+		PullRequestInterval: time.Nanosecond, Clock: &tickingClock{}, Hints: claude.Hints{}, inline: true,
 	}).Run(t.Context(), cfg)
 
 	require.NoError(t, err)
@@ -480,7 +481,7 @@ func TestEngine_Run_InterruptedEarly(t *testing.T) {
 		f := newFixture(t, store.NewMemory(fixedClock{}))
 		f.backlog(7)
 
-		e := New(Config{Store: f.store, Tracker: f.tracker, Runtime: f.runtime, OnEvent: func(ev core.Event, _ *core.State) {
+		e := New(Config{Store: f.store, Tracker: f.tracker, Runtime: f.runtime, Hints: claude.Hints{}, OnEvent: func(ev core.Event, _ *core.State) {
 			if ev.Type == core.EventBacklogObserved {
 				cancel()
 			}
@@ -661,7 +662,7 @@ func TestEngine_Run_WorkersUnreadable(t *testing.T) {
 			var p core.ProviderDegraded
 
 			require.NoError(t, json.Unmarshal(e.Payload, &p))
-			assert.Equal(t, core.ProviderClaude, p.Provider)
+			assert.Equal(t, core.ProviderAgent, p.Provider)
 			assert.Equal(t, core.CallAgents, p.Call)
 			assert.Equal(t, "no list", p.Error)
 

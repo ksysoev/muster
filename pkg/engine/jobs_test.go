@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/runtime/claude"
 	"github.com/ksysoev/muster/pkg/store"
 )
 
@@ -89,7 +90,7 @@ func TestEngine_Run_KeepNotesDoesNotHoldUpTheLoop(t *testing.T) {
 	var kept core.NotesKept
 
 	e := New(Config{
-		Store: store.NewMemory(fixedClock{}), Tracker: tracker, Runtime: runtime, Forge: forge,
+		Store: store.NewMemory(fixedClock{}), Tracker: tracker, Runtime: runtime, Forge: forge, Hints: claude.Hints{},
 		PollInterval: time.Millisecond, PullRequestInterval: time.Nanosecond,
 		OnEvent: func(ev core.Event, _ *core.State) {
 			if ev.Type == core.EventNotesKept {

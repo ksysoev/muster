@@ -95,8 +95,8 @@ func (e *AnswerRefusedError) Error() string { return e.Reason }
 
 // CheckAnswer returns an *AnswerRefusedError unless r may be given to the worker of its issue: the worker must wait for
 // an answer to a question in plain text, to which none was given yet, and it must be the question the user saw.
-// A permission prompt and a dialog are never answered by muster.
-func CheckAnswer(s *State, r *AnswerRequest) error {
+// A permission prompt and a dialog are never answered by muster. The refusals name the commands of hints.
+func CheckAnswer(s *State, r *AnswerRequest, hints Hints) error {
 	w, ok := s.Workers[r.Issue]
 	ref := "#" + strconv.Itoa(r.Issue)
 
@@ -106,18 +106,18 @@ func CheckAnswer(s *State, r *AnswerRequest) error {
 	case !w.Active():
 		return NewAnswerRefusedError("the worker of " + ref + " has reached its end, it waits for no answer")
 	case w.Phase == PhaseBlocked && w.BlockedOn == BlockedOnPermission:
-		return NewAnswerRefusedError(fmt.Sprintf("%s waits for a permission, which muster never gives: claude attach %s", ref, w.ID))
+		return NewAnswerRefusedError(fmt.Sprintf("%s waits for a permission, which muster never gives: %s", ref, hints.Attach(w.ID)))
 	case w.Phase == PhaseBlocked && w.BlockedOn == BlockedOnDialog:
-		return NewAnswerRefusedError(fmt.Sprintf("%s waits in a dialog, which a message cannot answer: claude attach %s", ref, w.ID))
+		return NewAnswerRefusedError(fmt.Sprintf("%s waits in a dialog, which a message cannot answer: %s", ref, hints.Attach(w.ID)))
 	case w.Phase != PhaseBlocked:
 		return NewAnswerRefusedError(fmt.Sprintf("%s asks no question now, its worker is %s", ref, w.Phase))
 	case w.answered() && w.Answer.Undelivered():
 		return NewAnswerRefusedError(fmt.Sprintf("this question of %s was answered at %s, but the answer may not have reached the worker "+
-			"(claude rm %s gives the worker up): claude attach %s and paste it: %s",
-			ref, w.Answer.GivenAt.UTC().Format(time.RFC3339), w.ID, w.ID, w.Answer.Text))
+			"(%s gives the worker up): %s and paste it: %s",
+			ref, w.Answer.GivenAt.UTC().Format(time.RFC3339), hints.Remove(w.ID), hints.Attach(w.ID), w.Answer.Text))
 	case w.answered():
-		return NewAnswerRefusedError(fmt.Sprintf("this question of %s was answered already, at %s. To add something: claude attach %s",
-			ref, w.Answer.GivenAt.UTC().Format(time.RFC3339), w.ID))
+		return NewAnswerRefusedError(fmt.Sprintf("this question of %s was answered already, at %s. To add something: %s",
+			ref, w.Answer.GivenAt.UTC().Format(time.RFC3339), hints.Attach(w.ID)))
 	}
 
 	if item, ok := OpenQuestion(s, r.Issue); !ok || item.ID != r.Item {

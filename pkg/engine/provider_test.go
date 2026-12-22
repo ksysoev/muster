@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/runtime/claude"
 	"github.com/ksysoev/muster/pkg/store"
 )
 
@@ -255,7 +256,7 @@ func TestEngine_Run_AgentsDegraded(t *testing.T) {
 	require.Len(t, failures, 3)
 
 	for _, p := range failures {
-		assert.Equal(t, core.ProviderDegraded{Provider: core.ProviderClaude, Call: core.CallAgents, Error: "no login", RetryAt: p.RetryAt}, p)
+		assert.Equal(t, core.ProviderDegraded{Provider: core.ProviderAgent, Call: core.CallAgents, Error: "no login", RetryAt: p.RetryAt}, p)
 	}
 
 	_, _, state := replayStarts(t, log)
@@ -613,7 +614,7 @@ func engineWith(t *testing.T, runtime core.Runtime, forge core.Forge, workers ..
 
 	clock := &manualClock{now: startTime}
 	log := store.NewMemory(clock)
-	e := New(Config{Store: log, Clock: clock, Runtime: runtime, Forge: forge, PollInterval: 30 * time.Second})
+	e := New(Config{Store: log, Clock: clock, Runtime: runtime, Forge: forge, Hints: claude.Hints{}, PollInterval: 30 * time.Second})
 	e.state.Run.Config = testConfig()
 	e.state.Workers = make(map[int]core.Worker)
 
@@ -637,7 +638,7 @@ func TestEngine_StreakWithoutCall(t *testing.T) {
 		provider core.Provider
 	}{
 		{
-			name: "claude agents", provider: core.ProviderClaude, call: core.CallAgents,
+			name: "claude agents", provider: core.ProviderAgent, call: core.CallAgents,
 			setup: func(r *core.MockRuntime) {
 				r.EXPECT().ObserveWorkers(mock.Anything, []core.Worker(nil)).Return(nil, nil).Once()
 			},
@@ -674,7 +675,7 @@ func TestEngine_ResultsWhileAgentsDegraded(t *testing.T) {
 	runtime.EXPECT().ReadResults(mock.Anything, []core.Worker{working}).Return([]core.WorkerFinished{result}, nil).Once()
 
 	e, log := engineWith(t, runtime, nil, working)
-	require.NoError(t, e.degraded(t.Context(), core.ProviderClaude, core.CallAgents, startTime, errors.New("no login")))
+	require.NoError(t, e.degraded(t.Context(), core.ProviderAgent, core.CallAgents, startTime, errors.New("no login")))
 	require.False(t, e.due(core.CallAgents, startTime))
 
 	require.NoError(t, e.observeAgents(t.Context()))

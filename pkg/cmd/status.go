@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/runtime/claude"
 	"github.com/ksysoev/muster/pkg/store"
 	"github.com/ksysoev/muster/pkg/tracker/github"
 )
@@ -312,6 +313,8 @@ func replay(events []core.Event) (core.State, error) {
 // A started run shows the repository as recorded in its configuration, falling back to repo, and below the header the
 // status table, the one "muster run" prints, and what needs the user, with its age at the time now.
 func printStatus(w io.Writer, repo, milestone string, view *runView, now time.Time) {
+	hints := claude.Hints{}
+
 	run := &view.state.Run
 
 	scope := allOpenIssues
@@ -344,9 +347,9 @@ func printStatus(w io.Writer, repo, milestone string, view *runView, now time.Ti
 	_, _ = fmt.Fprintf(w, "started: %s\n", formatTime(run.StartedAt))
 	_, _ = fmt.Fprintf(w, "status: %s\n", statusText(view))
 
-	printFailing(w, &view.state, now)
+	printFailing(w, &view.state, now, hints)
 
-	table := buildStatusTable(&view.state, now)
+	table := buildStatusTable(&view.state, now, hints)
 	table.render(w, now)
 
 	items := view.state.Attention
@@ -359,7 +362,7 @@ func printStatus(w io.Writer, repo, milestone string, view *runView, now time.Ti
 	_, _ = fmt.Fprintf(w, "attention: %d\n", len(items))
 
 	for i := range items {
-		text := attentionText(&items[i], &view.state)
+		text := attentionText(&items[i], &view.state, hints)
 
 		// Without a process nobody knows whether the answer arrived.
 		worker := view.state.Workers[items[i].Issue]
@@ -372,8 +375,8 @@ func printStatus(w io.Writer, repo, milestone string, view *runView, now time.Ti
 }
 
 // printFailing writes to w the calls of providers that fail in the run of s that is not finished, one line each with
-// how long they have been failing at the time now. It writes nothing when none fails.
-func printFailing(w io.Writer, s *core.State, now time.Time) {
+// how long they have been failing at the time now, named as hints names them. It writes nothing when none fails.
+func printFailing(w io.Writer, s *core.State, now time.Time, hints core.Hints) {
 	if s.Run.Finished || len(s.Degraded) == 0 {
 		return
 	}
@@ -388,7 +391,7 @@ func printFailing(w io.Writer, s *core.State, now time.Time) {
 			failures = "failure"
 		}
 
-		_, _ = fmt.Fprintf(w, "  %s  %s: %s (%d %s since %s)\n", ageText(now.Sub(d.Since)), call, cleanText(d.Error), d.Failures,
+		_, _ = fmt.Fprintf(w, "  %s  %s: %s (%d %s since %s)\n", ageText(now.Sub(d.Since)), callName(call, hints), cleanText(d.Error), d.Failures,
 			failures, formatTime(d.Since))
 	}
 }

@@ -27,6 +27,8 @@ type reporter struct {
 	gates map[int]string
 	// shown is what the last table printed said, without the time of the workers' last activity.
 	shown string
+	// hints are the commands the user is told to type.
+	hints core.Hints
 	// configDir is Claude Code's configuration directory, for the final report.
 	configDir string
 	// waiting are the pull requests the user was last told about waiting for.
@@ -104,7 +106,7 @@ func (r *reporter) event(e core.Event, s *core.State) { //nolint:gocritic // hug
 	case core.EventAttentionOpened:
 		for i := range s.Attention {
 			if s.Attention[i].ID == e.Seq {
-				text := attentionText(&s.Attention[i], s)
+				text := attentionText(&s.Attention[i], s, r.hints)
 				r.line("%s", text)
 				r.notifier.notify(text)
 			}
@@ -133,7 +135,7 @@ func (r *reporter) provider(e *core.Event, s *core.State) {
 	}
 
 	if e.Type == core.EventProviderRecovered {
-		r.line("%s works again", p.Call)
+		r.line("%s works again", callName(p.Call, r.hints))
 
 		return
 	}
@@ -147,7 +149,7 @@ func (r *reporter) provider(e *core.Event, s *core.State) {
 		retry = "GitHub's rate limit is hit, retrying after " + p.RetryAt.Local().Format(time.TimeOnly)
 	}
 
-	r.line("%s failed: %s; %s", p.Call, p.Error, retry)
+	r.line("%s failed: %s; %s", callName(p.Call, r.hints), p.Error, retry)
 }
 
 // answer prints how the user's answer to a worker went, where s is the state after e.
@@ -172,8 +174,8 @@ func (r *reporter) answer(e *core.Event, s *core.State) {
 			return
 		}
 
-		r.line("#%d: your answer was not delivered (%s), paste it yourself: claude attach %s, or give the worker up: claude rm %s",
-			p.Issue, p.Reason, p.ID, p.ID)
+		r.line("#%d: your answer was not delivered (%s), paste it yourself: %s, or give the worker up: %s",
+			p.Issue, p.Reason, r.hints.Attach(p.ID), r.hints.Remove(p.ID))
 	default:
 		r.line("#%d: answer refused: %s", p.Issue, p.Reason)
 	}
@@ -210,7 +212,7 @@ func (r *reporter) fix(e *core.Event, s *core.State) error {
 			return nil
 		}
 
-		r.line("#%d: the fix may not have reached worker %s (%s), paste it yourself: claude attach %s", p.Issue, p.ID, p.Reason, p.ID)
+		r.line("#%d: the fix may not have reached worker %s (%s), paste it yourself: %s", p.Issue, p.ID, p.Reason, r.hints.Attach(p.ID))
 	default:
 		var g core.GaveUp
 		if err := json.Unmarshal(e.Payload, &g); err != nil {
@@ -223,7 +225,7 @@ func (r *reporter) fix(e *core.Event, s *core.State) error {
 			return nil
 		}
 
-		r.line("#%d: gave up on %s (%s), worker %s kept: claude attach %s", g.Issue, g.URL, gaveUpText(&w), w.ID, w.ID)
+		r.line("#%d: gave up on %s (%s), worker %s kept: %s", g.Issue, g.URL, gaveUpText(&w), w.ID, r.hints.Attach(w.ID))
 	}
 
 	return nil
@@ -266,7 +268,7 @@ func (r *reporter) change(e *core.Event) {
 
 		r.line("%s #%d %s%s", p.Kind, p.Issue, p.Status, within(detail))
 	case p.Worker != "":
-		r.line("gone #%d %s: closed or not in scope any more, its worker keeps running: claude attach %s", p.Issue, p.Worker, p.Worker)
+		r.line("gone #%d %s: closed or not in scope any more, its worker keeps running: %s", p.Issue, p.Worker, r.hints.Attach(p.Worker))
 	default:
 		r.line("gone #%d: closed or not in scope any more", p.Issue)
 	}
@@ -510,7 +512,7 @@ func (r *reporter) resumed(s *core.State, now time.Time) {
 		}
 
 		if w.Active() && w.ID != "" {
-			r.line("#%d already has session %s (%s), look in with: claude attach %s", w.Issue, w.Name, w.ID, w.ID)
+			r.line("#%d already has session %s (%s), look in with: %s", w.Issue, w.Name, w.ID, r.hints.Attach(w.ID))
 
 			// Only changes are events, so a worker that is idle already would not be mentioned again.
 			if w.Phase == core.PhaseIdle {
@@ -520,7 +522,7 @@ func (r *reporter) resumed(s *core.State, now time.Time) {
 	}
 
 	for i := range s.Attention {
-		r.line("%s", attentionText(&s.Attention[i], s))
+		r.line("%s", attentionText(&s.Attention[i], s, r.hints))
 	}
 
 	if core.WaitsForWork(s) && !core.IdleOver(s, now) {
@@ -534,8 +536,8 @@ func (r *reporter) worker(w *core.Worker) {
 	case core.PhaseStarting:
 		r.line("#%d starting, this can take a minute", w.Issue)
 	case core.PhaseStarted:
-		r.line("#%d started: session %s (%s) in .claude/worktrees/%s, look in with: claude attach %s",
-			w.Issue, w.Name, w.ID, w.Worktree, w.ID)
+		r.line("#%d started: session %s (%s) in %s, look in with: %s",
+			w.Issue, w.Name, w.ID, r.hints.Worktree(w.Worktree), r.hints.Attach(w.ID))
 	case core.PhaseStartFailed:
 		if w.StartFailure == core.StartFailedWorktreeExists {
 			r.line("#%d not started: %s, left from an earlier run? muster leaves it alone", w.Issue, w.Reason)
@@ -547,7 +549,7 @@ func (r *reporter) worker(w *core.Worker) {
 	case core.PhaseWorking:
 		r.line("#%d working", w.Issue)
 	case core.PhaseIdle:
-		r.line("#%d idle with no result yet, it may wait for a background job or for you: claude attach %s", w.Issue, w.ID)
+		r.line("#%d idle with no result yet, it may wait for a background job or for you: %s", w.Issue, r.hints.Attach(w.ID))
 	case core.PhaseEnded:
 		if w.EndState == core.EndGone {
 			r.line("#%d ended without a result (%s)", w.Issue, w.EndState)
@@ -555,7 +557,7 @@ func (r *reporter) worker(w *core.Worker) {
 			return
 		}
 
-		r.line("#%d ended without a result (%s): claude attach %s", w.Issue, w.EndState, w.ID)
+		r.line("#%d ended without a result (%s): %s", w.Issue, w.EndState, r.hints.Attach(w.ID))
 	case core.PhaseFinished:
 		r.result(w)
 	default:
@@ -565,7 +567,7 @@ func (r *reporter) worker(w *core.Worker) {
 // result prints the result w reported.
 func (r *reporter) result(w *core.Worker) {
 	if w.Result.Status != core.ResultPROpen {
-		r.line("#%d %s: %s — claude attach %s", w.Issue, w.Result.Status, w.Result.Reason, w.ID)
+		r.line("#%d %s: %s — %s", w.Issue, w.Result.Status, w.Result.Reason, r.hints.Attach(w.ID))
 
 		return
 	}
@@ -669,7 +671,7 @@ func (r *reporter) batch(s *core.State) {
 	}
 
 	// A batch that only moved the last activity of workers has nothing to add to what the user saw.
-	if t := buildStatusTable(&r.state, r.clock()); r.printed == r.tableAt && t.signature() == r.shown {
+	if t := buildStatusTable(&r.state, r.clock(), r.hints); r.printed == r.tableAt && t.signature() == r.shown {
 		return
 	}
 
@@ -679,7 +681,7 @@ func (r *reporter) batch(s *core.State) {
 // table prints the status table of the state of r and remembers what it said.
 func (r *reporter) table() {
 	now := r.clock()
-	t := buildStatusTable(&r.state, now)
+	t := buildStatusTable(&r.state, now, r.hints)
 
 	t.render(r.w, now)
 
@@ -696,7 +698,7 @@ func (r *reporter) tick() {
 		return
 	}
 
-	t := buildStatusTable(&r.state, r.clock())
+	t := buildStatusTable(&r.state, r.clock(), r.hints)
 	if t.signature() == r.shown {
 		return
 	}
@@ -742,6 +744,6 @@ func (r *reporter) final() {
 
 	_, _ = fmt.Fprintln(r.w)
 
-	report := finalReport{s: &r.state, configDir: r.configDir, now: r.clock()}
+	report := finalReport{s: &r.state, hints: r.hints, configDir: r.configDir, now: r.clock()}
 	report.print(r.w)
 }

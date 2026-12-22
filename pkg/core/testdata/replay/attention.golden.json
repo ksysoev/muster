@@ -40,10 +40,10 @@
       "8": "ready"
     },
     "degraded": {
-      "claude agents": {
+      "agent sessions": {
         "since": "2026-12-17T10:13:00Z",
-        "provider": "claude",
-        "call": "claude agents",
+        "provider": "agent",
+        "call": "agent sessions",
         "error": "no login",
         "failures": 1
       }
