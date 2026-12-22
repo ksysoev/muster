@@ -7,9 +7,6 @@ import (
 	"os/exec"
 )
 
-// setProcessGroup does nothing on this platform.
-func setProcessGroup(_ *exec.Cmd) {}
-
 // setSession does nothing on this platform.
 func setSession(_ *exec.Cmd) {}
 

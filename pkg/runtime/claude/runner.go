@@ -4,22 +4,18 @@
 package claude
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/ksysoev/muster/pkg/proc"
 )
 
 // ErrNotFound is returned when the claude executable cannot be found.
 var ErrNotFound = errors.New("claude (Claude Code) not found in PATH: install it from https://docs.claude.com/en/docs/claude-code")
-
-// pipeDelay is how long to wait for claude's output to be closed once claude has exited. The daemon it starts may
-// inherit the pipes and keep them open.
-const pipeDelay = 5 * time.Second
 
 // defaultCallTimeout limits a call of claude whose context has no deadline, so that a claude that hangs does not hold up
 // a run.
@@ -88,44 +84,29 @@ type ExecRunner struct {
 // Run runs claude. See Runner. A call whose context has no deadline is stopped after Timeout. claude gets a process group of its own, so that Ctrl-C in the terminal reaches muster
 // only and never a session that is being started.
 func (r ExecRunner) Run(ctx context.Context, dir string, args ...string) (Output, error) {
-	if _, ok := ctx.Deadline(); !ok {
-		var cancel context.CancelFunc
+	// GroupOwn on purpose: #73 decided that the end of the context kills claude alone and never what it started, the
+	// daemon and the session that is being started.
+	res, f := proc.Run(ctx, proc.Command{
+		Path:    cmp.Or(r.Path, "claude"),
+		Args:    args,
+		Dir:     dir,
+		Timeout: cmp.Or(r.Timeout, defaultCallTimeout),
+		Group:   proc.GroupOwn,
+	})
+	out := Output{Stdout: res.Stdout, Stderr: res.Stderr}
 
-		ctx, cancel = context.WithTimeout(ctx, cmp.Or(r.Timeout, defaultCallTimeout))
-		defer cancel()
-	}
-
-	var stdout, stderr bytes.Buffer
-
-	cmd := exec.CommandContext(ctx, cmp.Or(r.Path, "claude"), args...) //nolint:gosec // G204: the arguments are muster's own, no shell is involved
-	cmd.Dir = dir
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	cmd.WaitDelay = pipeDelay
-	setProcessGroup(cmd)
-
-	err := cmd.Run()
-	out := Output{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
-
-	// ErrWaitDelay means claude itself exited with status 0 and only the pipes stayed open.
-	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
+	switch {
+	case f == nil:
 		return out, nil
-	}
-
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return out, fmt.Errorf("failed to run claude: %w", ctxErr)
-	}
-
-	if errors.Is(err, exec.ErrNotFound) {
+	case f.CtxErr != nil:
+		return out, fmt.Errorf("failed to run claude: %w", f.CtxErr)
+	case f.NotFound:
 		return out, ErrNotFound
-	}
-
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		err = newCommandError(args, exitErr.ExitCode(), &out)
+	case f.Exited:
+		err := newCommandError(args, f.ExitCode, &out)
 
 		return out, err
+	default:
+		return out, fmt.Errorf("failed to run claude: %w", f.Err)
 	}
-
-	return out, fmt.Errorf("failed to run claude: %w", err)
 }
