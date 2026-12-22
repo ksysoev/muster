@@ -448,8 +448,18 @@ func TestRun_KiroTrustTools(t *testing.T) {
 		file string
 		want []string
 		args []string
+		set  bool
 	}{
 		{name: "unset trusts all"},
+		{name: "flag all trusts all", args: []string{"--kiro-trust-tools", "all"}, set: true},
+		{name: "env all trusts all", env: map[string]string{"MUSTER_KIRO_TRUST_TOOLS": " all "}, set: true},
+		{name: "file string all trusts all", file: "kiro_trust_tools: all\n", set: true},
+		{name: "file list of all trusts all", file: "kiro_trust_tools: [all]\n", set: true},
+		{name: "all over a file list", file: "kiro_trust_tools: [read]\n", args: []string{"--kiro-trust-tools=all"}, set: true},
+		{name: "all among other tools is a tool", args: []string{"--kiro-trust-tools=all,read"}, want: []string{"all", "read"}},
+		{name: "file list with all among others", file: "kiro_trust_tools: [read, all]\n", want: []string{"read", "all"}},
+		{name: "all twice is a list", args: []string{"--kiro-trust-tools=all,all"}, want: []string{"all", "all"}},
+		{name: "all in another case is a tool", args: []string{"--kiro-trust-tools=ALL"}, want: []string{"ALL"}},
 		{name: "file list", file: "kiro_trust_tools: [read, \" write \"]\n", want: []string{"read", "write"}},
 		{name: "file empty list trusts none", file: "kiro_trust_tools: []\n", want: []string{}},
 		{name: "file string", file: "kiro_trust_tools: read,shell\n", want: []string{"read", "shell"}},
@@ -499,7 +509,7 @@ func TestRun_KiroTrustTools(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, cfg.KiroTrustTools)
-			assert.Equal(t, tt.want != nil, cfg.KiroTrustToolsSet, "set only when given")
+			assert.Equal(t, tt.want != nil || tt.set, cfg.KiroTrustToolsSet, "set only when given")
 		})
 	}
 }

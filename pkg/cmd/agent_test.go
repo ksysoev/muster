@@ -190,6 +190,15 @@ func TestResumedTrust(t *testing.T) {
 			want: []string{}, wantOut: "kiro_trust_tools changes from (all) to (none).\n",
 		},
 		{
+			name: "resume of a list with all", agent: "kiro", started: true, recorded: list("fs_read"), set: true,
+			wantOut: "kiro_trust_tools changes from fs_read to (all).\n",
+		},
+		{
+			name: "resume of none with all", agent: "kiro", started: true, recorded: list(), set: true,
+			wantOut: "kiro_trust_tools changes from (none) to (all).\n",
+		},
+		{name: "resume of an old log with all says nothing", agent: "kiro", started: true, set: true},
+		{
 			name: "resume of none with a list", agent: "kiro", started: true, recorded: list(), tools: []string{"fs_read"}, set: true,
 			want: []string{"fs_read"}, wantOut: "kiro_trust_tools changes from (none) to fs_read.\n",
 		},

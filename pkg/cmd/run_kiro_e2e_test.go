@@ -356,6 +356,23 @@ func TestRun_KiroTrustToolsOnResume(t *testing.T) {
 			wantOut:    "agent: kiro\nkiro_trust_tools: fs_read\n",
 		},
 		{
+			name: "all replaces a list", startArgs: []string{"--kiro-trust-tools", "fs_read"}, resumeArgs: []string{"--kiro-trust-tools", "all"},
+			wantFlags: []string{"--trust-tools=fs_read", "--trust-all-tools"}, wantRecorded: []string{`["fs_read"]`, ""},
+			wantChange: "kiro_trust_tools changes from fs_read to (all).\n",
+			wantOut:    "agent: kiro\nkiro_trust_tools: (all)\n",
+		},
+		{
+			name: "all replaces no tools", startArgs: []string{"--kiro-trust-tools="}, resumeArgs: []string{"--kiro-trust-tools", "all"},
+			wantFlags: []string{"--trust-tools=", "--trust-all-tools"}, wantRecorded: []string{`[]`, ""},
+			wantChange: "kiro_trust_tools changes from (none) to (all).\n",
+			wantOut:    "agent: kiro\nkiro_trust_tools: (all)\n",
+		},
+		{
+			name: "all on a run that trusts all says nothing", startArgs: []string{"--kiro-trust-tools", "all"}, resumeArgs: []string{"--kiro-trust-tools", "all"},
+			wantFlags: []string{"--trust-all-tools", "--trust-all-tools"}, wantRecorded: []string{"", ""},
+			wantOut: "agent: kiro\nkiro_trust_tools: (all)\n",
+		},
+		{
 			name: "the same value says nothing", startArgs: []string{"--kiro-trust-tools", "fs_read"}, resumeArgs: []string{"--kiro-trust-tools", "fs_read"},
 			wantFlags: []string{"--trust-tools=fs_read", "--trust-tools=fs_read"}, wantRecorded: []string{`["fs_read"]`, `["fs_read"]`},
 			wantOut: "agent: kiro\nkiro_trust_tools: fs_read\n",

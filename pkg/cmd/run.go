@@ -51,6 +51,8 @@ const (
 	keyNotifyCommand  = "notify_command"
 	keyAgent          = "agent"
 	keyKiroTrustTools = "kiro_trust_tools"
+	// trustAllTools is the value of kiro_trust_tools that trusts every tool.
+	trustAllTools = "all"
 )
 
 // permissionModes are the values accepted by --permission-mode.
@@ -148,9 +150,11 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 			".kiro/skills or .agents/skills of the default branch of origin. It trusts every tool, or only those of\n" +
 			"--kiro-trust-tools (a list in the config file, else separated by commas; set to nothing, it trusts none),\n" +
 			"and a tool that is not trusted is denied. The run's log records the setting: a resumed run keeps it, and\n" +
-			"one given on resume replaces it, which the run says. \"muster status\" shows it. Answers and fixes are\n" +
-			"sent by resuming the worker's session for another turn (kiro-cli chat --resume-id <id>), trusting the\n" +
-			"tools of this run's settings (muster answer: those the worker was started with).\n\n" +
+			"one given on resume replaces it, which the run says. The value all, alone, trusts every tool: it is how\n" +
+			"a resumed run goes back to all tools, so a tool named all cannot be listed on its own. \"muster status\"\n" +
+			"shows the setting. Answers and fixes are sent by resuming the worker's session for another turn\n" +
+			"(kiro-cli chat --resume-id <id>), trusting the tools of this run's settings (muster answer: those the\n" +
+			"worker was started with).\n\n" +
 			"Ctrl-C stops muster only, the workers keep going. Running the same command again picks them up from the\n" +
 			"run's event log. An issue that had a worker is never started again. A worktree left from an earlier run is\n" +
 			"reported and not touched.\n\n" +
@@ -200,7 +204,7 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 	f.String(flagName(keyAgent), defaultAgent,
 		fmt.Sprintf("program that runs the workers (%s); a resumed run keeps the one it was started with", strings.Join(agentNames, ", ")))
 	f.String(flagName(keyKiroTrustTools), "",
-		"tools that kiro workers may use, separated by commas, empty for none (default: all tools); a resumed run keeps its own unless one is given")
+		"tools that kiro workers may use, separated by commas, empty for none (default: all tools), or all for every tool; a resumed run keeps its own unless one is given")
 	f.Bool(flagName(keyNoMerge), false, "do not merge pull requests that pass (default: off, passing pull requests are merged)")
 	f.BoolVarP(&yes, "yes", "y", false, "start without asking when the workers would bill metered usage")
 
@@ -546,7 +550,7 @@ func buildRunConfig(v *viper.Viper) (*runConfig, error) {
 
 	if v.IsSet(keyKiroTrustTools) {
 		cfg.KiroTrustToolsSet = true
-		cfg.KiroTrustTools = listSetting(v.Get(keyKiroTrustTools))
+		cfg.KiroTrustTools = trustSetting(v.Get(keyKiroTrustTools))
 	}
 
 	noMerge := strings.TrimSpace(v.GetString(keyNoMerge))
@@ -586,6 +590,18 @@ func listSetting(raw any) []string {
 	}
 
 	return list
+}
+
+// trustSetting returns the tools that the kiro_trust_tools setting names, read as listSetting reads a list: nil to
+// trust them all, when the setting is the single item "all", and else the list, empty to trust none. "all" is told
+// by its exact spelling, as a tool's name is, and it is one tool among the others in a longer list.
+func trustSetting(raw any) []string {
+	tools := listSetting(raw)
+	if len(tools) == 1 && tools[0] == trustAllTools {
+		return nil
+	}
+
+	return tools
 }
 
 // intSetting reads key as a whole number and checks it is at least lo and, when hi is not below lo, at most hi.
