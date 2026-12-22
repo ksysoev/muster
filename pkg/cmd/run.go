@@ -100,6 +100,9 @@ type runConfig struct {
 	NoMerge         bool
 	// AgentSet is true when the agent was given by a flag, the environment or the config file, not by default.
 	AgentSet bool
+	// KiroTrustToolsSet is true when the tools of the Kiro workers were given by a flag, the environment or the
+	// config file.
+	KiroTrustToolsSet bool
 }
 
 // newRunCommand creates the "run" subcommand.
@@ -144,9 +147,10 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 			"logged in and Kiro must have the implement-issue skill, in ~/.kiro/skills or ~/.agents/skills, or pushed in\n" +
 			".kiro/skills or .agents/skills of the default branch of origin. It trusts every tool, or only those of\n" +
 			"--kiro-trust-tools (a list in the config file, else separated by commas; set to nothing, it trusts none),\n" +
-			"and a tool that is not trusted is denied. Answers and fixes are sent by resuming the worker's session for\n" +
-			"another turn (kiro-cli chat --resume-id <id>), trusting the tools of this run's settings (muster answer:\n" +
-			"those the worker was started with).\n\n" +
+			"and a tool that is not trusted is denied. The run's log records the setting: a resumed run keeps it, and\n" +
+			"one given on resume replaces it, which the run says. \"muster status\" shows it. Answers and fixes are\n" +
+			"sent by resuming the worker's session for another turn (kiro-cli chat --resume-id <id>), trusting the\n" +
+			"tools of this run's settings (muster answer: those the worker was started with).\n\n" +
 			"Ctrl-C stops muster only, the workers keep going. Running the same command again picks them up from the\n" +
 			"run's event log. An issue that had a worker is never started again. A worktree left from an earlier run is\n" +
 			"reported and not touched.\n\n" +
@@ -178,8 +182,6 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 				return err
 			}
 
-			printRunConfig(cmd.OutOrStdout(), cfg)
-
 			return runRun(cmd, tracker, cfg, yes)
 		},
 	}
@@ -198,14 +200,15 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 	f.String(flagName(keyAgent), defaultAgent,
 		fmt.Sprintf("program that runs the workers (%s); a resumed run keeps the one it was started with", strings.Join(agentNames, ", ")))
 	f.String(flagName(keyKiroTrustTools), "",
-		"tools that kiro workers may use, separated by commas, empty for none (default: all tools)")
+		"tools that kiro workers may use, separated by commas, empty for none (default: all tools); a resumed run keeps its own unless one is given")
 	f.Bool(flagName(keyNoMerge), false, "do not merge pull requests that pass (default: off, passing pull requests are merged)")
 	f.BoolVarP(&yes, "yes", "y", false, "start without asking when the workers would bill metered usage")
 
 	return cmd
 }
 
-// runRun runs the engine on the event log of the run that cfg names, once everything a run needs is checked.
+// runRun runs the engine on the event log of the run that cfg names, once everything a run needs is checked. It prints
+// the configuration once the agent and the tools of the Kiro workers are settled with the log.
 func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes bool) (err error) {
 	ctx := cmd.Context()
 
@@ -302,6 +305,12 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 		return err
 	}
 
+	// It keeps the tools its Kiro workers may use too, unless others are given now.
+	cfg.KiroTrustTools = resumedTrust(cmd.OutOrStdout(), cfg, &state.Run)
+
+	// The configuration is printed once the log has had its say, so that it shows what the run goes on with.
+	printRunConfig(cmd.OutOrStdout(), cfg)
+
 	agent, err := newAgent(cfg.Agent, dir, gitDir, kiro.Options{TrustTools: cfg.KiroTrustTools})
 	if err != nil {
 		return err
@@ -382,11 +391,20 @@ func preflight(ctx context.Context, auth authChecker, rt preflightChecker) error
 	return nil
 }
 
-// core returns the configuration as it is recorded in the run's log.
+// core returns the configuration as it is recorded in the run's log. The tools of the Kiro workers are recorded only
+// when they are set: as a list of their own, empty when no tool is trusted.
 func (c *runConfig) core() core.RunConfig {
+	var trust *[]string
+
+	if c.KiroTrustTools != nil {
+		tools := append([]string{}, c.KiroTrustTools...)
+		trust = &tools
+	}
+
 	return core.RunConfig{
 		Rounds: c.Rounds, Repo: c.Repo, Milestone: c.Milestone, RepoID: c.RepoID, MilestoneNumber: c.MilestoneNumber, PermissionMode: c.PermissionMode,
-		Checkout: c.Checkout, Agent: c.Agent, Parallel: c.Parallel, UpdateEvery: c.UpdateEvery, IdleExit: c.IdleExit, NoMerge: c.NoMerge,
+		Checkout: c.Checkout, Agent: c.Agent, KiroTrustTools: trust, Parallel: c.Parallel, UpdateEvery: c.UpdateEvery, IdleExit: c.IdleExit,
+		NoMerge: c.NoMerge,
 	}
 }
 
@@ -527,6 +545,7 @@ func buildRunConfig(v *viper.Viper) (*runConfig, error) {
 	}
 
 	if v.IsSet(keyKiroTrustTools) {
+		cfg.KiroTrustToolsSet = true
 		cfg.KiroTrustTools = listSetting(v.Get(keyKiroTrustTools))
 	}
 

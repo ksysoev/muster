@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,12 +12,16 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/store"
 )
 
 // fakeKiroScript is a kiro-cli that "runs" workers: a chat writes the stream of a session that ends its turn, with
 // the result of a pull request 4<n> for issue 7+n in the notes of its job directory. Its files are in the directory of
 // the script: kiro-calls gets the first argument of every call, and while logged-out is there whoami fails. While hold
-// is there a chat keeps working, for at most 30 seconds, until release-<n> is there too.
+// is there a chat keeps working, for at most 30 seconds, until release-<n> is there too. kiro-trust gets the trust flag
+// of every chat.
 const fakeKiroScript = `#!/bin/sh
 here="$(dirname "$0")"
 echo "$1" >> "$here/kiro-calls"
@@ -26,6 +31,7 @@ whoami)
   if [ -f "$here/logged-out" ]; then echo "Not logged in" >&2; exit 1; fi
   echo "Logged in with Builder ID" ;;
 chat)
+  for a in "$@"; do case "$a" in --trust*) echo "$a" >> "$here/kiro-trust" ;; esac; done
   n="${MUSTER_JOB_DIR##*-}"
   sid="sess_aaaa000$n-0000-4000-8000-00000000000$n"
   printf '{"type":"runStarted","data":{}}\n{"type":"sandboxStatus","data":{"sessionId":"%s","status":"disabled"}}\n' "$sid"
@@ -262,4 +268,172 @@ func TestRun_KiroEndToEnd(t *testing.T) {
 	require.NoError(t, w.muster(t.Context(), &third))
 	assert.True(t, strings.HasSuffix(third.messages(), "Run finished: done\n"), third.messages())
 	assert.NotContains(t, w.kiroCalls(t)[6:], "chat")
+}
+
+// recordedTrust returns the kiro_trust_tools that each run_started and run_resumed event of the run of o/repo
+// records, as JSON, empty when the event has none.
+func (w *world) recordedTrust(t *testing.T) []string {
+	t.Helper()
+
+	events, err := store.Load(filepath.Join(store.RunDir(w.home, "o/repo", ""), store.LogFile))
+	require.NoError(t, err)
+
+	var trust []string
+
+	for _, e := range events {
+		if e.Type != core.EventRunStarted && e.Type != core.EventRunResumed {
+			continue
+		}
+
+		var p struct {
+			Config map[string]json.RawMessage `json:"config"`
+		}
+
+		require.NoError(t, json.Unmarshal(e.Payload, &p))
+
+		trust = append(trust, string(p.Config["kiro_trust_tools"]))
+	}
+
+	return trust
+}
+
+// kiroTrust returns the trust flag of each chat of the fake kiro-cli, in the order they were started.
+func (w *world) kiroTrust(t *testing.T) []string {
+	t.Helper()
+
+	data, err := os.ReadFile(filepath.Join(w.bin, "kiro-trust"))
+	require.NoError(t, err)
+
+	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+}
+
+// A Kiro run records the tools its workers may use. A resume that gives none keeps them, and one that gives others,
+// by a flag, the environment or the config file, goes on with those and says so. Issue 7 is started by the first run,
+// which Ctrl-C ends, and issue 8 by the resumed one.
+func TestRun_KiroTrustToolsOnResume(t *testing.T) {
+	tests := []struct {
+		resumeEnv    *string
+		name         string
+		resumeFile   string
+		wantOut      string
+		wantChange   string
+		startArgs    []string
+		resumeArgs   []string
+		wantFlags    []string
+		wantRecorded []string
+	}{
+		{
+			name: "a list is kept", startArgs: []string{"--kiro-trust-tools", "fs_read"},
+			wantFlags: []string{"--trust-tools=fs_read", "--trust-tools=fs_read"}, wantRecorded: []string{`["fs_read"]`, `["fs_read"]`},
+			wantOut: "agent: kiro\nkiro_trust_tools: fs_read\n",
+		},
+		{
+			name: "no tools is kept", startArgs: []string{"--kiro-trust-tools="},
+			wantFlags: []string{"--trust-tools=", "--trust-tools="}, wantRecorded: []string{`[]`, `[]`},
+			wantOut: "agent: kiro\nkiro_trust_tools: (none)\n",
+		},
+		{
+			name:      "all tools is kept",
+			wantFlags: []string{"--trust-all-tools", "--trust-all-tools"}, wantRecorded: []string{"", ""},
+			wantOut: "agent: kiro\nkiro_trust_tools: (all)\n",
+		},
+		{
+			name: "a flag replaces it", startArgs: []string{"--kiro-trust-tools", "fs_read"}, resumeArgs: []string{"--kiro-trust-tools", "fs_read,fs_write"},
+			wantFlags: []string{"--trust-tools=fs_read", "--trust-tools=fs_read,fs_write"}, wantRecorded: []string{`["fs_read"]`, `["fs_read","fs_write"]`},
+			wantChange: "kiro_trust_tools changes from fs_read to fs_read,fs_write.\n",
+			wantOut:    "agent: kiro\nkiro_trust_tools: fs_read,fs_write\n",
+		},
+		{
+			name: "the environment replaces it", startArgs: []string{"--kiro-trust-tools", "fs_read"}, resumeEnv: new(string),
+			wantFlags: []string{"--trust-tools=fs_read", "--trust-tools="}, wantRecorded: []string{`["fs_read"]`, `[]`},
+			wantChange: "kiro_trust_tools changes from fs_read to (none).\n",
+			wantOut:    "agent: kiro\nkiro_trust_tools: (none)\n",
+		},
+		{
+			name: "the config file replaces it", resumeFile: "kiro_trust_tools: [fs_read]\n",
+			wantFlags: []string{"--trust-all-tools", "--trust-tools=fs_read"}, wantRecorded: []string{"", `["fs_read"]`},
+			wantChange: "kiro_trust_tools changes from (all) to fs_read.\n",
+			wantOut:    "agent: kiro\nkiro_trust_tools: fs_read\n",
+		},
+		{
+			name: "the same value says nothing", startArgs: []string{"--kiro-trust-tools", "fs_read"}, resumeArgs: []string{"--kiro-trust-tools", "fs_read"},
+			wantFlags: []string{"--trust-tools=fs_read", "--trust-tools=fs_read"}, wantRecorded: []string{`["fs_read"]`, `["fs_read"]`},
+			wantOut: "agent: kiro\nkiro_trust_tools: fs_read\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			kiroWorld(t, w)
+			w.write(t, "", w.bin, "hold")
+
+			// A worker still held when the test fails is let go, so that it ends before its files are removed.
+			t.Cleanup(func() {
+				_ = os.WriteFile(filepath.Join(w.bin, "release-7"), nil, 0o600)
+				_ = os.WriteFile(filepath.Join(w.bin, "release-8"), nil, 0o600)
+
+				time.Sleep(200 * time.Millisecond)
+			})
+
+			// First run: issue 7 is started, then Ctrl-C comes while its worker works.
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			var first output
+
+			first.when(t, cancel, "#7 working\n")
+			require.NoError(t, w.muster(ctx, &first, append([]string{"--agent", "kiro"}, tt.startArgs...)...))
+			require.ErrorIs(t, ctx.Err(), context.Canceled, "the worker was never seen working")
+
+			// Second run: the agent comes from the log, and the tools too unless they are given.
+			if tt.resumeEnv != nil {
+				t.Setenv("MUSTER_KIRO_TRUST_TOOLS", *tt.resumeEnv)
+			}
+
+			args := append([]string{"--no-merge=false"}, tt.resumeArgs...)
+			if tt.resumeFile != "" {
+				args = append(args, "--config", writeConfig(t, "c.yaml", tt.resumeFile))
+			}
+
+			w.write(t, "", w.bin, "release-7")
+			w.write(t, "", w.bin, "release-8")
+
+			var second output
+
+			require.NoError(t, w.muster(t.Context(), &second, args...))
+			assert.True(t, strings.HasSuffix(second.messages(), "Run finished: done\n"), second.messages())
+
+			assert.Equal(t, tt.wantFlags, w.kiroTrust(t), "the worker of issue 7, then that of issue 8")
+			assert.Equal(t, tt.wantRecorded, w.recordedTrust(t), "run_started, then run_resumed")
+			assert.Contains(t, second.messages(), "The run goes on with agent kiro, which it was started with.\n"+tt.wantChange+"repo: o/repo\n")
+			assert.Contains(t, second.messages(), tt.wantOut)
+
+			if tt.wantChange == "" {
+				assert.NotContains(t, second.messages(), "kiro_trust_tools changes")
+			}
+
+			status, err := statusCmd(t)
+			require.NoError(t, err)
+			assert.Contains(t, status, strings.TrimPrefix(tt.wantOut, "agent: kiro\n"))
+		})
+	}
+}
+
+// A Kiro run whose log was written before the tools were recorded trusts them all when it is resumed, and says so.
+func TestRun_KiroOldLogTrustsAllTools(t *testing.T) {
+	w := newWorld(t)
+	kiroWorld(t, w)
+	w.startedWith(t, `{"repo":"o/repo","permission_mode":"auto","agent":"kiro","parallel":1,"update_every":10,"idle_exit":0,"no_merge":true}`)
+
+	var out output
+
+	require.NoError(t, w.muster(t.Context(), &out, "--no-merge=false"))
+
+	assert.Contains(t, out.messages(), "Resuming the run started at ")
+	assert.Contains(t, out.messages(), "agent: kiro\nkiro_trust_tools: (all)\n")
+	assert.NotContains(t, out.messages(), "kiro_trust_tools changes")
+	assert.True(t, strings.HasSuffix(out.messages(), "Run finished: done\n"), out.messages())
+	assert.Equal(t, []string{"--trust-all-tools", "--trust-all-tools"}, w.kiroTrust(t))
+	assert.Equal(t, []string{"", ""}, w.recordedTrust(t))
 }

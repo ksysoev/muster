@@ -121,6 +121,11 @@ type Event struct {
 type RunConfig struct {
 	// Rounds is the number of review rounds per issue, or nil when the worker chooses.
 	Rounds *int `json:"rounds,omitempty"`
+	// KiroTrustTools are the tools that Kiro workers may use. It has three states: nil when the setting is not set,
+	// which trusts every tool, and is left out of the JSON; a pointer to an empty list, written as [], which trusts
+	// none; a pointer to a list of tools. Logs written before it was recorded have none, which trusts every tool. It
+	// is recorded for a run of another agent too, which does not use it.
+	KiroTrustTools *[]string `json:"kiro_trust_tools,omitempty"`
 	// Repo is the repository as "owner/repo".
 	Repo string `json:"repo"`
 	// Milestone is the milestone title or number the run is limited to, or empty for all open issues.

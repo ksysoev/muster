@@ -153,3 +153,77 @@ func TestResumedAgent(t *testing.T) {
 		})
 	}
 }
+
+func TestResumedTrust(t *testing.T) {
+	list := func(tools ...string) *[]string {
+		tools = append([]string{}, tools...)
+
+		return &tools
+	}
+
+	tests := []struct {
+		recorded *[]string
+		name     string
+		agent    string
+		wantOut  string
+		tools    []string
+		want     []string
+		set      bool
+		started  bool
+	}{
+		{name: "new run, unset", agent: "kiro"},
+		{name: "new run, given", agent: "kiro", tools: []string{"fs_read"}, set: true, want: []string{"fs_read"}},
+		{name: "new run, none given", agent: "kiro", tools: []string{}, set: true, want: []string{}},
+		{name: "resume unset keeps the list", agent: "kiro", started: true, recorded: list("fs_read", "fs_write"), want: []string{"fs_read", "fs_write"}},
+		{name: "resume unset keeps none", agent: "kiro", started: true, recorded: list(), want: []string{}},
+		{name: "resume unset keeps all of an old log", agent: "kiro", started: true},
+		{
+			name: "resume with another list", agent: "kiro", started: true, recorded: list("fs_read"), tools: []string{"fs_write"}, set: true,
+			want: []string{"fs_write"}, wantOut: "kiro_trust_tools changes from fs_read to fs_write.\n",
+		},
+		{
+			name: "resume with none", agent: "kiro", started: true, recorded: list("fs_read"), tools: []string{}, set: true,
+			want: []string{}, wantOut: "kiro_trust_tools changes from fs_read to (none).\n",
+		},
+		{
+			name: "resume of an old log with none", agent: "kiro", started: true, tools: []string{}, set: true,
+			want: []string{}, wantOut: "kiro_trust_tools changes from (all) to (none).\n",
+		},
+		{
+			name: "resume of none with a list", agent: "kiro", started: true, recorded: list(), tools: []string{"fs_read"}, set: true,
+			want: []string{"fs_read"}, wantOut: "kiro_trust_tools changes from (none) to fs_read.\n",
+		},
+		{
+			name: "resume with a list in another order", agent: "kiro", started: true, recorded: list("a", "b"), tools: []string{"b", "a"}, set: true,
+			want: []string{"b", "a"}, wantOut: "kiro_trust_tools changes from a,b to b,a.\n",
+		},
+		{
+			name: "control characters are dropped", agent: "kiro", started: true, recorded: list("fs\x1b[31m_read"), tools: []string{}, set: true,
+			want: []string{}, wantOut: "kiro_trust_tools changes from " + cleanText("fs\x1b[31m_read") + " to (none).\n",
+		},
+		{
+			name: "resume with the same list says nothing", agent: "kiro", started: true, recorded: list("fs_read"), tools: []string{"fs_read"}, set: true,
+			want: []string{"fs_read"},
+		},
+		{name: "resume with the same none says nothing", agent: "kiro", started: true, recorded: list(), tools: []string{}, set: true, want: []string{}},
+		{
+			name: "claude run replaces and says nothing", agent: "claude", started: true, recorded: list("fs_read"), tools: []string{"fs_write"}, set: true,
+			want: []string{"fs_write"},
+		},
+		{name: "claude run keeps the list", agent: "claude", started: true, recorded: list("fs_read"), want: []string{"fs_read"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+
+			cfg := &runConfig{Agent: tt.agent, KiroTrustTools: tt.tools, KiroTrustToolsSet: tt.set}
+			run := &core.Run{Started: tt.started, Config: core.RunConfig{Agent: tt.agent, KiroTrustTools: tt.recorded}}
+
+			got := resumedTrust(&out, cfg, run)
+
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.wantOut, out.String())
+		})
+	}
+}

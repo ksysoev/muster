@@ -499,6 +499,7 @@ func TestRun_KiroTrustTools(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, cfg.KiroTrustTools)
+			assert.Equal(t, tt.want != nil, cfg.KiroTrustToolsSet, "set only when given")
 		})
 	}
 }
