@@ -39,8 +39,8 @@ const (
 )
 
 // SendMessage sends the user's answer to a worker that ended its turn with a question: it starts kiro-cli chat
-// --resume-id with the answer, detached in the worker's worktree, with the tools trusted that the worker was started
-// with, and waits until the session takes the answer. The run writes to the end of the worker's stream, so the worker
+// --resume-id with the answer, detached in the worker's worktree, trusting the tools that resumeTrust says, and waits
+// until the session takes the answer. The run writes to the end of the worker's stream, so the worker
 // counts as working while it runs.
 //
 // It returns nil once the session took the answer. The errors wrap core.ErrNotSent when nothing was sent: also

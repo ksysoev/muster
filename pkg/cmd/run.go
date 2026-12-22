@@ -145,7 +145,8 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 			".kiro/skills or .agents/skills of the default branch of origin. It trusts every tool, or only those of\n" +
 			"--kiro-trust-tools (a list in the config file, else separated by commas; set to nothing, it trusts none),\n" +
 			"and a tool that is not trusted is denied. Answers and fixes are sent by resuming the worker's session for\n" +
-			"another turn (kiro-cli chat --resume-id <id>), with the tools trusted that it was started with.\n\n" +
+			"another turn (kiro-cli chat --resume-id <id>), trusting the tools of this run's settings (muster answer:\n" +
+			"those the worker was started with).\n\n" +
 			"Ctrl-C stops muster only, the workers keep going. Running the same command again picks them up from the\n" +
 			"run's event log. An issue that had a worker is never started again. A worktree left from an earlier run is\n" +
 			"reported and not touched.\n\n" +
