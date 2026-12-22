@@ -206,3 +206,52 @@ func TestRuntime_KeepNotes_ByWorktree_StillWorking(t *testing.T) {
 	require.ErrorIs(t, err, ErrStillWorking)
 	assert.NoDirExists(t, filepath.Join(tr.gitDir, "implement-issue", "7"), "nothing is copied")
 }
+
+// A job directory of the worktree whose job names another session is deleted by RemoveWorker all the same, so its
+// notes are kept too.
+func TestRuntime_KeepNotes_ByWorktree_OtherSession(t *testing.T) {
+	tr := newTestRepo(t)
+	tr.start(t, "done", "0")
+	tr.awaitExit(t)
+
+	notes := tr.r.JobNotes("issue-7", 7)
+	writeFile(t, "## Phase 7: PR\n", notes, "log.md")
+
+	kept := filepath.Join(tr.gitDir, "implement-issue", "7")
+	cmd := core.KeepNotes{Issue: 7, ID: "another", Worktree: "issue-7", RequestedAt: time.Now().Add(-time.Minute)}
+
+	got, err := tr.r.KeepNotes(t.Context(), cmd)
+
+	require.NoError(t, err)
+	assert.Equal(t, core.NotesKept{Issue: 7, ID: "another", Outcome: core.NotesCopied, Dir: kept, From: notes}, got)
+
+	require.NoError(t, tr.r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: "another", Worktree: "issue-7"}))
+	assert.NoDirExists(t, tr.r.jobDir("issue-7"))
+	assert.Equal(t, "## Phase 7: PR\n", readOr(filepath.Join(kept, "log.md")))
+}
+
+// A removal that was cut short leaves a job directory without a job and without notes: the notes kept before it are
+// still found.
+func TestRuntime_KeepNotes_ByWorktree_RemovalCutShort(t *testing.T) {
+	tr := newTestRepo(t)
+	ref := tr.start(t, "done", "0")
+	tr.awaitExit(t)
+
+	dir := tr.r.jobDir("issue-7")
+	writeFile(t, "## Phase 7: PR\n", tr.r.JobNotes("issue-7", 7), "log.md")
+
+	kept := filepath.Join(tr.gitDir, "implement-issue", "7")
+	cmd := core.KeepNotes{Issue: 7, ID: ref.ID, Worktree: "issue-7", RequestedAt: time.Now().Add(-time.Minute)}
+
+	got, err := tr.r.KeepNotes(t.Context(), cmd)
+	require.NoError(t, err)
+	require.Equal(t, core.NotesCopied, got.Outcome)
+
+	require.NoError(t, os.Remove(filepath.Join(dir, jobFile)))
+	require.NoError(t, os.RemoveAll(filepath.Join(dir, "implement-issue")))
+
+	got, err = tr.r.KeepNotes(t.Context(), cmd)
+
+	require.NoError(t, err)
+	assert.Equal(t, core.NotesKept{Issue: 7, ID: ref.ID, Outcome: core.NotesAlreadyKept, Dir: kept}, got)
+}

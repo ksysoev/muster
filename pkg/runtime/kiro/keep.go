@@ -56,6 +56,12 @@ func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.Notes
 		return core.NotesKept{}, err
 	}
 
+	// A directory that does not name the worker's session and has no notes is what a removal that was cut short
+	// leaves: the notes kept before it are the worker's, as when the directory is gone.
+	if job.Notes == "" && j.SessionID != cmd.ID {
+		job.Gone = true
+	}
+
 	return workfiles.Keep(r.gitDir, cmd, job, r.now())
 }
 

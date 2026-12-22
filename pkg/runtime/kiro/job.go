@@ -101,8 +101,8 @@ func (r *Runtime) locate(id, worktree string) (dir string, j job, found bool, er
 // locateWorker is locate for the notes and the removal of a worker, which must agree on the job directory: what
 // RemoveWorker deletes is what KeepNotes kept the notes of. A job directory of the worktree that does not name the
 // worker's session, as when its job.json is missing or lacks the id and the stream does not give one, is the worker's
-// all the same. The job of such a directory is empty when it cannot be read: kiro-cli is still found running by the
-// directory.
+// all the same, also when its job names another session. The job of a directory without a job.json is empty: kiro-cli
+// is still found running by the directory. A job.json that is there and cannot be read is an error, as for locate.
 func (r *Runtime) locateWorker(id, worktree string) (dir string, j job, found bool, err error) {
 	dir, j, found, err = r.locate(id, worktree)
 	if err != nil || found || worktree == "" || workfiles.IsGone(r.jobDir(worktree)) {
