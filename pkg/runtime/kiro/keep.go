@@ -47,7 +47,7 @@ func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.Notes
 		return workfiles.Keep(r.gitDir, cmd, workfiles.Job{Gone: true}, r.now())
 	}
 
-	if err := r.awaitEnd(ctx, dir, cmd.Issue, &j); err != nil {
+	if err := r.awaitExit(ctx, dir, &j); err != nil {
 		return core.NotesKept{}, err
 	}
 
@@ -57,20 +57,26 @@ func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.Notes
 	}
 
 	// A directory that does not name the worker's session and has no notes is what a removal that was cut short
-	// leaves: the notes kept before it are the worker's, as when the directory is gone.
+	// leaves, maybe with the stream: when the worker's notes were kept before it, they are the worker's, as when the
+	// directory is gone, and a question at the end of the stream was answered.
 	if job.Notes == "" && j.SessionID != cmd.ID {
-		job.Gone = true
+		kept, err := workfiles.Keep(r.gitDir, cmd, workfiles.Job{Gone: true}, r.now())
+		if err != nil || kept.Outcome == core.NotesAlreadyKept {
+			return kept, err
+		}
+	}
+
+	if err := asksQuestion(dir, cmd.Issue); err != nil {
+		return core.NotesKept{}, err
 	}
 
 	return workfiles.Keep(r.gitDir, cmd, job, r.now())
 }
 
-// awaitEnd waits until the kiro-cli of the job j in the job directory dir has exited, for up to endWait: the process of
-// the job, or one that resumes its session, as the user does to answer it (see processes.kiro). It returns an error
-// wrapping ErrAsksQuestion when the worker's last message asks the user something, unless the worker's result about
-// issue is newer than the stream: the user answered in the resumed session, which writes no stream, and the worker
-// finished there. It returns ErrStillWorking when kiro-cli still runs after the wait.
-func (r *Runtime) awaitEnd(ctx context.Context, dir string, issue int, j *job) error {
+// awaitExit waits until the kiro-cli of the job j in the job directory dir has exited, for up to endWait: the process
+// of the job, or one that resumes its session, as the user does to answer it (see processes.kiro). It returns
+// ErrStillWorking when kiro-cli still runs after the wait.
+func (r *Runtime) awaitExit(ctx context.Context, dir string, j *job) error {
 	for until := r.now().Add(r.endWait); r.running(ctx, dir, j); {
 		if !r.now().Before(until) {
 			return ErrStillWorking
@@ -83,6 +89,13 @@ func (r *Runtime) awaitEnd(ctx context.Context, dir string, issue int, j *job) e
 		}
 	}
 
+	return nil
+}
+
+// asksQuestion returns an error wrapping ErrAsksQuestion when the last message of the worker in the job directory dir,
+// whose kiro-cli has exited, asks the user something, unless the worker's result about issue is newer than the stream:
+// the user answered in the resumed session, which writes no stream, and the worker finished there.
+func asksQuestion(dir string, issue int) error {
 	stream := filepath.Join(dir, streamFile)
 
 	end, err := readFinish(stream, tailSize)
