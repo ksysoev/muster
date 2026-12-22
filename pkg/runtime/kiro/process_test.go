@@ -72,6 +72,14 @@ func TestProcesses_kiro(t *testing.T) {
 			job: job{WorktreePath: worktree},
 		},
 		{
+			name: "kiro-cli run by sh in the worktree", ps: "70 /bin/sh /usr/local/bin/kiro-cli chat --resume\n",
+			cwd: map[int]string{70: worktree}, job: job{WorktreePath: worktree}, wantPID: 70, want: true,
+		},
+		{
+			name: "a file of kiro-cli opened in the worktree", ps: "70 less kiro-cli-notes.txt\n71 vim docs/kiro-cli.md\n",
+			cwd: map[int]string{70: worktree, 71: worktree}, job: job{WorktreePath: worktree},
+		},
+		{
 			name: "the working directory unknown", ps: "70 kiro-cli chat --resume\n", job: job{WorktreePath: worktree},
 		},
 		{
@@ -87,7 +95,53 @@ func TestProcesses_kiro(t *testing.T) {
 				ps.list[i].cwd = tt.cwd[ps.list[i].pid]
 			}
 
-			pid, ok := ps.kiro(dir, &tt.job)
+			pid, ok := ps.kiro(dir, tt.job.WorktreePath, &tt.job)
+
+			assert.Equal(t, tt.want, ok)
+			assert.Equal(t, tt.wantPID, pid)
+		})
+	}
+}
+
+func TestIsKiro(t *testing.T) {
+	tests := []struct {
+		command string
+		want    bool
+	}{
+		{command: "kiro-cli chat --resume", want: true},
+		{command: "/usr/local/bin/kiro-cli chat", want: true},
+		{command: "/bin/sh /tmp/bin/kiro-cli chat", want: true},
+		{command: "less kiro-cli.log"},
+		{command: "grep kiro-cli notes.md"},
+		{command: "zsh -c kiro-cli chat"},
+		{command: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.command, func(t *testing.T) {
+			assert.Equal(t, tt.want, isKiro(tt.command))
+		})
+	}
+}
+
+func TestProcesses_unknownCwd(t *testing.T) {
+	self := os.Getpid()
+
+	tests := []struct {
+		name    string
+		list    []process
+		wantPID int
+		want    bool
+	}{
+		{name: "known", list: []process{{pid: self, command: "kiro-cli chat", cwd: "/tmp"}}},
+		{name: "not kiro-cli", list: []process{{pid: self, command: "vim"}}},
+		{name: "gone", list: []process{{pid: 1 << 30, command: "kiro-cli chat"}}},
+		{name: "unknown", list: []process{{pid: self, command: "kiro-cli chat"}}, wantPID: self, want: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pid, ok := processes{list: tt.list, listed: true}.unknownCwd()
 
 			assert.Equal(t, tt.want, ok)
 			assert.Equal(t, tt.wantPID, pid)
@@ -197,5 +251,12 @@ func TestRuntime_ResumedInWorktree(t *testing.T) {
 	err = tr.r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"})
 	require.ErrorIs(t, err, ErrStillRunning)
 	assert.ErrorContains(t, err, "(pid "+strconv.Itoa(pid)+")")
+	assert.DirExists(t, tr.r.worktreePath("issue-7"))
+
+	// The worktree is known by the job directory, also when job.json does not name it.
+	writeFile(t, "{}", tr.r.jobDir("issue-7"), jobFile)
+
+	err = tr.r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"})
+	require.ErrorIs(t, err, ErrStillRunning)
 	assert.DirExists(t, tr.r.worktreePath("issue-7"))
 }

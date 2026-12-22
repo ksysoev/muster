@@ -60,7 +60,7 @@ func (r *Runtime) observeOne(w *core.Worker, procs *processes) (core.Observation
 
 	running := false
 	if found {
-		_, running = procs.kiro(dir, &j)
+		_, running = procs.kiro(dir, r.jobWorktree(dir), &j)
 	}
 
 	result, err := r.result(w)

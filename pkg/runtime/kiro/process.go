@@ -56,7 +56,7 @@ func (r *Runtime) readCwds(ctx context.Context, ps *processes) {
 	var pids []string
 
 	for _, proc := range ps.list {
-		if strings.Contains(proc.command, kiroCLI) {
+		if isKiro(proc.command) {
 			pids = append(pids, strconv.Itoa(proc.pid))
 		}
 	}
@@ -70,7 +70,7 @@ func (r *Runtime) readCwds(ctx context.Context, ps *processes) {
 	cwds := parseCwds(string(out.Stdout))
 	for i := range ps.list {
 		ps.list[i].cwd = cwds[ps.list[i].pid]
-		if ps.list[i].cwd == "" && strings.Contains(ps.list[i].command, kiroCLI) {
+		if ps.list[i].cwd == "" && isKiro(ps.list[i].command) {
 			ps.list[i].cwd = procCwd(ps.list[i].pid)
 		}
 	}
@@ -132,19 +132,38 @@ func parseProcesses(out string) processes {
 	return ps
 }
 
+// interpreters run a script named by their first argument, as kiro-cli may be.
+var interpreters = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "env": true, "node": true}
+
+// isKiro reports whether the program of command is kiro-cli: its first word, or its second after an interpreter such
+// as sh, is a path whose last element is kiro-cli.
+func isKiro(command string) bool {
+	words := strings.Fields(command)
+
+	switch {
+	case len(words) == 0:
+		return false
+	case filepath.Base(words[0]) == kiroCLI:
+		return true
+	default:
+		return len(words) > 1 && interpreters[filepath.Base(words[0])] && filepath.Base(words[1]) == kiroCLI
+	}
+}
+
 // kiro returns the process id of the kiro-cli of the job j in the job directory dir, and false when none runs. A
-// process counts when its command is kiro-cli's and names the job directory, as the prompt of the worker does,
-// resumes the session of the job, as the attach hint does, or when it runs in the worktree of the job, as a session the
-// user opened there with --resume or --resume-picker does. The recorded process id alone is not enough: another
+// process counts when its command is kiro-cli's and names the job directory, as the prompt of the worker does, or
+// resumes the session of the job, as the attach hint does. It also counts when its program is kiro-cli (see isKiro) and
+// it runs in worktree, the worktree of the job, or a directory inside it, as a session the user opened there with
+// --resume or --resume-picker does; worktree is empty to leave that out. The recorded process id alone is not enough: another
 // kiro-cli, of another worker or the user, may have got the id of one that is gone. It is used alone only when the
 // processes could not be listed.
-func (p processes) kiro(dir string, j *job) (int, bool) {
+func (p processes) kiro(dir, worktree string, j *job) (int, bool) {
 	if !p.listed {
 		return j.PID, processExists(j.PID)
 	}
 
 	inDir := dir + string(filepath.Separator)
-	worktrees := worktreePaths(j.WorktreePath)
+	worktrees := worktreePaths(worktree)
 
 	for _, proc := range p.list {
 		if !strings.Contains(proc.command, kiroCLI) {
@@ -154,7 +173,7 @@ func (p processes) kiro(dir string, j *job) (int, bool) {
 		switch {
 		case strings.Contains(proc.command, inDir),
 			j.SessionID != "" && resumes(proc.command, j.SessionID),
-			within(proc.cwd, worktrees):
+			isKiro(proc.command) && within(proc.cwd, worktrees):
 			return proc.pid, true
 		}
 	}
@@ -197,10 +216,39 @@ func resumes(command, id string) bool {
 	return strings.Contains(command+" ", "--resume-id "+id+" ") || strings.Contains(command+" ", "--resume-id="+id+" ")
 }
 
+// unknownCwd returns the process id of a kiro-cli whose working directory could not be read and that still exists, and
+// false when there is none.
+func (p processes) unknownCwd() (int, bool) {
+	for _, proc := range p.list {
+		if proc.cwd == "" && isKiro(proc.command) && processExists(proc.pid) {
+			return proc.pid, true
+		}
+	}
+
+	return 0, false
+}
+
+// jobWorktree returns the worktree of the worker of the job directory dir, which is named after it, or "" when dir is
+// not a job directory of the runtime. It does not trust the worktree path of job.json, which the worker can write.
+func (r *Runtime) jobWorktree(dir string) string {
+	name := filepath.Base(dir)
+	if !validName(name) || filepath.Dir(dir) != r.jobsRoot() {
+		return ""
+	}
+
+	return r.worktreePath(name)
+}
+
 // kiroRuns reports whether the kiro-cli of the job j in the job directory dir runs, see processes.kiro, and returns its
-// process id.
+// process id. A kiro-cli in the worker's worktree counts.
 func (r *Runtime) kiroRuns(ctx context.Context, dir string, j *job) (int, bool) {
-	return r.processes(ctx).kiro(dir, j)
+	return r.processes(ctx).kiro(dir, r.jobWorktree(dir), j)
+}
+
+// startedRuns is kiroRuns for a kiro-cli that muster started for the job j in the job directory dir and that has not
+// given a session id yet: a kiro-cli in the worktree, which the user may run there, does not count.
+func (r *Runtime) startedRuns(ctx context.Context, dir string, j *job) (int, bool) {
+	return r.processes(ctx).kiro(dir, "", j)
 }
 
 // errNotListed is wrapped by the error of kiroRunsSure when the processes could not be listed.
@@ -208,7 +256,8 @@ var errNotListed = errors.New("cannot list the processes to tell whether a kiro-
 
 // kiroRunsSure is kiroRuns for a caller that must not guess: before a message is sent, a kiro-cli that runs for the
 // worker may be a session the user resumed, which the recorded process id never names. It returns an error wrapping
-// errNotListed when the processes could not be listed, or ctx.Err() when ctx was canceled meanwhile.
+// errNotListed when the processes could not be listed or, when none runs for the worker, the working directory of a
+// kiro-cli could not be read, or ctx.Err() when ctx was canceled meanwhile.
 func (r *Runtime) kiroRunsSure(ctx context.Context, dir string, j *job) (pid int, running bool, err error) {
 	procs := r.processes(ctx)
 	if !procs.listed {
@@ -219,14 +268,32 @@ func (r *Runtime) kiroRunsSure(ctx context.Context, dir string, j *job) (pid int
 		return 0, false, fmt.Errorf("%w: session %s", errNotListed, j.SessionID)
 	}
 
-	pid, running = procs.kiro(dir, j)
+	worktree := r.jobWorktree(dir)
 
-	return pid, running, nil
+	pid, running = procs.kiro(dir, worktree, j)
+	if running || worktree == "" {
+		return pid, running, nil
+	}
+
+	if other, ok := procs.unknownCwd(); ok {
+		return 0, false, fmt.Errorf("%w: session %s: the working directory of kiro-cli (pid %d) is not known",
+			errNotListed, j.SessionID, other)
+	}
+
+	return 0, false, nil
 }
 
 // running reports whether the kiro-cli of the job j in the job directory dir runs, see processes.kiro.
 func (r *Runtime) running(ctx context.Context, dir string, j *job) bool {
 	_, ok := r.kiroRuns(ctx, dir, j)
+
+	return ok
+}
+
+// startedRunning reports whether the kiro-cli that muster started with the process id pid for the job directory dir
+// runs, see startedRuns.
+func (r *Runtime) startedRunning(ctx context.Context, dir string, pid int) bool {
+	_, ok := r.startedRuns(ctx, dir, &job{PID: pid})
 
 	return ok
 }
