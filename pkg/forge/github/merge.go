@@ -42,7 +42,8 @@ const (
 // and the pull request is still open, the next allowed one is tried at once, at the same commit. A repository with a merge
 // queue decides itself and takes the request only; the result is core.MergeQueued then.
 //
-// A pull request that is merged already is core.MergeDone without a method. When gh fails, the pull request is looked at
+// A pull request that this request merged is core.MergeDone with the method and with cmd.Head as the commit that was
+// merged. One that is merged already is core.MergeDone without a method and without a head. When gh fails, the pull request is looked at
 // once more, as it may have been merged nevertheless. When every method failed, the error lists each with its reason.
 func (f *Forge) MergePullRequest(ctx context.Context, cmd core.MergePullRequest) (core.MergeFinished, error) {
 	_, number, err := parsePullRequest(cmd.URL)
@@ -78,7 +79,7 @@ func (f *Forge) MergePullRequest(ctx context.Context, cmd core.MergePullRequest)
 
 		switch {
 		case err == nil && state == core.PullRequestMerged:
-			return core.MergeFinished{State: core.MergeDone, Method: method}, nil
+			return core.MergeFinished{State: core.MergeDone, Method: method, Head: cmd.Head}, nil
 		case mergeErr == nil:
 			return core.MergeFinished{State: core.MergeQueued, Method: method}, nil
 		}

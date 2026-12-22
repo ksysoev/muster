@@ -87,6 +87,67 @@ func TestMerge_Done(t *testing.T) {
 	assert.Equal(t, CleanupDone, s.state.Workers[1].Cleanup)
 }
 
+// The head commit of a merged pull request is kept on the worker and given to the command that removes the worker.
+func TestMerge_MergedHead(t *testing.T) {
+	const removeAt = `{"id":"aaaa","worktree":"","merged_head":"abc","issue":1}`
+
+	// byMuster has muster merge the pull request; GitHub answers with the commit head.
+	byMuster := func(head string) func(s *story) {
+		return func(s *story) {
+			s.sees(0, nil)
+			s.do(0, EventMergeStarted, MergeStarted{Issue: 1, Head: "abc"})
+			s.do(time.Minute, EventMergeFinished, MergeFinished{Issue: 1, State: MergeDone, Method: "squash", Head: head})
+		}
+	}
+
+	tests := []struct {
+		merged func(s *story)
+		name   string
+		want   string
+		remove string
+	}{
+		{name: "merged by muster", merged: byMuster("abc"), want: "abc", remove: removeAt},
+		{
+			name: "merged by muster, head not recorded", merged: byMuster(""),
+			remove: `{"id":"aaaa","worktree":"","issue":1}`,
+		},
+		{name: "seen merged", merged: func(s *story) { s.sees(0, mergedByUser) }, want: "abc", remove: removeAt},
+		{
+			name: "seen merged without a head",
+			merged: func(s *story) {
+				s.sees(0, func(o *GateObserved) { o.State, o.Head = PullRequestMerged, "" })
+			},
+			remove: `{"id":"aaaa","worktree":"","issue":1}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := merging(t)
+			tt.merged(s)
+
+			require.Equal(t, PullRequestMerged, s.state.Workers[1].PullRequest)
+			assert.Equal(t, tt.want, s.state.Workers[1].MergedHead)
+
+			raw, err := json.Marshal(NotesKept{Issue: 1, ID: "aaaa", Outcome: NotesNone})
+			require.NoError(t, err)
+
+			_, cmds, err := Reduce(s.state, Event{Type: EventNotesKept, Time: startTime.Add(2 * time.Minute), Payload: raw})
+			require.NoError(t, err)
+
+			var got []string
+
+			for _, cmd := range cmds {
+				if cmd.Type == CommandRemoveWorker {
+					got = append(got, string(cmd.Payload))
+				}
+			}
+
+			assert.Equal(t, []string{tt.remove}, got)
+		})
+	}
+}
+
 func TestMerge_ByUser(t *testing.T) {
 	s := merging(t)
 

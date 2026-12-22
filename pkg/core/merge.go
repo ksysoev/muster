@@ -69,6 +69,9 @@ type MergeFinished struct {
 	Method string `json:"method,omitempty"`
 	// Reason says why State is MergeFailed.
 	Reason string `json:"reason,omitempty"`
+	// Head is the commit that was merged, empty when State is not MergeDone or when it was merged already: it is not
+	// known then.
+	Head string `json:"head,omitempty"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`
 }
@@ -225,6 +228,10 @@ func applyMergeFinished(s *State, e *Event) error {
 	case MergeDone:
 		w.Gate = Verdict{Kind: VerdictMerged}
 		s.settleMerged(&w, e.Time)
+
+		if p.Head != "" {
+			w.MergedHead = p.Head
+		}
 	case MergeQueued, MergeFailed:
 	default:
 		return invalidEvent(e, fmt.Sprintf("unknown outcome %q", p.State))

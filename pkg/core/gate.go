@@ -350,6 +350,11 @@ func applyGateObserved(s *State, e *Event) error {
 		next.PullRequest = PullRequestOpen
 	case p.State == PullRequestMerged:
 		s.settleMerged(&next, e.Time)
+
+		// A head that is known is kept when this look does not tell one.
+		if p.Head != "" {
+			next.MergedHead = p.Head
+		}
 	case p.State == PullRequestClosed:
 		next.PullRequest = PullRequestClosed
 		s.Backlog.Stale = true
