@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// psTimeout limits a look at the processes with ps and lsof.
+// psTimeout limits a look at the processes with ps, and another at their working directories with lsof.
 const psTimeout = 10 * time.Second
 
 // process is a program that runs, as ps lists it.
@@ -35,10 +35,10 @@ type processes struct {
 // processes reads the list of the processes with ps, once for all the workers a call looks at, and the working
 // directories of the kiro-cli among them with lsof.
 func (r *Runtime) processes(ctx context.Context) processes {
-	ctx, cancel := context.WithTimeout(ctx, psTimeout)
+	psCtx, cancel := context.WithTimeout(ctx, psTimeout)
 	defer cancel()
 
-	out, err := r.runner.Run(ctx, "", "ps", []string{"-axww", "-o", "pid=,command="})
+	out, err := r.runner.Run(psCtx, "", "ps", []string{"-axww", "-o", "pid=,command="})
 	if err != nil {
 		return processes{}
 	}
@@ -64,6 +64,9 @@ func (r *Runtime) readCwds(ctx context.Context, ps *processes) {
 	if len(pids) == 0 {
 		return
 	}
+
+	ctx, cancel := context.WithTimeout(ctx, psTimeout)
+	defer cancel()
 
 	out, _ := r.runner.Run(ctx, "", "lsof", []string{"-w", "-a", "-d", "cwd", "-p", strings.Join(pids, ","), "-Fpn"})
 
@@ -216,11 +219,12 @@ func resumes(command, id string) bool {
 	return strings.Contains(command+" ", "--resume-id "+id+" ") || strings.Contains(command+" ", "--resume-id="+id+" ")
 }
 
-// unknownCwd returns the process id of a kiro-cli whose working directory could not be read and that still exists, and
-// false when there is none.
+// unknownCwd returns the process id of a kiro-cli of the user whose working directory could not be read and that still
+// exists, and false when there is none. One of another user cannot run in the worktree of the user's worker as the
+// user, and lsof does not read its directory.
 func (p processes) unknownCwd() (int, bool) {
 	for _, proc := range p.list {
-		if proc.cwd == "" && isKiro(proc.command) && processExists(proc.pid) {
+		if proc.cwd == "" && isKiro(proc.command) && ownProcess(proc.pid) {
 			return proc.pid, true
 		}
 	}

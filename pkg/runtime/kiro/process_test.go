@@ -139,6 +139,16 @@ func TestProcesses_unknownCwd(t *testing.T) {
 		{name: "unknown", list: []process{{pid: self, command: "kiro-cli chat"}}, wantPID: self, want: true},
 	}
 
+	if os.Getuid() != 0 {
+		// The pid 1 is root's, as another user's process is.
+		tests = append(tests, struct {
+			name    string
+			list    []process
+			wantPID int
+			want    bool
+		}{name: "of another user", list: []process{{pid: 1, command: "kiro-cli chat"}}})
+	}
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			pid, ok := processes{list: tt.list, listed: true}.unknownCwd()

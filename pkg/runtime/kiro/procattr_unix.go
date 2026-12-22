@@ -29,3 +29,8 @@ func processExists(pid int) bool {
 
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
+
+// ownProcess reports whether a process with the id pid exists and muster may signal it: one of another user is not.
+func ownProcess(pid int) bool {
+	return pid > 0 && syscall.Kill(pid, 0) == nil
+}

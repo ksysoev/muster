@@ -277,7 +277,8 @@ func (r *Runtime) awaitTaken(ctx context.Context, dir string, j *job, before *st
 
 	for until := r.now().Add(r.acceptWait); ; {
 		// The stream is read after the look at the process, so that what was written just before it exited is not missed.
-		running := r.running(context.WithoutCancel(ctx), dir, j)
+		// Only the run muster started counts: a session the user opened in the worktree meanwhile is not it.
+		_, running := r.startedRuns(context.WithoutCancel(ctx), dir, j)
 
 		res, err := readResumed(stream, before.size, j.SessionID)
 		if err != nil {
