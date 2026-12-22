@@ -56,6 +56,13 @@ Observations and command results are appended to the log. The reducer reads even
 
 Most commands run in the loop, one after the other. Two can take minutes: keeping a worker's notes, which waits for the session's turn to end, and looking for the session of a start that was cut short. They run beside the loop, so the other workers are still watched and free slots are filled meanwhile. When one ends, the loop records what it found; only the loop changes the state and the log. A result whose purpose is over by then, for example notes of a cleanup skipped because the pull request was closed, is dropped. When muster stops, these calls are canceled and nothing is recorded, so the next run asks for them again.
 
+### Workers
+
+A worker is one agent session that runs the `implement-issue` skill on one issue, in a git worktree of its own, and leaves its notes (`brief.md`, `plan.md`, `log.md`, `result.md`, in `implement-issue/<n>`) where the runtime can read them. The notes are the same for every agent; the runtime decides how a worker is started, seen and removed. One run uses one agent, chosen with `--agent` and recorded in the run's log.
+
+- **Claude Code** (`pkg/runtime/claude`) has background sessions: `claude --bg --worktree` makes the worktree (`.claude/worktrees/issue-<n>`) and the job directory, `claude agents --json` lists the sessions and their state, a message wakes the session (`claude --bg --resume`), and `claude rm` removes session and worktree.
+- **Kiro CLI** (`pkg/runtime/kiro`) has none, so muster does that part itself. It makes the worktree (`.muster/worktrees/issue-<n>`, detached at the default branch of origin) and a job directory (`muster/kiro/issue-<n>` in the git directory) with the job's record, the stream and the notes, and starts `kiro-cli chat --no-interactive --output-format stream-json` there, detached in a session of its own so that it outlives muster. The Kiro session id is the worker's id. A chat runs one turn: muster sees it working while its process runs, and reads the outcome from the notes or, without them, from the end of the stream. A question or a fix is sent by resuming the session for another turn (`kiro-cli chat --resume-id`). The worker trusts every tool unless `kiro_trust_tools` narrows it. The cleanup is `git worktree remove` (never forced), the local branch and the job directory. [runtime-kiro.md](runtime-kiro.md) has the details.
+
 ### Command idempotency and crash recovery
 
 Each command has a stable ID derived from the state that produced it, for example the issue number and the attempt. The executor records that a command started and that it finished. After a crash, muster replays the log and finds commands that started and did not finish. It re-runs them, so every port operation must be safe to repeat or must be able to check whether it already happened (for example, look for an existing PR before opening one). A command that cannot be checked is reported to the user and not guessed.
@@ -200,7 +207,7 @@ docs/               this document
 
 ### Phase 1: local orchestrator
 
-A foreground `muster run`, matching the `work-backlog` skill. It reads a repository's backlog, runs up to `--parallel` Claude Code workers (`claude --bg --worktree` running `/implement-issue <n>`), merges passing PRs, sends failing PRs back to their worker twice, and shows progress through `muster status`. Delivers the event log, the reducer, the GitHub and Claude Code adapters, the merge gate and the attention items.
+A foreground `muster run`, matching the `work-backlog` skill. It reads a repository's backlog, runs up to `--parallel` workers (`claude --bg --worktree` running `/implement-issue <n>`, or Kiro CLI chats with `--agent kiro`), merges passing PRs, sends failing PRs back to their worker twice, and shows progress through `muster status`. Delivers the event log, the reducer, the GitHub, Claude Code and Kiro CLI adapters, the merge gate and the attention items.
 
 **What phase 1 leaves out on purpose:**
 
