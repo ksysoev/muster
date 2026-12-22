@@ -12,75 +12,61 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/ksysoev/muster/pkg/runtime/claude"
+	"github.com/ksysoev/muster/pkg/core"
 )
 
 // fakeBilling is a billingSource with fixed answers.
 type fakeBilling struct {
-	err  error
-	auth claude.Auth
-	keys []string
+	err     error
+	billing core.Billing
 }
 
-func (f *fakeBilling) Auth(context.Context) (claude.Auth, error) { return f.auth, f.err }
-
-func (f *fakeBilling) MeteredSources(claude.Auth) []string { return f.keys }
+func (f *fakeBilling) Billing(context.Context, time.Time) (core.Billing, error) {
+	return f.billing, f.err
+}
 
 func TestBillingCheck(t *testing.T) {
-	now := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
-	loggedIn := claude.Auth{LoggedIn: true, LoginExpiresAt: now.Add(49 * time.Hour)}
-	key := []string{"apiKeyHelper in /c/settings.json"}
+	const reminder = "Reminder: the workers share your plan's limits."
+
+	metered := core.Billing{Reminder: reminder, Warnings: []string{"the login expires soon", "keys bill metered usage"}, Metered: true}
 
 	tests := []struct {
-		source  fakeBilling
 		name    string
 		input   string
 		wantErr string
-		want    []string // parts of the output
-		not     []string // parts that must not be in the output
+		want    string // the whole output
+		source  fakeBilling
 		yes     bool
 		newRun  bool
 	}{
-		{name: "all fine", source: fakeBilling{auth: loggedIn}, not: []string{"Warning", "Continue?", "Reminder"}},
+		{name: "all fine", source: fakeBilling{billing: core.Billing{Reminder: reminder}}},
+		{name: "new run", source: fakeBilling{billing: core.Billing{Reminder: reminder}}, newRun: true, want: reminder + "\n"},
+		{name: "new run, no reminder", newRun: true},
 		{
-			name: "new run", source: fakeBilling{auth: loggedIn}, newRun: true, not: []string{"Warning"},
-			want: []string{"5-hour and weekly limits, see /usage"},
+			name: "warnings", source: fakeBilling{billing: core.Billing{Warnings: []string{"one", "two\x1b[31m"}}},
+			want: "Warning: one\nWarning: two[31m\n",
 		},
 		{
-			name: "key, yes", source: fakeBilling{auth: loggedIn, keys: key}, input: "y\n",
-			want: []string{"would bill metered usage instead of your subscription: apiKeyHelper in /c/settings.json", "Continue? [y/N]"},
-		},
-		{name: "key, YES without a newline", source: fakeBilling{auth: loggedIn, keys: key}, input: "YES"},
-		{name: "key, no", source: fakeBilling{auth: loggedIn, keys: key}, input: "n\n", wantErr: "--yes"},
-		{name: "key, just enter", source: fakeBilling{auth: loggedIn, keys: key}, input: "\n", wantErr: "--yes"},
-		{name: "key, no terminal", source: fakeBilling{auth: loggedIn, keys: key}, wantErr: "--yes"},
-		{
-			name: "key, --yes", source: fakeBilling{auth: loggedIn, keys: key}, yes: true,
-			want: []string{"would bill metered usage"}, not: []string{"Continue?"},
+			name: "metered, yes", source: fakeBilling{billing: metered}, input: "y\n", newRun: true,
+			want: "Warning: the login expires soon\nWarning: keys bill metered usage\nContinue? [y/N] " + reminder + "\n",
 		},
 		{
-			name: "login expires soon", source: fakeBilling{auth: claude.Auth{LoggedIn: true, LoginExpiresAt: now.Add(48 * time.Hour)}},
-			want: []string{"Warning: the Claude Code login expires at 2026-12-19T10:00:00Z"},
+			name: "metered, YES without a newline", source: fakeBilling{billing: metered}, input: "YES",
+			want: "Warning: the login expires soon\nWarning: keys bill metered usage\nContinue? [y/N] ",
 		},
 		{
-			name: "login expired", source: fakeBilling{auth: claude.Auth{LoggedIn: true, LoginExpiresAt: now}},
-			wantErr: "the Claude Code login expired at 2026-12-17T10:00:00Z: run `claude auth login`",
+			name: "metered, no", source: fakeBilling{billing: metered}, input: "n\n", newRun: true, wantErr: "--yes",
+			want: "Warning: the login expires soon\nWarning: keys bill metered usage\nContinue? [y/N] ",
 		},
 		{
-			name: "login expired, with a key", yes: true, want: []string{"login expired at 2026-12-17T10:00:00Z", "would bill metered usage"},
-			source: fakeBilling{auth: claude.Auth{LoggedIn: true, LoginExpiresAt: now}, keys: key},
+			name: "metered, just enter", source: fakeBilling{billing: metered}, input: "\n", wantErr: "--yes",
+			want: "Warning: the login expires soon\nWarning: keys bill metered usage\nContinue? [y/N] ",
 		},
 		{
-			name: "login expires soon, with a key", yes: true, want: []string{"login expires at 2026-12-17T11:00:00Z", "would bill metered usage"},
-			source: fakeBilling{auth: claude.Auth{LoggedIn: true, LoginExpiresAt: now.Add(time.Hour)}, keys: key},
+			name: "metered, --yes", source: fakeBilling{billing: metered}, yes: true,
+			want: "Warning: the login expires soon\nWarning: keys bill metered usage\n",
 		},
-		{name: "expiry not known", source: fakeBilling{auth: claude.Auth{LoggedIn: true}}, not: []string{"Warning"}},
-		{name: "logged out", wantErr: "run `claude auth login`"},
-		{name: "logged out with a key", source: fakeBilling{keys: key}, yes: true, want: []string{"would bill metered usage"}},
-		{
-			name: "login not readable", source: fakeBilling{err: errors.New("odd output")},
-			want: []string{"Warning: cannot check the Claude Code login: odd output"},
-		},
+		{name: "cannot start", source: fakeBilling{err: errors.New("not logged in")}, newRun: true, wantErr: "not logged in"},
 	}
 
 	for _, tt := range tests {
@@ -88,7 +74,7 @@ func TestBillingCheck(t *testing.T) {
 			var out bytes.Buffer
 
 			check := billingCheck{
-				source: &tt.source, in: strings.NewReader(tt.input), out: &out, now: now, yes: tt.yes, newRun: tt.newRun,
+				source: &tt.source, in: strings.NewReader(tt.input), out: &out, yes: tt.yes, newRun: tt.newRun,
 			}
 
 			err := check.run(t.Context())
@@ -99,15 +85,16 @@ func TestBillingCheck(t *testing.T) {
 				require.ErrorContains(t, err, tt.wantErr)
 			}
 
-			for _, want := range tt.want {
-				assert.Contains(t, out.String(), want)
-			}
-
-			for _, not := range tt.not {
-				assert.NotContains(t, out.String(), not)
-			}
+			assert.Equal(t, tt.want, out.String())
 		})
 	}
+}
+
+// A metered worker cannot start when the user cannot be asked.
+func TestBillingCheck_NoInput(t *testing.T) {
+	check := billingCheck{source: &fakeBilling{billing: core.Billing{Metered: true}}, out: io.Discard}
+
+	require.ErrorContains(t, check.run(t.Context()), "pass --yes")
 }
 
 // Ctrl-C must work while the question waits for an answer.
@@ -118,7 +105,7 @@ func TestBillingCheck_Canceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	time.AfterFunc(20*time.Millisecond, cancel)
 
-	check := billingCheck{source: &fakeBilling{keys: []string{"a key"}}, in: in, out: io.Discard}
+	check := billingCheck{source: &fakeBilling{billing: core.Billing{Metered: true}}, in: in, out: io.Discard}
 
 	require.ErrorIs(t, check.run(ctx), context.Canceled)
 }

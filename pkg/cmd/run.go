@@ -20,7 +20,6 @@ import (
 	"github.com/ksysoev/muster/pkg/core"
 	"github.com/ksysoev/muster/pkg/engine"
 	forge "github.com/ksysoev/muster/pkg/forge/github"
-	"github.com/ksysoev/muster/pkg/runtime/claude"
 	"github.com/ksysoev/muster/pkg/store"
 	"github.com/ksysoev/muster/pkg/tracker/github"
 )
@@ -48,6 +47,7 @@ const (
 	keyPermissionMode = "permission_mode"
 	keyNoMerge        = "no_merge"
 	keyNotifyCommand  = "notify_command"
+	keyAgent          = "agent"
 )
 
 // permissionModes are the values accepted by --permission-mode.
@@ -56,6 +56,7 @@ var permissionModes = []string{"auto", "manual", "acceptEdits", "dontAsk"}
 // knownKeys are the keys a config file may hold.
 var knownKeys = []string{
 	keyMilestone, keyParallel, keyRounds, keyUpdateEvery, keyIdleExit, keyPermissionMode, keyNoMerge, keyNotifyCommand,
+	keyAgent,
 }
 
 // The times between two looks at the workers, the pull requests, the backlog and the answers of "muster answer". They
@@ -84,12 +85,16 @@ type runConfig struct {
 	Checkout string
 	// NotifyCommand is the command run with a message when something needs the user. Empty means none.
 	NotifyCommand string
+	// Agent is the program that runs the workers, one of agentNames.
+	Agent string
 	// MilestoneNumber is the number of Milestone, 0 when unknown.
 	MilestoneNumber int
 	Parallel        int
 	UpdateEvery     int
 	IdleExit        int
 	NoMerge         bool
+	// AgentSet is true when the agent was given by a flag, the environment or the config file, not by default.
+	AgentSet bool
 }
 
 // newRunCommand creates the "run" subcommand.
@@ -126,6 +131,9 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 			"Run it in a local clone of the repository. gh must be logged in, and Claude Code must have the\n" +
 			"implement-issue skill. The workers use your Claude subscription; when an API key, an auth token, Bedrock,\n" +
 			"Vertex or a Console login is configured, which they would bill instead, muster asks first (--yes answers for you).\n\n" +
+			"--agent names the program that runs the workers: claude, which is Claude Code. kiro is planned and refused for\n" +
+			"now. It is also set by MUSTER_AGENT or the agent key of the config file. A resumed run keeps the agent it was\n" +
+			"started with and refuses another one; \"muster answer\" and \"muster status\" read it from the run's log.\n\n" +
 			"Ctrl-C stops muster only, the workers keep going. Running the same command again picks them up from the\n" +
 			"run's event log. An issue that had a worker is never started again. A worktree left from an earlier run is\n" +
 			"reported and not touched.\n\n" +
@@ -174,6 +182,8 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 		fmt.Sprintf("minutes to wait for new work once the queue is empty, 0 to finish at once (%d to %d, default 0)", minIdleExit, maxIdleExit))
 	f.String(flagName(keyPermissionMode), defaultPermissionMode,
 		fmt.Sprintf("permission mode of the workers (%s)", strings.Join(permissionModes, ", ")))
+	f.String(flagName(keyAgent), defaultAgent,
+		fmt.Sprintf("program that runs the workers (%s); a resumed run keeps the one it was started with", strings.Join(agentNames, ", ")))
 	f.Bool(flagName(keyNoMerge), false, "do not merge pull requests that pass (default: off, passing pull requests are merged)")
 	f.BoolVarP(&yes, "yes", "y", false, "start without asking when the workers would bill metered usage")
 
@@ -190,11 +200,6 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 	}
 
 	gitDir, err := gitCommonDir(ctx, dir)
-	if err != nil {
-		return err
-	}
-
-	configDir, err := claude.ConfigDir()
 	if err != nil {
 		return err
 	}
@@ -277,7 +282,17 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 		return err
 	}
 
-	runtime := claude.New(claude.ExecRunner{}, dir, gitDir, configDir)
+	// A run keeps the agent it was started with, which the log records.
+	if cfg.Agent, err = resumedAgent(cmd.OutOrStdout(), cfg, &state.Run); err != nil {
+		return err
+	}
+
+	agent, err := newAgent(cfg.Agent, dir, gitDir)
+	if err != nil {
+		return err
+	}
+
+	runtime := agent.runtime
 
 	if err := preflight(ctx, tracker, runtime); err != nil {
 		return notStarted(ctx, err)
@@ -296,8 +311,8 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 			cleanText(movedFrom), cfg.Repo, dir)
 	}
 
-	hints := claude.Hints{}
-	report := &reporter{w: cmd.OutOrStdout(), notifier: notify, hints: hints, configDir: configDir}
+	hints := agent.hints
+	report := &reporter{w: cmd.OutOrStdout(), notifier: notify, hints: hints, configDir: agent.configDir}
 	stopTimer := report.every(ctx, time.Duration(cfg.UpdateEvery)*time.Minute)
 
 	err = engine.New(engine.Config{
@@ -331,8 +346,8 @@ type authChecker interface {
 	CheckAuth(ctx context.Context) error
 }
 
-// runtimeChecker checks what the workers need.
-type runtimeChecker interface {
+// preflightChecker checks what the workers need.
+type preflightChecker interface {
 	// CheckAgents returns an error when workers could not be watched.
 	CheckAgents(ctx context.Context) error
 	// CheckSkill returns an error when the skill the workers run is missing.
@@ -343,7 +358,7 @@ type runtimeChecker interface {
 
 // preflight runs every check a run needs before anything is started and returns all failures together, so that they
 // can be fixed in one go.
-func preflight(ctx context.Context, auth authChecker, rt runtimeChecker) error {
+func preflight(ctx context.Context, auth authChecker, rt preflightChecker) error {
 	err := errors.Join(rt.CheckAgents(ctx), auth.CheckAuth(ctx), rt.CheckSkill(), rt.CheckWorktreeHook())
 	if err != nil {
 		return fmt.Errorf("startup checks failed, nothing was started:\n%w", err)
@@ -356,7 +371,7 @@ func preflight(ctx context.Context, auth authChecker, rt runtimeChecker) error {
 func (c *runConfig) core() core.RunConfig {
 	return core.RunConfig{
 		Rounds: c.Rounds, Repo: c.Repo, Milestone: c.Milestone, RepoID: c.RepoID, MilestoneNumber: c.MilestoneNumber, PermissionMode: c.PermissionMode,
-		Checkout: c.Checkout, Parallel: c.Parallel, UpdateEvery: c.UpdateEvery, IdleExit: c.IdleExit, NoMerge: c.NoMerge,
+		Checkout: c.Checkout, Agent: c.Agent, Parallel: c.Parallel, UpdateEvery: c.UpdateEvery, IdleExit: c.IdleExit, NoMerge: c.NoMerge,
 	}
 }
 
@@ -467,6 +482,13 @@ func buildRunConfig(v *viper.Viper) (*runConfig, error) {
 			cfg.PermissionMode, strings.Join(permissionModes, ", "))
 	}
 
+	cfg.Agent, cfg.AgentSet = defaultAgent, v.IsSet(keyAgent)
+	if cfg.AgentSet {
+		if cfg.Agent, err = validateAgent(v.GetString(keyAgent)); err != nil {
+			return nil, err
+		}
+	}
+
 	noMerge := strings.TrimSpace(v.GetString(keyNoMerge))
 	if noMerge != "" {
 		if cfg.NoMerge, err = strconv.ParseBool(noMerge); err != nil {
@@ -573,6 +595,7 @@ func printRunConfig(w io.Writer, cfg *runConfig) {
 	_, _ = fmt.Fprintf(w, "update_every: %d\n", cfg.UpdateEvery)
 	_, _ = fmt.Fprintf(w, "idle_exit: %d\n", cfg.IdleExit)
 	_, _ = fmt.Fprintf(w, "permission_mode: %s\n", cfg.PermissionMode)
+	_, _ = fmt.Fprintf(w, "agent: %s\n", cfg.Agent)
 	_, _ = fmt.Fprintf(w, "no_merge: %t\n", cfg.NoMerge)
 	// The command may embed a token or webhook URL, so only say whether it is set.
 	notify := "(none)"

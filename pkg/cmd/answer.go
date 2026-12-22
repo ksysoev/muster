@@ -16,7 +16,6 @@ import (
 
 	"github.com/ksysoev/muster/pkg/core"
 	"github.com/ksysoev/muster/pkg/engine"
-	"github.com/ksysoev/muster/pkg/runtime/claude"
 	"github.com/ksysoev/muster/pkg/store"
 	"github.com/ksysoev/muster/pkg/tracker/github"
 )
@@ -232,7 +231,7 @@ type answerer struct {
 	out io.Writer
 	// in is where the user agrees to bill metered usage, nil when the answer took all of it.
 	in io.Reader
-	// hints are the commands the user is told to type.
+	// hints are the commands the user is told to type, those of the run's agent once question has read the log.
 	hints core.Hints
 	box   *store.AnswerBox
 	// direct gives the answer in this process. It returns a *store.LockedError when another one has the log open.
@@ -240,6 +239,8 @@ type answerer struct {
 	// inUse reports whether a process has the log open.
 	inUse func(dir string) (bool, error)
 	dir   string
+	// agent is the program that runs the workers, as the log records it.
+	agent string
 	key   runKey
 	// yes agrees to bill metered usage without asking.
 	yes bool
@@ -247,7 +248,7 @@ type answerer struct {
 
 // newAnswerer returns the answerer of the run key in the run directory dir. It says on out when it has to wait.
 func newAnswerer(key runKey, dir string, out io.Writer) *answerer {
-	a := &answerer{key: key, dir: dir, out: out, box: store.NewAnswerBox(dir), inUse: store.InUse, hints: claude.Hints{}}
+	a := &answerer{key: key, dir: dir, out: out, box: store.NewAnswerBox(dir), inUse: store.InUse}
 	a.direct = a.send
 
 	return a
@@ -268,8 +269,9 @@ func (a *answerer) load() (core.State, error) {
 	return state, nil
 }
 
-// question returns the state of the run as the log has it. It returns an error when the run or the worker of issue is
-// not there, or when the worker has reached its end.
+// question returns the state of the run as the log has it, and takes the agent and its hints from it. It returns an
+// error when the run or the worker of issue is not there, when the worker has reached its end, or when the run's agent
+// is not known.
 func (a *answerer) question(issue int) (core.State, error) {
 	state, err := a.load()
 	if err != nil {
@@ -279,6 +281,12 @@ func (a *answerer) question(issue int) (core.State, error) {
 	if !state.Run.Started {
 		return core.State{}, fmt.Errorf("no run yet for %s, milestone %s: use --repo and --milestone to name another run",
 			a.key.Repo, orNone(a.key.Milestone))
+	}
+
+	a.agent = state.Run.Config.Agent
+
+	if a.hints, err = agentHints(a.agent); err != nil {
+		return core.State{}, err
 	}
 
 	if w := state.Workers[issue]; !w.Active() {
@@ -324,20 +332,18 @@ func (a *answerer) send(ctx context.Context, r *core.AnswerRequest) (err error) 
 		return err
 	}
 
-	configDir, err := claude.ConfigDir()
+	agent, err := newAgent(a.agent, dir, gitDir)
 	if err != nil {
 		return err
 	}
 
-	runtime := claude.New(claude.ExecRunner{}, dir, gitDir, configDir)
-
 	// The session is resumed by this process, so it bills what this one's environment says.
-	billing := billingCheck{source: runtime, in: a.in, out: a.out, now: systemClock{}.Now(), yes: a.yes}
+	billing := billingCheck{source: agent.runtime, in: a.in, out: a.out, now: systemClock{}.Now(), yes: a.yes}
 	if err := billing.run(ctx); err != nil {
 		return fmt.Errorf("the answer was not sent: %w", err)
 	}
 
-	return engine.New(engine.Config{Store: log, Runtime: runtime, Hints: a.hints}).Answer(ctx, *r)
+	return engine.New(engine.Config{Store: log, Runtime: agent.runtime, Hints: agent.hints}).Answer(ctx, *r)
 }
 
 // handOver hands r to the process that has the log open and waits until the log says what became of it. It returns

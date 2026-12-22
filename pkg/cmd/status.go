@@ -18,7 +18,6 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/ksysoev/muster/pkg/core"
-	"github.com/ksysoev/muster/pkg/runtime/claude"
 	"github.com/ksysoev/muster/pkg/store"
 	"github.com/ksysoev/muster/pkg/tracker/github"
 )
@@ -109,7 +108,13 @@ func runStatus(ctx context.Context, w io.Writer, titler runLookup, configPath st
 		view.state.Run.Config.Repo = key.Repo
 	}
 
-	printStatus(w, key.Repo, key.Milestone, &view, systemClock{}.Now())
+	// The commands to type are those of the agent that the run was started with.
+	hints, err := agentHints(view.state.Run.Config.Agent)
+	if err != nil {
+		return err
+	}
+
+	printStatus(w, key.Repo, key.Milestone, &view, hints, systemClock{}.Now())
 
 	if !view.state.Run.Started && loc.LookupErr != nil {
 		_, _ = fmt.Fprintf(w, "A run under an old name of the repository or milestone could not be checked: %v\n", loc.LookupErr)
@@ -311,10 +316,9 @@ func replay(events []core.Event) (core.State, error) {
 
 // printStatus writes the header of view, the run of repo and milestone, to w, or says there is no run yet.
 // A started run shows the repository as recorded in its configuration, falling back to repo, and below the header the
-// status table, the one "muster run" prints, and what needs the user, with its age at the time now.
-func printStatus(w io.Writer, repo, milestone string, view *runView, now time.Time) {
-	hints := claude.Hints{}
-
+// status table, the one "muster run" prints, and what needs the user, with its age at the time now and the commands
+// of hints to type.
+func printStatus(w io.Writer, repo, milestone string, view *runView, hints core.Hints, now time.Time) {
 	run := &view.state.Run
 
 	scope := allOpenIssues

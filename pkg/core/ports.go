@@ -175,3 +175,13 @@ type Hints interface {
 	// Worktree returns the location of the worktree named name, relative to the main checkout.
 	Worktree(name string) string
 }
+
+// Billing is what the worker agent says about who pays for the workers, as text for the user.
+type Billing struct {
+	// Reminder is printed when a new run starts. It is empty when there is nothing to remind of.
+	Reminder string
+	// Warnings are printed, in order, before any worker starts. They do not start with "Warning: ".
+	Warnings []string
+	// Metered is true when the workers would bill metered usage: the user must agree to that first.
+	Metered bool
+}
