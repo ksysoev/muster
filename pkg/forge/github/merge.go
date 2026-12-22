@@ -43,8 +43,10 @@ const (
 // queue decides itself and takes the request only; the result is core.MergeQueued then.
 //
 // A pull request that this request merged is core.MergeDone with the method and with cmd.Head as the commit that was
-// merged. One that is merged already is core.MergeDone without a method and without a head. When gh fails, the pull request is looked at
-// once more, as it may have been merged nevertheless. When every method failed, the error lists each with its reason.
+// merged. One that is merged already is core.MergeDone without a method. When gh fails, the pull request is looked at
+// once more, as it may have been merged nevertheless, by someone else and at another commit. In these two cases the
+// head is the one GitHub tells for the merged pull request, empty when it cannot be read. When every method failed,
+// the error lists each with its reason.
 func (f *Forge) MergePullRequest(ctx context.Context, cmd core.MergePullRequest) (core.MergeFinished, error) {
 	_, number, err := parsePullRequest(cmd.URL)
 	if err != nil {
@@ -60,7 +62,7 @@ func (f *Forge) MergePullRequest(ctx context.Context, cmd core.MergePullRequest)
 	case err != nil:
 		return core.MergeFinished{}, err
 	case state == core.PullRequestMerged:
-		return core.MergeFinished{State: core.MergeDone}, nil
+		return core.MergeFinished{State: core.MergeDone, Head: f.mergedHead(ctx, cmd.Repo, number)}, nil
 	case state != core.PullRequestOpen:
 		return core.MergeFinished{}, ErrNotMergeable
 	}
@@ -78,8 +80,11 @@ func (f *Forge) MergePullRequest(ctx context.Context, cmd core.MergePullRequest)
 		state, err = f.PullRequestState(ctx, cmd.Repo, cmd.URL)
 
 		switch {
-		case err == nil && state == core.PullRequestMerged:
+		case err == nil && state == core.PullRequestMerged && mergeErr == nil:
 			return core.MergeFinished{State: core.MergeDone, Method: method, Head: cmd.Head}, nil
+		case err == nil && state == core.PullRequestMerged:
+			// gh failed, so the merge may be someone else's, at another commit than cmd.Head.
+			return core.MergeFinished{State: core.MergeDone, Method: method, Head: f.mergedHead(ctx, cmd.Repo, number)}, nil
 		case mergeErr == nil:
 			return core.MergeFinished{State: core.MergeQueued, Method: method}, nil
 		}
@@ -98,6 +103,17 @@ func (f *Forge) MergePullRequest(ctx context.Context, cmd core.MergePullRequest)
 	}
 
 	return core.MergeFinished{}, fmt.Errorf("failed to merge the pull request: %w", refused)
+}
+
+// mergedHead returns the head commit of a merged pull request as GitHub tells it, or "" when it cannot be read: the
+// merge is a fact without it, so the failure is not an error.
+func (f *Forge) mergedHead(ctx context.Context, repo, number string) string {
+	head, err := f.readHead(ctx, repo, number)
+	if err != nil {
+		return ""
+	}
+
+	return head
 }
 
 // refusals holds the errors of the methods that were tried, in order. It reads as one line.

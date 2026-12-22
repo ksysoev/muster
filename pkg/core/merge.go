@@ -69,8 +69,7 @@ type MergeFinished struct {
 	Method string `json:"method,omitempty"`
 	// Reason says why State is MergeFailed.
 	Reason string `json:"reason,omitempty"`
-	// Head is the commit that was merged, empty when State is not MergeDone or when it was merged already: it is not
-	// known then.
+	// Head is the commit that was merged, empty when State is not MergeDone or when it is not known.
 	Head string `json:"head,omitempty"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`

@@ -55,6 +55,9 @@ func TestForge_MergePullRequest(t *testing.T) {
 	rules := func(out string) call {
 		return call{args: "api --paginate --slurp repos/o/r/rules/branches/main", out: out}
 	}
+	head := func(sha string) call {
+		return call{args: "api repos/o/r/pulls/40", out: `{"head":{"sha":"` + sha + `"}}`}
+	}
 	merge := func(method string, err error) call {
 		return call{args: "pr merge 40 --repo o/r --" + method + " --match-head-commit abc", err: err}
 	}
@@ -88,15 +91,33 @@ func TestForge_MergePullRequest(t *testing.T) {
 			name: "taken, but the outcome cannot be read", want: core.MergeFinished{State: core.MergeQueued, Method: "squash"},
 			calls: []call{state("OPEN"), {args: methods, out: all}, base, rules(`[[]]`), merge("squash", nil), {args: state("").args, err: refused}},
 		},
-		{name: "merged already", want: core.MergeFinished{State: core.MergeDone}, calls: []call{state("MERGED")}},
+		{
+			name: "merged already, head read from GitHub", want: core.MergeFinished{State: core.MergeDone, Head: "def"},
+			calls: []call{state("MERGED"), head("def")},
+		},
+		{
+			name: "merged already, head not read", want: core.MergeFinished{State: core.MergeDone},
+			calls: []call{state("MERGED"), {args: head("").args, err: errors.New("boom")}},
+		},
+		{
+			name: "merged already, no head in the answer", want: core.MergeFinished{State: core.MergeDone},
+			calls: []call{state("MERGED"), {args: head("").args, out: `{}`}},
+		},
 		{name: "closed", wantErr: ErrNotMergeable, calls: []call{state("CLOSED")}},
 		{
 			name: "refused", wantErr: refused,
 			calls: []call{state("OPEN"), {args: methods, out: squash}, base, rules(`[[]]`), merge("squash", refused), state("OPEN")},
 		},
 		{
-			name: "merged although gh failed", want: core.MergeFinished{State: core.MergeDone, Method: "squash", Head: testHead},
-			calls: []call{state("OPEN"), {args: methods, out: all}, base, rules(`[[]]`), merge("squash", refused), state("MERGED")},
+			name: "merged although gh failed, head read and not the requested one", want: core.MergeFinished{State: core.MergeDone, Method: "squash", Head: "def"},
+			calls: []call{state("OPEN"), {args: methods, out: all}, base, rules(`[[]]`), merge("squash", refused), state("MERGED"), head("def")},
+		},
+		{
+			name: "merged although gh failed, head not read", want: core.MergeFinished{State: core.MergeDone, Method: "squash"},
+			calls: []call{
+				state("OPEN"), {args: methods, out: all}, base, rules(`[[]]`), merge("squash", refused), state("MERGED"),
+				{args: head("").args, err: errors.New("boom")},
+			},
 		},
 		{
 			name: "merge refused, rebase next", want: core.MergeFinished{State: core.MergeDone, Method: "rebase", Head: testHead},
@@ -113,8 +134,8 @@ func TestForge_MergePullRequest(t *testing.T) {
 			},
 		},
 		{
-			name: "merged despite the error of the first method", want: core.MergeFinished{State: core.MergeDone, Method: "squash", Head: testHead},
-			calls: []call{state("OPEN"), {args: methods, out: all}, base, rules(`[[]]`), merge("squash", refused), state("MERGED")},
+			name: "merged despite the error of the first method", want: core.MergeFinished{State: core.MergeDone, Method: "squash", Head: "def"},
+			calls: []call{state("OPEN"), {args: methods, out: all}, base, rules(`[[]]`), merge("squash", refused), state("MERGED"), head("def")},
 		},
 		{
 			name: "queued by the second method", want: core.MergeFinished{State: core.MergeQueued, Method: "merge"},
@@ -124,10 +145,10 @@ func TestForge_MergePullRequest(t *testing.T) {
 			},
 		},
 		{
-			name: "merged by the second method despite its error", want: core.MergeFinished{State: core.MergeDone, Method: "merge", Head: testHead},
+			name: "merged by the second method despite its error", want: core.MergeFinished{State: core.MergeDone, Method: "merge", Head: "def"},
 			calls: []call{
 				state("OPEN"), {args: methods, out: all}, base, rules(`[[]]`),
-				merge("squash", refused), state("OPEN"), merge("merge", refused), state("MERGED"),
+				merge("squash", refused), state("OPEN"), merge("merge", refused), state("MERGED"), head("def"),
 			},
 		},
 		{
