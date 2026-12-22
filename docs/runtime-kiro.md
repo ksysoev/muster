@@ -8,9 +8,9 @@ Result of the spike in issue #78. All observations are from Kiro CLI **3.10.2** 
 |---|---|---|
 | Installed | `kiro-cli --version` | `kiro-cli` is not in `PATH`: install it from https://kiro.dev/docs/cli/ |
 | Logged in | `kiro-cli whoami` | It exits non-zero or says `Not logged in` (logged in: exit 0, `Logged in with Builder ID` and the email; logged out: exit 1, `Not logged in`): run `kiro-cli login` |
-| Skill | none, files only | No `implement-issue/SKILL.md` in `<checkout>/.kiro/skills`, `<checkout>/.agents/skills`, `~/.kiro/skills` or `~/.agents/skills` |
+| Skill | `git symbolic-ref`, `git cat-file -e` | No `implement-issue/SKILL.md` in `~/.kiro/skills` or `~/.agents/skills`, nor in `.kiro/skills` or `.agents/skills` of the default branch of origin as last fetched; one that is only in the checkout is named, with the advice to commit and push it |
 
-Kiro offered user skills from `~/.agents/skills/<name>/SKILL.md` (seen) and `~/.kiro/skills/<name>/SKILL.md`, and workspace skills from `<checkout>/.kiro/skills/<name>/SKILL.md` (seen) and `.agents/skills` (assumed). No billing question is asked: the workers use the credits of the Kiro plan.
+Kiro offered user skills from `~/.agents/skills/<name>/SKILL.md` (seen) and `~/.kiro/skills/<name>/SKILL.md`, and workspace skills from `<checkout>/.kiro/skills/<name>/SKILL.md` (seen) and `.agents/skills` (assumed). A workspace skill counts only when it is on the default branch of origin, since the worktrees of the workers are made from it. No billing question is asked: the workers use the credits of the Kiro plan.
 
 ## 2. Starting a worker
 
@@ -18,7 +18,7 @@ Kiro CLI has no background sessions, so muster makes what Claude Code makes itse
 
 1. The worktree `.muster/worktrees/issue-<n>` of the main checkout, detached at the default branch of origin: `git symbolic-ref --short refs/remotes/origin/HEAD`, `git fetch origin <branch>`, `git worktree add --detach <path> origin/<branch>`. The skill makes its own branch. `.muster/` is added to `<git dir>/info/exclude` once. A worktree that is there already is reported (`WorktreeExistsError`) and never touched.
 2. The job directory `<git common dir>/muster/kiro/issue-<n>`, with `job.json` (issue, worktree, request and start times, pid, session id), written through a temporary file and a rename.
-3. `kiro-cli chat --no-interactive --output-format stream-json --trust-all-tools <prompt>` in the worktree, or `--trust-tools=<list>` from the `kiro_trust_tools` setting. Its standard input is `/dev/null`, its standard output goes to `stream.jsonl` and its standard error to `stderr.log` in the job directory, and it runs in a session of its own (`setsid`), so the Ctrl-C of muster's terminal does not reach it and it goes on when muster ends. `MUSTER_JOB_DIR` is set to the job directory.
+3. `kiro-cli chat --no-interactive --output-format stream-json --trust-all-tools <prompt>` in the worktree, or `--trust-tools=<list>` from the `kiro_trust_tools` setting. The setting set to nothing (an empty `MUSTER_KIRO_TRUST_TOOLS`, a null or empty key of the config file, an empty `--kiro-trust-tools`) trusts no tools (`--trust-tools=`), never all of them. Its standard input is `/dev/null`, its standard output goes to `stream.jsonl` and its standard error to `stderr.log` in the job directory, and it runs in a session of its own (`setsid`), so the Ctrl-C of muster's terminal does not reach it and it goes on when muster ends. `MUSTER_JOB_DIR` is set to the job directory.
 4. The prompt is `/implement-issue <issue url> [rounds]`, then what a worker is told under muster: to end its turn with a final message whose line starts with `QUESTION:` when it needs the user, and to keep its notes in `<job dir>/implement-issue/<n>`, an absolute path (Kiro sets no `CLAUDE_JOB_DIR`).
 5. muster waits up to a minute for the first event with a `data.sessionId` (`sess_<uuid>`). That id is the worker's id.
 
@@ -54,11 +54,11 @@ The fixtures are in `pkg/runtime/kiro/testdata`, redacted: paths are `/home/user
 
 ## 5. What is not delivered yet
 
-A worker takes no messages: `SendMessage`, `PrepareFix` and `SendFix` send and write nothing and fail with `core.ErrNotSent`, naming the command that opens the session. `kiro-cli chat --resume-id sess_<uuid>` resumes it from any directory, but its tools run in the current one, so the hint is `cd .muster/worktrees/issue-<n> && kiro-cli chat --resume-id <id>`. A question is reported, and the user answers it there. Fixes of pull requests that do not pass are not sent either.
+A worker takes no messages: `SendMessage`, `PrepareFix` and `SendFix` send and write nothing and fail with `core.ErrNotSent`, naming the command that opens the session. `kiro-cli chat --resume-id sess_<uuid>` resumes it from any directory, but its tools run in the current one, so the hint is `cd .muster/worktrees/issue-<n> && kiro-cli chat --resume-id <id>`. A question is reported, and the user answers it there. Fixes of pull requests that do not pass are not sent either: the error of `PrepareFix` also wraps `core.ErrWorkerGone`, since no fix can ever reach the worker, so muster gives the pull request to the user.
 
 ## 6. Notes and removal
 
-Once kiro-cli has exited (muster waits up to 2 minutes), and unless its last message is a question, the notes in `<job dir>/implement-issue/<n>` are copied to `<git common dir>/implement-issue/<n>` exactly as for Claude Code workers: through a copy that is checked before it is put in place, with earlier notes renamed to `<n>.prev-<timestamp>` and never deleted. Then muster removes the worker:
+Once kiro-cli has exited (muster waits up to 2 minutes), and unless its last message is a question that was not answered (a `result.md` newer than the stream means the user answered it in the resumed session and the worker finished there), the notes in `<job dir>/implement-issue/<n>` are copied to `<git common dir>/implement-issue/<n>` exactly as for Claude Code workers: through a copy that is checked before it is put in place, with earlier notes renamed to `<n>.prev-<timestamp>` and never deleted. Then muster removes the worker:
 
 1. A worker whose kiro-cli still runs is not removed.
 2. `git status --porcelain` in the worktree must be empty, and `git log HEAD --not --remotes` must show no commit: otherwise the removal stops, and muster reports the uncommitted changes or the number of commits that are not pushed and their branch. It never forces anything.

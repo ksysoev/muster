@@ -51,15 +51,31 @@ func TestRuntime_CheckAgents(t *testing.T) {
 
 func TestRuntime_CheckSkill(t *testing.T) {
 	tests := []struct {
-		where func(tr *testRepo) string
-		name  string
-		want  bool
+		where        func(tr *testRepo) string
+		name         string
+		push         bool
+		want         bool
+		checkoutOnly bool
 	}{
 		{name: "missing"},
 		{name: "user's kiro skills", where: func(tr *testRepo) string { return filepath.Join(tr.home, ".kiro", "skills") }, want: true},
 		{name: "user's agent skills", where: func(tr *testRepo) string { return filepath.Join(tr.home, ".agents", "skills") }, want: true},
-		{name: "checkout's kiro skills", where: func(tr *testRepo) string { return filepath.Join(tr.dir, ".kiro", "skills") }, want: true},
-		{name: "checkout's agent skills", where: func(tr *testRepo) string { return filepath.Join(tr.dir, ".agents", "skills") }, want: true},
+		{
+			name: "kiro skills on origin", where: func(tr *testRepo) string { return filepath.Join(tr.dir, ".kiro", "skills") },
+			push: true, want: true,
+		},
+		{
+			name: "agent skills on origin", where: func(tr *testRepo) string { return filepath.Join(tr.dir, ".agents", "skills") },
+			push: true, want: true,
+		},
+		{
+			name: "kiro skills in the checkout only", where: func(tr *testRepo) string { return filepath.Join(tr.dir, ".kiro", "skills") },
+			checkoutOnly: true,
+		},
+		{
+			name: "agent skills in the checkout only", where: func(tr *testRepo) string { return filepath.Join(tr.dir, ".agents", "skills") },
+			checkoutOnly: true,
+		},
 		{name: "claude's skills only", where: func(tr *testRepo) string { return filepath.Join(tr.home, ".claude", "skills") }},
 	}
 
@@ -69,6 +85,12 @@ func TestRuntime_CheckSkill(t *testing.T) {
 
 			if tt.where != nil {
 				writeFile(t, "---\nname: implement-issue\n---\n", tt.where(tr), "implement-issue", "SKILL.md")
+			}
+
+			if tt.push {
+				gitIn(t, tr.dir, "add", "-A")
+				gitIn(t, tr.dir, "commit", "-q", "-m", "skill")
+				gitIn(t, tr.dir, "push", "-q", "origin", "main")
 			}
 
 			err := tr.r.CheckSkill()
@@ -82,8 +104,28 @@ func TestRuntime_CheckSkill(t *testing.T) {
 			require.ErrorIs(t, err, ErrNoSkill)
 			assert.ErrorContains(t, err, filepath.Join(tr.home, ".kiro", "skills"), "the message names where to install it")
 			assert.ErrorContains(t, err, filepath.Join(tr.home, ".agents", "skills"))
+			assert.ErrorContains(t, err, "push it to the default branch of origin")
+
+			if tt.checkoutOnly {
+				assert.ErrorContains(t, err, filepath.Join(tt.where(tr), "implement-issue", "SKILL.md")+" is only in the checkout")
+			} else {
+				assert.NotContains(t, err.Error(), "only in the checkout")
+			}
 		})
 	}
+}
+
+// A skill committed in the checkout but not pushed is not on origin, where the worktrees come from.
+func TestRuntime_CheckSkill_NotPushed(t *testing.T) {
+	tr := newTestRepo(t)
+	writeFile(t, "---\nname: implement-issue\n---\n", tr.dir, ".kiro", "skills", "implement-issue", "SKILL.md")
+	gitIn(t, tr.dir, "add", "-A")
+	gitIn(t, tr.dir, "commit", "-q", "-m", "skill")
+
+	err := tr.r.CheckSkill()
+
+	require.ErrorIs(t, err, ErrNoSkill)
+	assert.ErrorContains(t, err, "is only in the checkout")
 }
 
 func TestRuntime_CheckWorktreeHook(t *testing.T) {

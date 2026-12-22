@@ -1,6 +1,7 @@
 package kiro
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -26,15 +27,17 @@ func TestRuntime_Send(t *testing.T) {
 		err  error
 		name string
 		want string
+		gone bool
 	}{
 		{name: "answer", err: r.SendMessage(t.Context(), core.SendMessage{ID: "sess_1", Worktree: "issue-7", Text: "blue"}), want: "answers"},
-		{name: "prepare fix", err: prepareErr, want: "fixes"},
+		{name: "prepare fix", err: prepareErr, want: "fixes", gone: true},
 		{name: "fix", err: r.SendFix(t.Context(), core.DeliverFix{ID: "sess_1", Issue: 7, Worktree: "issue-7", Text: "PR x"}), want: "fixes"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			require.ErrorIs(t, tt.err, core.ErrNotSent)
+			assert.Equal(t, tt.gone, errors.Is(tt.err, core.ErrWorkerGone), "no fix ever reaches the worker")
 			assert.ErrorContains(t, tt.err, "kiro workers take no "+tt.want+" yet, open the session with: kiro-cli chat --resume-id sess_1")
 		})
 	}

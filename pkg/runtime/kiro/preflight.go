@@ -65,21 +65,73 @@ func (r *Runtime) CheckAgents(ctx context.Context) error {
 }
 
 // CheckSkill returns an error wrapping ErrNoSkill unless Kiro offers the implement-issue skill: in .kiro/skills or
-// .agents/skills of the checkout, or of the home directory.
+// .agents/skills of the home directory, or of the default branch of origin, from which the worktrees of the workers are
+// made. A skill that is in the checkout but not on that branch is not offered to the workers, and the error says to
+// commit and push it.
 func (r *Runtime) CheckSkill() error {
-	roots := []string{filepath.Join(r.dir, ".kiro", "skills"), filepath.Join(r.dir, ".agents", "skills")}
+	var userRoots []string
 
 	if home, err := r.home(); err == nil {
-		roots = append(roots, filepath.Join(home, ".kiro", "skills"), filepath.Join(home, ".agents", "skills"))
+		userRoots = []string{filepath.Join(home, ".kiro", "skills"), filepath.Join(home, ".agents", "skills")}
 	}
 
-	for _, root := range roots {
-		if info, err := os.Stat(filepath.Join(root, skillName, "SKILL.md")); err == nil && info.Mode().IsRegular() {
+	for _, root := range userRoots {
+		if isFile(filepath.Join(root, skillName, "SKILL.md")) {
 			return nil
 		}
 	}
 
-	return fmt.Errorf("%w: install it as %s/SKILL.md in one of %s", ErrNoSkill, skillName, strings.Join(roots, ", "))
+	ctx, cancel := context.WithTimeout(context.Background(), preflightTimeout)
+	defer cancel()
+
+	branch := r.defaultBranch(ctx)
+
+	var checkoutOnly []string
+
+	for _, root := range workspaceSkills {
+		rel := root + "/" + skillName + "/SKILL.md"
+
+		if branch != "" {
+			if _, err := r.git(ctx, r.dir, "cat-file", "-e", branch+":"+rel); err == nil {
+				return nil
+			}
+		}
+
+		if path := filepath.Join(r.dir, filepath.FromSlash(rel)); isFile(path) {
+			checkoutOnly = append(checkoutOnly, path)
+		}
+	}
+
+	err := fmt.Errorf("%w: install it as %s/SKILL.md in one of %s, or commit it in %s and push it to the default "+
+		"branch of origin", ErrNoSkill, skillName, strings.Join(userRoots, ", "), strings.Join(workspaceSkills, " or "))
+
+	if len(checkoutOnly) > 0 {
+		err = fmt.Errorf("%w (%s is only in the checkout, and workers run in worktrees made from the default branch)",
+			err, strings.Join(checkoutOnly, ", "))
+	}
+
+	return err
+}
+
+// workspaceSkills are the directories of a repository, relative to its root and with "/", where Kiro finds skills.
+var workspaceSkills = []string{".kiro/skills", ".agents/skills"}
+
+// defaultBranch returns the default branch of origin as it was last fetched, such as origin/main, or "" when it is not
+// known.
+func (r *Runtime) defaultBranch(ctx context.Context) string {
+	out, err := r.git(ctx, r.dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+	if err != nil {
+		return ""
+	}
+
+	return strings.TrimSpace(out)
+}
+
+// isFile reports whether path is a regular file.
+func isFile(path string) bool {
+	info, err := os.Stat(path)
+
+	return err == nil && info.Mode().IsRegular()
 }
 
 // CheckWorktreeHook returns nil: muster makes the worktrees of Kiro workers itself, so no hook can move them.

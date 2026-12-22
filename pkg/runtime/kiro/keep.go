@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -43,7 +44,7 @@ func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.Notes
 	}
 
 	if found {
-		if err := r.awaitEnd(ctx, dir, j.PID); err != nil {
+		if err := r.awaitEnd(ctx, dir, cmd.Issue, j.PID); err != nil {
 			return core.NotesKept{}, err
 		}
 	}
@@ -80,9 +81,10 @@ func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.Notes
 }
 
 // awaitEnd waits until the kiro-cli pid of the job directory dir has exited, for up to endWait. It returns an error
-// wrapping ErrAsksQuestion when the worker's last message asks the user something, and ErrStillWorking when kiro-cli
-// still runs after the wait.
-func (r *Runtime) awaitEnd(ctx context.Context, dir string, pid int) error {
+// wrapping ErrAsksQuestion when the worker's last message asks the user something, unless the worker's result about
+// issue is newer than the stream: the user answered in the resumed session, which writes no stream, and the worker
+// finished there. It returns ErrStillWorking when kiro-cli still runs after the wait.
+func (r *Runtime) awaitEnd(ctx context.Context, dir string, issue, pid int) error {
 	for until := r.now().Add(r.endWait); r.alive(ctx, pid); {
 		if !r.now().Before(until) {
 			return ErrStillWorking
@@ -102,9 +104,29 @@ func (r *Runtime) awaitEnd(ctx context.Context, dir string, pid int) error {
 		return fmt.Errorf("failed to read %s: %w", stream, err)
 	}
 
-	if end != nil && end.isQuestion() {
-		return ErrAsksQuestion
+	if end == nil || !end.isQuestion() {
+		return nil
 	}
 
-	return nil
+	if answered(stream, filepath.Join(jobNotes(dir, issue), workfiles.ResultFile)) {
+		return nil
+	}
+
+	return ErrAsksQuestion
+}
+
+// answered reports whether the file result was written after the stream: a question at the end of the stream was
+// answered then. A file that cannot be read says nothing.
+func answered(stream, result string) bool {
+	streamInfo, err := os.Stat(stream)
+	if err != nil {
+		return false
+	}
+
+	resultInfo, err := os.Stat(result)
+	if err != nil {
+		return false
+	}
+
+	return resultInfo.ModTime().After(streamInfo.ModTime())
 }

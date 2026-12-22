@@ -106,3 +106,24 @@ func TestRuntime_KeepNotes_Refused(t *testing.T) {
 		})
 	}
 }
+
+// A question at the end of the stream is answered when the result is newer: the user answered in the resumed session,
+// which writes no stream, and the worker finished there.
+func TestRuntime_KeepNotes_QuestionAnswered(t *testing.T) {
+	tr := newTestRepo(t)
+	ref := tr.start(t, "question", "0")
+	tr.awaitExit(t)
+
+	stream := filepath.Join(tr.r.jobDir("issue-7"), streamFile)
+	asked := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(stream, asked, asked))
+
+	notes := tr.r.JobNotes("issue-7", 7)
+	writeFile(t, "status: pr-open https://github.com/o/repo/pull/40", notes, "result.md")
+
+	got, err := tr.r.KeepNotes(t.Context(), core.KeepNotes{Issue: 7, ID: ref.ID, RequestedAt: time.Now().Add(-2 * time.Hour)})
+
+	require.NoError(t, err)
+	assert.Equal(t, core.NotesCopied, got.Outcome)
+	assert.FileExists(t, filepath.Join(tr.gitDir, "implement-issue", "7", "result.md"))
+}

@@ -16,9 +16,10 @@ func (r *Runtime) SendMessage(_ context.Context, cmd core.SendMessage) error {
 }
 
 // PrepareFix writes nothing and sends nothing: fixes are not delivered to Kiro workers yet. The error wraps
-// core.ErrNotSent.
+// core.ErrNotSent and core.ErrWorkerGone, since no fix can ever reach the worker, so that its pull request is given to
+// the user.
 func (r *Runtime) PrepareFix(_ context.Context, cmd core.PrepareFix) (string, error) {
-	return "", r.notSent(cmd.ID, "fixes")
+	return "", fmt.Errorf("%w: %w", core.ErrWorkerGone, r.notSent(cmd.ID, "fixes"))
 }
 
 // SendFix sends nothing: fixes are not delivered to Kiro workers yet. The error wraps core.ErrNotSent.

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -140,8 +141,9 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 			"started with and refuses another one; \"muster answer\" and \"muster status\" read it from the run's log.\n" +
 			"A Kiro worker is a kiro-cli chat in non-interactive mode, detached, in a worktree at .muster/worktrees/<name>\n" +
 			"from the default branch of origin, with its job directory in muster/kiro of the git directory. kiro-cli must be\n" +
-			"logged in and Kiro must have the implement-issue skill, in ~/.kiro/skills or ~/.agents/skills. It trusts every\n" +
-			"tool, or only those of --kiro-trust-tools (a list in the config file, else separated by commas),\n" +
+			"logged in and Kiro must have the implement-issue skill, in ~/.kiro/skills or ~/.agents/skills, or pushed in\n" +
+			".kiro/skills or .agents/skills of the default branch of origin. It trusts every tool, or only those of\n" +
+			"--kiro-trust-tools (a list in the config file, else separated by commas; set to nothing, it trusts none),\n" +
 			"and a tool that is not trusted is denied. Answers and fixes are not delivered to Kiro workers yet: a worker\n" +
 			"that asks a question is reported, and you answer it in the session (kiro-cli chat --resume-id <id>).\n\n" +
 			"Ctrl-C stops muster only, the workers keep going. Running the same command again picks them up from the\n" +
@@ -441,6 +443,8 @@ func loadSettings(configPath string, flagSet *pflag.FlagSet) (*viper.Viper, erro
 	v.SetEnvPrefix(envPrefix)
 	v.AutomaticEnv()
 
+	setEmptyList(v, flagSet, keyKiroTrustTools)
+
 	for _, key := range knownKeys {
 		if flag := flagSet.Lookup(flagName(key)); flag != nil {
 			if err := v.BindPFlag(key, flag); err != nil {
@@ -450,6 +454,26 @@ func loadSettings(configPath string, flagSet *pflag.FlagSet) (*viper.Viper, erro
 	}
 
 	return v, nil
+}
+
+// setEmptyList makes the list setting key an empty list when it is set to nothing, which viper takes for a setting
+// that is not set: by an environment variable that is set but empty, unless a flag is set, or by a key of the config
+// file with no value (null). An empty list is never mistaken for a default then, such as trusting every tool.
+func setEmptyList(v *viper.Viper, flagSet *pflag.FlagSet, key string) {
+	if flag := flagSet.Lookup(flagName(key)); flag != nil && flag.Changed {
+		return
+	}
+
+	if raw, ok := os.LookupEnv(envPrefix + "_" + strings.ToUpper(key)); ok && raw == "" {
+		v.Set(key, []string{})
+
+		return
+	}
+
+	// Before the flags are bound, the keys of viper are those of the config file, null ones too.
+	if v.Get(key) == nil && slices.Contains(v.AllKeys(), key) {
+		v.SetDefault(key, []string{})
+	}
 }
 
 // warnUnknownKeys logs a warning for every key that is not a setting of "muster run".

@@ -457,7 +457,23 @@ func TestRun_KiroTrustTools(t *testing.T) {
 			name: "env over file", file: "kiro_trust_tools: [read]\n", env: map[string]string{"MUSTER_KIRO_TRUST_TOOLS": " write , ,shell"},
 			want: []string{"write", "shell"},
 		},
-		{name: "empty env is unset, as every setting", env: map[string]string{"MUSTER_KIRO_TRUST_TOOLS": ""}},
+		{name: "empty env trusts none", env: map[string]string{"MUSTER_KIRO_TRUST_TOOLS": ""}, want: []string{}},
+		{
+			name: "empty env over file trusts none", file: "kiro_trust_tools: [read]\n", env: map[string]string{"MUSTER_KIRO_TRUST_TOOLS": ""},
+			want: []string{},
+		},
+		{
+			name: "flag over empty env", env: map[string]string{"MUSTER_KIRO_TRUST_TOOLS": ""}, args: []string{"--kiro-trust-tools=read"},
+			want: []string{"read"},
+		},
+		{name: "file null trusts none", file: "kiro_trust_tools:\n", want: []string{}},
+		{name: "file explicit null trusts none", file: "kiro_trust_tools: null\n", want: []string{}},
+		{name: "file empty string trusts none", file: "kiro_trust_tools: \"\"\n", want: []string{}},
+		{
+			name: "env over file null", file: "kiro_trust_tools:\n", env: map[string]string{"MUSTER_KIRO_TRUST_TOOLS": "read"},
+			want: []string{"read"},
+		},
+		{name: "flag over file null", file: "kiro_trust_tools:\n", args: []string{"--kiro-trust-tools=read"}, want: []string{"read"}},
 		{
 			name: "flag over env", env: map[string]string{"MUSTER_KIRO_TRUST_TOOLS": "write"}, args: []string{"--kiro-trust-tools=read"},
 			want: []string{"read"},

@@ -98,6 +98,9 @@ func locateJob(root, id, worktree string) (dir string, j job, found bool, err er
 		dir := filepath.Join(root, worktree)
 
 		j, err := readJob(dir)
+		if err == nil {
+			fillSessionID(dir, &j)
+		}
 
 		switch {
 		case err == nil && (id == "" || j.SessionID == id):
@@ -128,10 +131,29 @@ func locateJob(root, id, worktree string) (dir string, j job, found bool, err er
 		dir := filepath.Join(root, e.Name())
 
 		// A job that cannot be read is another worker's problem.
-		if j, err := readJob(dir); err == nil && j.SessionID == id {
+		j, err := readJob(dir)
+		if err != nil {
+			continue
+		}
+
+		fillSessionID(dir, &j)
+
+		if j.SessionID == id {
 			return dir, j, true, nil
 		}
 	}
 
 	return "", job{}, false, nil
+}
+
+// fillSessionID sets the session id of the job j of the job directory dir from its stream when the job has none: the
+// job may not have been written after the id was read. A stream that cannot be read leaves j as it is.
+func fillSessionID(dir string, j *job) {
+	if j.SessionID != "" {
+		return
+	}
+
+	if id, err := readSessionID(filepath.Join(dir, streamFile)); err == nil {
+		j.SessionID = id
+	}
 }
