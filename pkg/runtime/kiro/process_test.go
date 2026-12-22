@@ -378,7 +378,8 @@ func TestRuntime_RemoveWorker_ProcessesNotListed_Canceled(t *testing.T) {
 
 	err := tr.r.RemoveWorker(ctx, core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"})
 
-	require.ErrorIs(t, err, context.Canceled)
+	// The error of a git command that was canceled would wrap more: the removal stopped at the look at the processes.
+	assert.Equal(t, context.Canceled, err)
 	assert.DirExists(t, tr.r.worktreePath("issue-7"))
 	assert.DirExists(t, tr.r.jobDir("issue-7"))
 }
@@ -451,15 +452,16 @@ func TestRuntime_KeepNotes_ProcessesNotListed(t *testing.T) {
 	})
 }
 
-// lonePS is a Runner whose ps lists one kiro-cli, this process, and whose lsof gives no working directory.
+// lonePS is a Runner whose ps lists one kiro-cli, the process pid, and whose lsof gives no working directory.
 type lonePS struct {
 	Runner
+	pid int
 }
 
 func (l lonePS) Run(ctx context.Context, dir, name string, args []string) (Output, error) {
 	switch name {
 	case "ps":
-		return Output{Stdout: []byte(strconv.Itoa(os.Getpid()) + " " + kiroCLI + " chat --resume\n")}, nil
+		return Output{Stdout: []byte(strconv.Itoa(l.pid) + " " + kiroCLI + " chat --resume\n")}, nil
 	case "lsof":
 		return Output{}, errors.New("lsof: timed out")
 	default:
@@ -467,20 +469,34 @@ func (l lonePS) Run(ctx context.Context, dir, name string, args []string) (Outpu
 	}
 }
 
+// zombie starts a process of the user, kills it and does not wait for it until the test ends: it still exists, and
+// its working directory cannot be read, from /proc either. It returns its process id.
+func zombie(t *testing.T) int {
+	t.Helper()
+
+	cmd := exec.CommandContext(t.Context(), "sleep", "30")
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() { _ = cmd.Wait() })
+	require.NoError(t, cmd.Process.Kill())
+
+	pid := cmd.Process.Pid
+
+	require.Eventually(t, func() bool { return procCwd(pid) == "" }, 5*time.Second, 10*time.Millisecond)
+	require.True(t, ownProcess(pid), "the process still exists")
+
+	return pid
+}
+
 // A kiro-cli of the user whose working directory cannot be read may run in the worker's worktree: the notes are not
 // kept and the worker is not removed.
 func TestRuntime_UnknownWorkingDirectory(t *testing.T) {
-	if procCwd(os.Getpid()) != "" {
-		t.Skip("the working directory of a process is read from /proc here, without lsof")
-	}
-
 	tr := newTestRepo(t)
 	tr.r.endWait = 100 * time.Millisecond
 	ref := tr.start(t, "done", "0")
 	tr.awaitExit(t)
 	writeFile(t, "x", tr.r.JobNotes("issue-7", 7), "log.md")
 
-	tr.r.runner = lonePS{Runner: tr.r.runner}
+	tr.r.runner = lonePS{Runner: tr.r.runner, pid: zombie(t)}
 
 	_, err := tr.r.KeepNotes(t.Context(), core.KeepNotes{Issue: 7, ID: ref.ID, Worktree: "issue-7", RequestedAt: time.Now().Add(-time.Minute)})
 	require.ErrorIs(t, err, ErrStillWorking)
