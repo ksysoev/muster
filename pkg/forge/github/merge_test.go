@@ -71,17 +71,28 @@ func TestForge_MergePullRequest(t *testing.T) {
 	}{
 		{
 			name: "squash", want: core.MergeFinished{State: core.MergeDone, Method: "squash", Head: testHead},
-			calls: []call{state("OPEN"), {args: methods, out: all}, base, rules(`[[]]`), merge("squash", nil), state("MERGED")},
+			calls: []call{state("OPEN"), {args: methods, out: all}, base, rules(`[[]]`), merge("squash", nil), state("MERGED"), head(testHead)},
+		},
+		{
+			name: "squash, head read and not the requested one", want: core.MergeFinished{State: core.MergeDone, Method: "squash", Head: "def"},
+			calls: []call{state("OPEN"), {args: methods, out: all}, base, rules(`[[]]`), merge("squash", nil), state("MERGED"), head("def")},
+		},
+		{
+			name: "squash, head not read", want: core.MergeFinished{State: core.MergeDone, Method: "squash"},
+			calls: []call{
+				state("OPEN"), {args: methods, out: all}, base, rules(`[[]]`), merge("squash", nil), state("MERGED"),
+				{args: head("").args, err: errors.New("boom")},
+			},
 		},
 		{
 			name: "merge commit", want: core.MergeFinished{State: core.MergeDone, Method: "merge", Head: testHead},
 			calls: []call{
-				state("OPEN"), {args: methods, out: `{"mergeCommitAllowed":true,"rebaseMergeAllowed":true}`}, base, rules(`[[]]`), merge("merge", nil), state("MERGED"),
+				state("OPEN"), {args: methods, out: `{"mergeCommitAllowed":true,"rebaseMergeAllowed":true}`}, base, rules(`[[]]`), merge("merge", nil), state("MERGED"), head(testHead),
 			},
 		},
 		{
 			name: "rebase", want: core.MergeFinished{State: core.MergeDone, Method: "rebase", Head: testHead},
-			calls: []call{state("OPEN"), {args: methods, out: `{"rebaseMergeAllowed":true}`}, base, rules(`[[]]`), merge("rebase", nil), state("MERGED")},
+			calls: []call{state("OPEN"), {args: methods, out: `{"rebaseMergeAllowed":true}`}, base, rules(`[[]]`), merge("rebase", nil), state("MERGED"), head(testHead)},
 		},
 		{
 			name: "queued", want: core.MergeFinished{State: core.MergeQueued, Method: "squash"},
@@ -123,7 +134,7 @@ func TestForge_MergePullRequest(t *testing.T) {
 			name: "merge refused, rebase next", want: core.MergeFinished{State: core.MergeDone, Method: "rebase", Head: testHead},
 			calls: []call{
 				state("OPEN"), {args: methods, out: `{"mergeCommitAllowed":true,"rebaseMergeAllowed":true}`}, base, rules(`[[]]`),
-				merge("merge", refused), state("OPEN"), merge("rebase", nil), state("MERGED"),
+				merge("merge", refused), state("OPEN"), merge("rebase", nil), state("MERGED"), head(testHead),
 			},
 		},
 		{
@@ -164,14 +175,14 @@ func TestForge_MergePullRequest(t *testing.T) {
 			name: "ruleset allows rebase only", want: core.MergeFinished{State: core.MergeDone, Method: "rebase", Head: testHead},
 			calls: []call{
 				state("OPEN"), {args: methods, out: all}, base,
-				rules(`[[{"type":"pull_request","parameters":{"allowed_merge_methods":["rebase"]}}]]`), merge("rebase", nil), state("MERGED"),
+				rules(`[[{"type":"pull_request","parameters":{"allowed_merge_methods":["rebase"]}}]]`), merge("rebase", nil), state("MERGED"), head(testHead),
 			},
 		},
 		{
 			name: "linear history excludes merge commits", want: core.MergeFinished{State: core.MergeDone, Method: "rebase", Head: testHead},
 			calls: []call{
 				state("OPEN"), {args: methods, out: `{"mergeCommitAllowed":true,"rebaseMergeAllowed":true}`}, base,
-				rules(`[[{"type":"required_linear_history"}]]`), merge("rebase", nil), state("MERGED"),
+				rules(`[[{"type":"required_linear_history"}]]`), merge("rebase", nil), state("MERGED"), head(testHead),
 			},
 		},
 		{
@@ -183,18 +194,18 @@ func TestForge_MergePullRequest(t *testing.T) {
 		},
 		{
 			name: "rules not read", want: core.MergeFinished{State: core.MergeDone, Method: "squash", Head: testHead},
-			calls: []call{state("OPEN"), {args: methods, out: all}, base, {args: rules("").args, err: refused}, merge("squash", nil), state("MERGED")},
+			calls: []call{state("OPEN"), {args: methods, out: all}, base, {args: rules("").args, err: refused}, merge("squash", nil), state("MERGED"), head(testHead)},
 		},
 		{
 			name: "rule on a later page", want: core.MergeFinished{State: core.MergeDone, Method: "rebase", Head: testHead},
 			calls: []call{
 				state("OPEN"), {args: methods, out: `{"mergeCommitAllowed":true,"rebaseMergeAllowed":true}`}, base,
-				rules(`[[{"type":"creation"}],[{"type":"required_linear_history"}]]`), merge("rebase", nil), state("MERGED"),
+				rules(`[[{"type":"creation"}],[{"type":"required_linear_history"}]]`), merge("rebase", nil), state("MERGED"), head(testHead),
 			},
 		},
 		{
 			name: "failed page, settings decide", want: core.MergeFinished{State: core.MergeDone, Method: "squash", Head: testHead},
-			calls: []call{state("OPEN"), {args: methods, out: all}, base, {args: rules("").args, err: errors.New("HTTP 502")}, merge("squash", nil), state("MERGED")},
+			calls: []call{state("OPEN"), {args: methods, out: all}, base, {args: rules("").args, err: errors.New("HTTP 502")}, merge("squash", nil), state("MERGED"), head(testHead)},
 		},
 		{
 			name: "base branch not read, merge refused", wantErr: refused, wantMsg: "the rules of the base branch could not be read: boom",

@@ -42,11 +42,11 @@ const (
 // and the pull request is still open, the next allowed one is tried at once, at the same commit. A repository with a merge
 // queue decides itself and takes the request only; the result is core.MergeQueued then.
 //
-// A pull request that this request merged is core.MergeDone with the method and with cmd.Head as the commit that was
-// merged. One that is merged already is core.MergeDone without a method. When gh fails, the pull request is looked at
-// once more, as it may have been merged nevertheless, by someone else and at another commit. In these two cases the
-// head is the one GitHub tells for the merged pull request, empty when it cannot be read. When every method failed,
-// the error lists each with its reason.
+// A pull request that is found merged after the request is core.MergeDone with the method, also when gh failed, as it
+// may have been merged nevertheless. One that is merged already is core.MergeDone without a method. In every case the
+// head is the one GitHub tells for the merged pull request, empty when it cannot be read, and never cmd.Head: neither
+// answer of gh proves that this request merged it, as someone else may have, at another commit. When every method
+// failed, the error lists each with its reason.
 func (f *Forge) MergePullRequest(ctx context.Context, cmd core.MergePullRequest) (core.MergeFinished, error) {
 	_, number, err := parsePullRequest(cmd.URL)
 	if err != nil {
@@ -80,10 +80,7 @@ func (f *Forge) MergePullRequest(ctx context.Context, cmd core.MergePullRequest)
 		state, err = f.PullRequestState(ctx, cmd.Repo, cmd.URL)
 
 		switch {
-		case err == nil && state == core.PullRequestMerged && mergeErr == nil:
-			return core.MergeFinished{State: core.MergeDone, Method: method, Head: cmd.Head}, nil
 		case err == nil && state == core.PullRequestMerged:
-			// gh failed, so the merge may be someone else's, at another commit than cmd.Head.
 			return core.MergeFinished{State: core.MergeDone, Method: method, Head: f.mergedHead(ctx, cmd.Repo, number)}, nil
 		case mergeErr == nil:
 			return core.MergeFinished{State: core.MergeQueued, Method: method}, nil
