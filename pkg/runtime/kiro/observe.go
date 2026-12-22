@@ -134,86 +134,41 @@ func (r *Runtime) ReadResults(_ context.Context, workers []core.Worker) ([]core.
 	return results, errors.Join(errs...)
 }
 
-// notesDir returns the directory of the notes of the worker with the session id about issue, whose worktree is called
-// worktree, or "" when there are none yet. since is when the worker was asked for. While the job directory of the
-// worker exists it is the notes in there. Once it is gone it is the place in the git directory where KeepNotes puts
-// them, if a file in it is not older than the worker: else they are an earlier worker's.
-func (r *Runtime) notesDir(issue int, id, worktree string, since time.Time) (string, error) {
+// notesJob says where the notes of the worker with the session id about issue are, whose worktree is called worktree
+// when that is not empty: in its job directory while that exists and has some.
+func (r *Runtime) notesJob(issue int, id, worktree string) (workfiles.Job, error) {
 	dir, _, found, err := r.locate(id, worktree)
 	if err != nil {
-		return "", err
+		return workfiles.Job{}, err
 	}
 
-	if found {
-		notes := jobNotes(dir, issue)
-
-		ok, err := workfiles.HasFiles(notes, time.Time{})
-		if err != nil {
-			return "", fmt.Errorf("failed to read the notes of session %s: %w", id, err)
-		}
-
-		if !ok {
-			return "", nil
-		}
-
-		return notes, nil
+	if !found {
+		return workfiles.Job{Gone: true}, nil
 	}
 
-	kept := workfiles.KeptNotes(r.gitDir, issue)
+	notes := jobNotes(dir, issue)
 
-	ok, err := workfiles.HasFiles(kept, since.Add(-startSlack))
+	ok, err := workfiles.HasFiles(notes, time.Time{})
 	if err != nil {
-		return "", fmt.Errorf("failed to read the kept notes of issue #%d: %w", issue, err)
+		return workfiles.Job{}, fmt.Errorf("failed to read the notes of session %s: %w", id, err)
 	}
 
 	if !ok {
-		return "", nil
+		return workfiles.Job{}, nil
 	}
 
-	return kept, nil
+	return workfiles.Job{Notes: notes}, nil
 }
 
-// result returns the result that w reported, or nil when there is none yet. A result in the kept notes that was
-// written before w was asked for is that of an earlier worker for the issue, whatever else is there, and one written
-// before w was sent back to fix its pull request is the one that the fix is for.
+// result returns the result that w reported, or nil when there is none yet. Which result counts is for
+// workfiles.Result to say.
 func (r *Runtime) result(w *core.Worker) (*core.WorkerFinished, error) {
-	dir, err := r.notesDir(w.Issue, w.ID, w.Worktree, w.RequestedAt)
-	if err != nil || dir == "" {
+	job, err := r.notesJob(w.Issue, w.ID, w.Worktree)
+	if err != nil {
 		return nil, err
 	}
 
-	path := filepath.Join(dir, workfiles.ResultFile)
-
-	info, err := os.Stat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-
-	if err != nil {
-		return nil, fmt.Errorf("failed to read the result of session %s: %w", w.ID, err)
-	}
-
-	if dir == workfiles.KeptNotes(r.gitDir, w.Issue) && info.ModTime().Before(w.RequestedAt.Add(-startSlack)) {
-		return nil, nil
-	}
-
-	if !w.Fix.StartedAt.IsZero() && info.ModTime().Before(w.Fix.StartedAt.Add(-startSlack)) {
-		return nil, nil
-	}
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read the result of session %s: %w", w.ID, err)
-	}
-
-	f, ok := workfiles.ParseResult(string(data))
-	if !ok {
-		return nil, nil
-	}
-
-	f.Issue, f.ID = w.Issue, w.ID
-
-	return &f, nil
+	return workfiles.Result(r.gitDir, w, job)
 }
 
 // newest returns the time of the newest of the file stream and the files in the directory notes, "" for none, or the

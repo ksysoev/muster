@@ -36,8 +36,6 @@ const endWait = 2 * time.Minute
 // It first waits until kiro-cli has exited. It returns errors wrapping ErrStillWorking, ErrAsksQuestion, ErrLinkOutside
 // or ErrCopyDiffers.
 func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.NotesKept, error) {
-	kept := core.NotesKept{Issue: cmd.Issue, ID: cmd.ID}
-
 	dir, j, found, err := r.locate(cmd.ID, "")
 	if err != nil {
 		return core.NotesKept{}, err
@@ -49,35 +47,12 @@ func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.Notes
 		}
 	}
 
-	src, err := r.notesDir(cmd.Issue, cmd.ID, "", cmd.RequestedAt)
+	job, err := r.notesJob(cmd.Issue, cmd.ID, "")
 	if err != nil {
 		return core.NotesKept{}, err
 	}
 
-	if src == "" {
-		kept.Outcome = core.NotesNone
-
-		return kept, nil
-	}
-
-	dest := workfiles.KeptNotes(r.gitDir, cmd.Issue)
-	kept.Dir = dest
-
-	// The job directory is left as it is, so a repeated call finds the notes there again. A destination that cannot be
-	// read is like one with other notes: it is renamed.
-	if src == dest || workfiles.HoldsTree(dest, src) == nil {
-		kept.Outcome = core.NotesAlreadyKept
-
-		return kept, nil
-	}
-
-	if err := workfiles.CopyNotes(src, dest, r.now()); err != nil {
-		return core.NotesKept{}, err
-	}
-
-	kept.Outcome, kept.From = core.NotesCopied, src
-
-	return kept, nil
+	return workfiles.Keep(r.gitDir, cmd, job, r.now())
 }
 
 // awaitEnd waits until the kiro-cli of the job j in the job directory dir has exited, for up to endWait: the process of

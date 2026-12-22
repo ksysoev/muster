@@ -101,7 +101,7 @@ func (c *toolCall) describe() string {
 // why says what the worker is doing, from the end of its log or else of its plan. It returns "" when the notes say
 // nothing or cannot be read.
 func (r *Runtime) why(w *core.Worker) string {
-	dir, err := r.notesDir(w.Issue, w.ID, w.RequestedAt)
+	dir, err := r.notesDir(w)
 	if err != nil {
 		slog.Debug("Notes not read", slog.Int("issue", w.Issue), slog.Any("error", err))
 	}

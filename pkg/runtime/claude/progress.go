@@ -25,7 +25,7 @@ func (r *Runtime) addProgress(o *core.WorkerObserved, w *core.Worker, agents []a
 	}
 
 	// A notes directory that cannot be read is as good as none.
-	dir, _ := r.notesDir(w.Issue, w.ID, w.RequestedAt)
+	dir, _ := r.notesDir(w)
 
 	o.Step = workfiles.Step(dir)
 	o.ActiveAt = r.activity(sessionID, dir)
