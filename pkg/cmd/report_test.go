@@ -370,7 +370,7 @@ func TestReporter_Fix(t *testing.T) {
 	gone := core.Worker{Phase: core.PhaseFinished, Fix: core.Fix{Gone: true, GiveUp: true}}
 	stopped := core.Worker{Phase: core.PhaseFinished, Fix: core.Fix{GaveUp: core.GaveUpStopped, URL: "https://x/1"}}
 	failed := core.Worker{Phase: core.PhaseFinished, Fix: core.Fix{GaveUp: core.GaveUpFailed, URL: "https://x/1"}}
-	ended := core.Worker{Phase: core.PhaseEnded, Worktree: "/w/7", Fix: core.Fix{GaveUp: core.GaveUpEnded, URL: "https://x/1"}}
+	ended := core.Worker{Phase: core.PhaseEnded, Worktree: "issue-7", Fix: core.Fix{GaveUp: core.GaveUpEnded, URL: "https://x/1"}}
 
 	tests := []struct {
 		name    string
@@ -412,7 +412,7 @@ func TestReporter_Fix(t *testing.T) {
 		},
 		{
 			name: "ended", typ: core.EventGaveUp, worker: ended, payload: `{"issue":7,"kind":"ended","url":"https://x/1"}`,
-			want: "#7: gave up on https://x/1 (its worker ended before it fixed it), worktree kept: /w/7\n",
+			want: "#7: gave up on https://x/1 (its worker ended before it fixed it), worktree kept: .claude/worktrees/issue-7\n",
 		},
 		{
 			name: "stopped", typ: core.EventGaveUp, worker: stopped, payload: `{"issue":7,"kind":"stopped","url":"https://x/1"}`,
