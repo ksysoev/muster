@@ -1,10 +1,14 @@
 package kiro
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -269,4 +273,178 @@ func TestRuntime_ResumedInWorktree(t *testing.T) {
 	err = tr.r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"})
 	require.ErrorIs(t, err, ErrStillRunning)
 	assert.DirExists(t, tr.r.worktreePath("issue-7"))
+}
+
+// noPS is a Runner whose ps fails the first fails times it is run, as when it runs into its timeout, and that counts
+// how often ps was run. A negative fails makes it fail every time.
+type noPS struct {
+	Runner
+	calls *atomic.Int32
+	fails int32
+}
+
+func (n noPS) Run(ctx context.Context, dir, name string, args []string) (Output, error) {
+	if name != "ps" {
+		return n.Runner.Run(ctx, dir, name, args)
+	}
+
+	if call := n.calls.Add(1); n.fails < 0 || call <= n.fails {
+		return Output{}, errors.New("ps: timed out")
+	}
+
+	return n.Runner.Run(ctx, dir, name, args)
+}
+
+// withoutPS makes ps fail for the runtime of tr the first fails times, every time when fails is negative, and returns
+// the count of the runs of ps.
+func (tr *testRepo) withoutPS(fails int32) *atomic.Int32 {
+	calls := new(atomic.Int32)
+	tr.r.runner = noPS{Runner: tr.r.runner, calls: calls, fails: fails}
+
+	return calls
+}
+
+// When ps cannot list the processes, nothing says whether a kiro-cli runs for a worker whose job has no recorded
+// process id, or no job.json: the worker is not removed, whatever its job says.
+func TestRuntime_RemoveWorker_ProcessesNotListed(t *testing.T) {
+	tests := []struct {
+		job  func(t *testing.T, dir string)
+		name string
+	}{
+		{name: "pid recorded", job: func(*testing.T, string) {}},
+		{
+			name: "pid not recorded",
+			job: func(t *testing.T, dir string) {
+				t.Helper()
+
+				j, err := readJob(dir)
+				require.NoError(t, err)
+
+				j.PID = 0
+				require.NoError(t, writeJob(dir, &j))
+			},
+		},
+		{
+			name: "no job.json",
+			job: func(t *testing.T, dir string) {
+				t.Helper()
+				require.NoError(t, os.Remove(filepath.Join(dir, jobFile)))
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tr := newTestRepo(t)
+			ref := tr.start(t, "done", "0")
+			tr.awaitExit(t)
+			tt.job(t, tr.r.jobDir("issue-7"))
+			tr.withoutPS(-1)
+
+			err := tr.r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"})
+
+			require.ErrorIs(t, err, errNotListed)
+			assert.ErrorContains(t, err, "nothing is removed")
+			assert.DirExists(t, tr.r.worktreePath("issue-7"))
+			assert.DirExists(t, tr.r.jobDir("issue-7"))
+		})
+	}
+}
+
+// The worker is removed once the processes are listed again.
+func TestRuntime_RemoveWorker_ProcessesListedAgain(t *testing.T) {
+	tr := newTestRepo(t)
+	ref := tr.start(t, "done", "0")
+	tr.awaitExit(t)
+	tr.withoutPS(1)
+
+	cmd := core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"}
+
+	require.ErrorIs(t, tr.r.RemoveWorker(t.Context(), cmd), errNotListed)
+	require.NoError(t, tr.r.RemoveWorker(t.Context(), cmd))
+	assert.NoDirExists(t, tr.r.worktreePath("issue-7"))
+	assert.NoDirExists(t, tr.r.jobDir("issue-7"))
+}
+
+func TestRuntime_RemoveWorker_ProcessesNotListed_Canceled(t *testing.T) {
+	tr := newTestRepo(t)
+	ref := tr.start(t, "done", "0")
+	tr.awaitExit(t)
+	tr.withoutPS(-1)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	err := tr.r.RemoveWorker(ctx, core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"})
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.DirExists(t, tr.r.worktreePath("issue-7"))
+	assert.DirExists(t, tr.r.jobDir("issue-7"))
+}
+
+// While ps cannot list the processes, a kiro-cli may still write the notes: they are not kept, also when the job has no
+// recorded process id.
+func TestRuntime_KeepNotes_ProcessesNotListed(t *testing.T) {
+	keep := func(ref core.WorkerRef) core.KeepNotes {
+		return core.KeepNotes{Issue: 7, ID: ref.ID, Worktree: "issue-7", RequestedAt: time.Now().Add(-time.Minute)}
+	}
+
+	finished := func(t *testing.T, pid bool) (*testRepo, core.WorkerRef) {
+		t.Helper()
+
+		tr := newTestRepo(t)
+		ref := tr.start(t, "done", "0")
+		tr.awaitExit(t)
+		writeFile(t, "x", tr.r.JobNotes("issue-7", 7), "log.md")
+
+		if !pid {
+			j, err := readJob(tr.r.jobDir("issue-7"))
+			require.NoError(t, err)
+
+			j.PID = 0
+			require.NoError(t, writeJob(tr.r.jobDir("issue-7"), &j))
+		}
+
+		return tr, ref
+	}
+
+	for _, pid := range []bool{true, false} {
+		t.Run(fmt.Sprintf("never listed, pid recorded %t", pid), func(t *testing.T) {
+			tr, ref := finished(t, pid)
+			tr.r.endWait = 100 * time.Millisecond
+			calls := tr.withoutPS(-1)
+
+			_, err := tr.r.KeepNotes(t.Context(), keep(ref))
+
+			require.ErrorIs(t, err, ErrStillWorking)
+			require.ErrorIs(t, err, errNotListed)
+			assert.Greater(t, calls.Load(), int32(1), "it looks again while it waits")
+			assert.NoDirExists(t, filepath.Join(tr.gitDir, "implement-issue", "7"), "nothing is copied")
+		})
+	}
+
+	t.Run("listed after a while", func(t *testing.T) {
+		tr, ref := finished(t, false)
+		calls := tr.withoutPS(2)
+
+		got, err := tr.r.KeepNotes(t.Context(), keep(ref))
+
+		require.NoError(t, err)
+		assert.Equal(t, core.NotesCopied, got.Outcome)
+		assert.Equal(t, int32(3), calls.Load())
+		assert.FileExists(t, filepath.Join(tr.gitDir, "implement-issue", "7", "log.md"))
+	})
+
+	t.Run("canceled", func(t *testing.T) {
+		tr, ref := finished(t, true)
+		tr.withoutPS(-1)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		_, err := tr.r.KeepNotes(ctx, keep(ref))
+
+		require.ErrorIs(t, err, context.Canceled)
+		assert.NoDirExists(t, filepath.Join(tr.gitDir, "implement-issue", "7"), "nothing is copied")
+	})
 }

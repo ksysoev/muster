@@ -159,7 +159,7 @@ func isKiro(command string) bool {
 // it runs in worktree, the worktree of the job, or a directory inside it, as a session the user opened there with
 // --resume or --resume-picker does; worktree is empty to leave that out. The recorded process id alone is not enough: another
 // kiro-cli, of another worker or the user, may have got the id of one that is gone. It is used alone only when the
-// processes could not be listed.
+// processes could not be listed: that is a guess, and a job without a recorded process id then counts as not running.
 func (p processes) kiro(dir, worktree string, j *job) (int, bool) {
 	if !p.listed {
 		return j.PID, processExists(j.PID)
@@ -243,14 +243,10 @@ func (r *Runtime) jobWorktree(dir string) string {
 	return r.worktreePath(name)
 }
 
-// kiroRuns reports whether the kiro-cli of the job j in the job directory dir runs, see processes.kiro, and returns its
-// process id. A kiro-cli in the worker's worktree counts.
-func (r *Runtime) kiroRuns(ctx context.Context, dir string, j *job) (int, bool) {
-	return r.processes(ctx).kiro(dir, r.jobWorktree(dir), j)
-}
-
-// startedRuns is kiroRuns for a kiro-cli that muster started for the job j in the job directory dir and that has not
-// given a session id yet: a kiro-cli in the worktree, which the user may run there, does not count.
+// startedRuns reports whether the kiro-cli that muster started for the job j in the job directory dir runs, see
+// processes.kiro, and returns its process id. That kiro-cli has not given a session id yet: one in the worktree, which
+// the user may run there, does not count. When the processes cannot be listed, the process id that muster recorded at
+// the start counts if it exists.
 func (r *Runtime) startedRuns(ctx context.Context, dir string, j *job) (int, bool) {
 	return r.processes(ctx).kiro(dir, "", j)
 }
@@ -258,8 +254,11 @@ func (r *Runtime) startedRuns(ctx context.Context, dir string, j *job) (int, boo
 // errNotListed is wrapped by the error of kiroRunsSure when the processes could not be listed.
 var errNotListed = errors.New("cannot list the processes to tell whether a kiro-cli runs for the worker")
 
-// kiroRunsSure is kiroRuns for a caller that must not guess: before a message is sent, a kiro-cli that runs for the
-// worker may be a session the user resumed, which the recorded process id never names. It returns an error wrapping
+// kiroRunsSure reports whether the kiro-cli of the job j in the job directory dir runs, see processes.kiro, and returns
+// its process id. A kiro-cli in the worker's worktree counts. It is for a caller that must not guess, before a message
+// is sent, the notes are kept or the worker is removed: a kiro-cli that runs for the worker may be a session the user
+// resumed, which the recorded process id never names, or one whose process id was not recorded, which the list of the
+// processes alone shows. It returns an error wrapping
 // errNotListed when the processes could not be listed or, when none runs for the worker, the working directory of a
 // kiro-cli could not be read, or ctx.Err() when ctx was canceled meanwhile.
 func (r *Runtime) kiroRunsSure(ctx context.Context, dir string, j *job) (pid int, running bool, err error) {
@@ -285,13 +284,6 @@ func (r *Runtime) kiroRunsSure(ctx context.Context, dir string, j *job) (pid int
 	}
 
 	return 0, false, nil
-}
-
-// running reports whether the kiro-cli of the job j in the job directory dir runs, see processes.kiro.
-func (r *Runtime) running(ctx context.Context, dir string, j *job) bool {
-	_, ok := r.kiroRuns(ctx, dir, j)
-
-	return ok
 }
 
 // startedRunning reports whether the kiro-cli that muster started with the process id pid for the job directory dir

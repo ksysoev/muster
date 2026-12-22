@@ -18,7 +18,7 @@ var (
 	ErrCopyDiffers = workfiles.ErrCopyDiffers
 	// ErrLinkOutside means the notes have a symbolic link to something that is not in them and may go with the worker.
 	ErrLinkOutside = workfiles.ErrLinkOutside
-	// ErrStillWorking means kiro-cli goes on after the result, so the notes may not be complete.
+	// ErrStillWorking means kiro-cli goes on after the result, or may do so, so the notes may not be complete.
 	ErrStillWorking = errors.New("the worker is still working")
 	// ErrAsksQuestion means the worker ended its turn with a question to the user.
 	ErrAsksQuestion = errors.New("the worker asks a question")
@@ -34,8 +34,8 @@ const endWait = 2 * time.Minute
 // put there, so a failure leaves nothing half done. Notes of an earlier worker that are in the way are renamed to
 // <issue>.prev-<timestamp>. Once the job directory is gone, the notes kept before are found there.
 //
-// It first waits until kiro-cli has exited. It returns errors wrapping ErrStillWorking, ErrAsksQuestion, ErrLinkOutside
-// or ErrCopyDiffers.
+// It first waits until kiro-cli has exited. It returns errors wrapping ErrStillWorking, also when it cannot tell
+// whether kiro-cli has exited (see awaitExit), ErrAsksQuestion, ErrLinkOutside or ErrCopyDiffers.
 func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.NotesKept, error) {
 	// The job directory is the one RemoveWorker deletes, see locateWorker.
 	dir, j, found, err := r.locateWorker(cmd.ID, cmd.Worktree)
@@ -74,12 +74,23 @@ func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.Notes
 }
 
 // awaitExit waits until the kiro-cli of the job j in the job directory dir has exited, for up to endWait: the process
-// of the job, or one that resumes its session, as the user does to answer it (see processes.kiro). It returns
-// ErrStillWorking when kiro-cli still runs after the wait.
+// of the job, or one that resumes its session, as the user does to answer it (see processes.kiro). It does not guess:
+// while the processes cannot be listed (see kiroRunsSure), a kiro-cli may run that still writes the notes, so it waits
+// as when one runs. It returns an error wrapping ErrStillWorking when kiro-cli still runs after the wait, or when it
+// still cannot tell then, and ctx.Err() when ctx is canceled first.
 func (r *Runtime) awaitExit(ctx context.Context, dir string, j *job) error {
-	for until := r.now().Add(r.endWait); r.running(ctx, dir, j); {
-		if !r.now().Before(until) {
-			return ErrStillWorking
+	for until := r.now().Add(r.endWait); ; {
+		pid, running, err := r.kiroRunsSure(ctx, dir, j)
+
+		switch {
+		case err != nil && ctx.Err() != nil:
+			return ctx.Err()
+		case err == nil && !running:
+			return nil
+		case !r.now().Before(until) && err != nil:
+			return fmt.Errorf("%w: %w", ErrStillWorking, err)
+		case !r.now().Before(until):
+			return fmt.Errorf("%w: kiro-cli (pid %d) still runs after %s", ErrStillWorking, pid, r.endWait)
 		}
 
 		select {
@@ -88,8 +99,6 @@ func (r *Runtime) awaitExit(ctx context.Context, dir string, j *job) error {
 		case <-time.After(r.poll):
 		}
 	}
-
-	return nil
 }
 
 // asksQuestion returns an error wrapping ErrAsksQuestion when the last message of the worker in the job directory dir,
