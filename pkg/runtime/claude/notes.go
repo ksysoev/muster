@@ -19,46 +19,43 @@ const resultFile = workfiles.ResultFile
 // skillNotes is the directory of the implement-issue skill's notes, with one directory per issue in it.
 const skillNotes = workfiles.SkillNotes
 
-// notesDir returns the directory of the notes of session id about issue, or "" when there are none yet. since is when the
-// worker was asked for. It is the first
-// of these that has files: the two places in the session's job directory a worker may write to, and the place in the
-// git directory where KeepNotes puts them. The last one is looked at only once the job directory is gone, because until
-// then what is there is from an earlier worker for the issue, and only when a file in it is not older than the worker,
-// which would also make it an earlier worker's. Nothing else may build the path of a worker's notes.
-func (r *Runtime) notesDir(issue int, id string, since time.Time) (string, error) {
-	dirs, err := r.jobNotes(issue, id)
+// notesDir returns the directory of the notes of w, or "" when there are none yet: the first of the two places in the
+// session's job directory that has files, or else what workfiles.NotesDir makes of the kept notes. Nothing else may
+// build the path of a worker's notes.
+func (r *Runtime) notesDir(w *core.Worker) (string, error) {
+	job, err := r.notesJob(w.Issue, w.ID)
 	if err != nil {
 		return "", err
 	}
 
+	return workfiles.NotesDir(r.gitDir, w, job)
+}
+
+// notesJob says where the notes of session id about issue are: the first of the two places in the session's job
+// directory a worker may write to that has files. The job directory is looked at only when neither has.
+func (r *Runtime) notesJob(issue int, id string) (workfiles.Job, error) {
+	dirs, err := r.jobNotes(issue, id)
+	if err != nil {
+		return workfiles.Job{}, err
+	}
+
 	if len(dirs) > 0 {
-		return dirs[0], nil
+		return workfiles.Job{Notes: dirs[0]}, nil
 	}
 
 	_, err = os.Lstat(r.jobDir(id))
 	if err == nil {
-		return "", nil
+		return workfiles.Job{}, nil
 	}
 
 	if !errors.Is(err, fs.ErrNotExist) {
-		return "", fmt.Errorf("failed to look for the job directory of session %s: %w", id, err)
+		return workfiles.Job{}, fmt.Errorf("failed to look for the job directory of session %s: %w", id, err)
 	}
 
-	kept := r.keptNotes(issue)
-
-	ok, err := workfiles.HasFiles(kept, since.Add(-startSlack))
-	if err != nil {
-		return "", fmt.Errorf("failed to read the kept notes of issue #%d: %w", issue, err)
-	}
-
-	if !ok {
-		return "", nil
-	}
-
-	return kept, nil
+	return workfiles.Job{Gone: true}, nil
 }
 
-// jobNotes returns the places in the job directory of session id that have files, in the order notesDir prefers them.
+// jobNotes returns the places in the job directory of session id that have files, in the order notesJob prefers them.
 func (r *Runtime) jobNotes(issue int, id string) ([]string, error) {
 	var dirs []string
 
@@ -93,49 +90,19 @@ func (r *Runtime) jobDir(id string) string {
 }
 
 // keptNotes returns the directory in the git directory that the notes about issue are kept in.
+//
+//nolint:unparam // only the tests ask for it since workfiles keeps the notes, and they have one issue
 func (r *Runtime) keptNotes(issue int) string {
 	return workfiles.KeptNotes(r.gitDir, issue)
 }
 
-// result returns the result that w reported, or nil when there is none yet. A result in the kept notes
-// that was written before w was asked for is that of an earlier worker for the issue, whatever else is there, and one
-// written before w was sent back to fix its pull request is the one that the fix is for.
+// result returns the result that w reported, or nil when there is none yet. Which result counts is for
+// workfiles.Result to say.
 func (r *Runtime) result(w *core.Worker) (*core.WorkerFinished, error) {
-	dir, err := r.notesDir(w.Issue, w.ID, w.RequestedAt)
-	if err != nil || dir == "" {
+	job, err := r.notesJob(w.Issue, w.ID)
+	if err != nil {
 		return nil, err
 	}
 
-	path := filepath.Join(dir, resultFile)
-
-	info, err := os.Stat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-
-	if err != nil {
-		return nil, fmt.Errorf("failed to read the result of session %s: %w", w.ID, err)
-	}
-
-	if dir == r.keptNotes(w.Issue) && info.ModTime().Before(w.RequestedAt.Add(-startSlack)) {
-		return nil, nil
-	}
-
-	if !w.Fix.StartedAt.IsZero() && info.ModTime().Before(w.Fix.StartedAt.Add(-startSlack)) {
-		return nil, nil
-	}
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read the result of session %s: %w", w.ID, err)
-	}
-
-	f, ok := workfiles.ParseResult(string(data))
-	if !ok {
-		return nil, nil
-	}
-
-	f.Issue, f.ID = w.Issue, w.ID
-
-	return &f, nil
+	return workfiles.Result(r.gitDir, w, job)
 }

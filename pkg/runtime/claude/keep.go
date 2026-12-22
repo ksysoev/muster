@@ -60,8 +60,6 @@ func (e *SplitNotesError) Error() string {
 // It first waits until the session has ended its turn. It returns a *SplitNotesError when the worker left notes in two
 // places, and errors wrapping ErrStillWorking, ErrAsksQuestion, ErrOtherCheckout, ErrLinkOutside or ErrCopyDiffers.
 func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.NotesKept, error) {
-	kept := core.NotesKept{Issue: cmd.Issue, ID: cmd.ID}
-
 	if err := r.awaitTurnEnd(ctx, cmd.ID); err != nil {
 		return core.NotesKept{}, err
 	}
@@ -75,35 +73,12 @@ func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.Notes
 		return core.NotesKept{}, newSplitNotesError(places[0], places[1])
 	}
 
-	src, err := r.notesDir(cmd.Issue, cmd.ID, cmd.RequestedAt)
+	job, err := r.notesJob(cmd.Issue, cmd.ID)
 	if err != nil {
 		return core.NotesKept{}, err
 	}
 
-	if src == "" {
-		kept.Outcome = core.NotesNone
-
-		return kept, nil
-	}
-
-	dest := r.keptNotes(cmd.Issue)
-	kept.Dir = dest
-
-	// The job directory is left as it is, so a repeated call finds the notes there again, or only some of them when
-	// claude rm was cut short. A destination that cannot be read is like one with other notes: it is renamed.
-	if src == dest || workfiles.HoldsTree(dest, src) == nil {
-		kept.Outcome = core.NotesAlreadyKept
-
-		return kept, nil
-	}
-
-	if err := workfiles.CopyNotes(src, dest, r.now()); err != nil {
-		return core.NotesKept{}, err
-	}
-
-	kept.Outcome, kept.From = core.NotesCopied, src
-
-	return kept, nil
+	return workfiles.Keep(r.gitDir, cmd, job, r.now())
 }
 
 // awaitTurnEnd waits until session id has ended its turn. A session is over when its job directory is gone, or when it
