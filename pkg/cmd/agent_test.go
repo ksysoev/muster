@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -9,41 +11,93 @@ import (
 
 	"github.com/ksysoev/muster/pkg/core"
 	"github.com/ksysoev/muster/pkg/runtime/claude"
+	"github.com/ksysoev/muster/pkg/runtime/kiro"
 )
 
 func TestNewAgent(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "/home/u/.claude")
+
+	dir := t.TempDir()
+	gitDir := filepath.Join(dir, ".git")
+	w := &core.Worker{ID: "aaaa0007", Issue: 7, Worktree: "issue-7"}
 
 	tests := []struct {
-		name    string
-		agent   string
-		wantErr string
+		wantRuntime workerRuntime
+		wantHints   core.Hints
+		name        string
+		agent       string
+		wantErr     string
+		wantNotes   string
 	}{
-		{name: "not recorded", agent: ""},
-		{name: "claude", agent: "claude"},
-		{name: "kiro", agent: "kiro", wantErr: "agent kiro is not available yet: use claude"},
+		{
+			name: "not recorded", agent: "", wantRuntime: &claude.Runtime{}, wantHints: claude.Hints{},
+			wantNotes: filepath.FromSlash("/home/u/.claude/jobs/aaaa0007/tmp/implement-issue/7"),
+		},
+		{
+			name: "claude", agent: "claude", wantRuntime: &claude.Runtime{}, wantHints: claude.Hints{},
+			wantNotes: filepath.FromSlash("/home/u/.claude/jobs/aaaa0007/tmp/implement-issue/7"),
+		},
+		{
+			name: "kiro", agent: "kiro", wantRuntime: &kiro.Runtime{}, wantHints: kiro.NewHints(dir, gitDir),
+			wantNotes: filepath.Join(gitDir, "muster", "kiro", "issue-7", "implement-issue", "7"),
+		},
 		{name: "unknown", agent: "codex", wantErr: `invalid agent "codex": must be one of claude, kiro`},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			agent, err := newAgent(tt.agent, t.TempDir(), t.TempDir())
-
-			hints, hintsErr := agentHints(tt.agent)
+			agent, err := newAgent(tt.agent, dir, gitDir, kiro.Options{})
 
 			if tt.wantErr != "" {
 				require.EqualError(t, err, tt.wantErr)
-				require.EqualError(t, hintsErr, tt.wantErr)
 
 				return
 			}
 
 			require.NoError(t, err)
-			require.NoError(t, hintsErr)
-			assert.IsType(t, &claude.Runtime{}, agent.runtime)
-			assert.Equal(t, claude.Hints{}, agent.hints)
-			assert.Equal(t, claude.Hints{}, hints)
-			assert.NotEmpty(t, agent.configDir)
+			assert.IsType(t, tt.wantRuntime, agent.runtime)
+			assert.Equal(t, tt.wantHints, agent.hints)
+			assert.Equal(t, tt.wantNotes, agent.jobNotes(w))
+		})
+	}
+}
+
+func TestAgentHints(t *testing.T) {
+	originRepo(t, "git@github.com:o/repo.git")
+
+	dir, err := os.Getwd()
+	require.NoError(t, err)
+
+	gitDir, err := gitCommonDir(t.Context(), dir)
+	require.NoError(t, err)
+
+	tests := []struct {
+		want    core.Hints
+		name    string
+		agent   string
+		dir     string
+		wantErr string
+	}{
+		{name: "not recorded", want: claude.Hints{}},
+		{name: "claude", agent: "claude", dir: dir, want: claude.Hints{}},
+		{name: "kiro", agent: "kiro", dir: dir, want: kiro.NewHints(dir, gitDir)},
+		{name: "kiro without a checkout", agent: "kiro", want: kiro.NewHints("", "")},
+		{name: "kiro in a checkout that is gone", agent: "kiro", dir: filepath.Join(dir, "gone"), want: kiro.NewHints(filepath.Join(dir, "gone"), "")},
+		{name: "unknown", agent: "codex", wantErr: `invalid agent "codex": must be one of claude, kiro`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			hints, err := agentHints(t.Context(), tt.agent, tt.dir)
+
+			if tt.wantErr != "" {
+				require.EqualError(t, err, tt.wantErr)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, hints)
 		})
 	}
 }

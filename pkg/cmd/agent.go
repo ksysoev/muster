@@ -1,13 +1,18 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"log/slog"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ksysoev/muster/pkg/core"
 	"github.com/ksysoev/muster/pkg/runtime/claude"
+	"github.com/ksysoev/muster/pkg/runtime/kiro"
 )
 
 // The names of the programs that can run the workers, the values of --agent.
@@ -28,7 +33,10 @@ type workerRuntime interface {
 	billingSource
 }
 
-var _ workerRuntime = (*claude.Runtime)(nil)
+var (
+	_ workerRuntime = (*claude.Runtime)(nil)
+	_ workerRuntime = (*kiro.Runtime)(nil)
+)
 
 // workerAgent is the program that runs the workers, as muster uses it.
 type workerAgent struct {
@@ -36,35 +44,64 @@ type workerAgent struct {
 	runtime workerRuntime
 	// hints are the commands of the program that the user is told to type.
 	hints core.Hints
-	// configDir is the program's configuration directory, where the final report finds the notes of a worker.
-	configDir string
+	// jobNotes returns where the notes of a worker are while it is not removed, for the final report.
+	jobNotes func(w *core.Worker) string
 }
 
-// newAgent returns the agent named name, which runs workers in the checkout dir whose git directory is gitDir. An
-// empty name means claude. It returns an error when the name is not one of agentNames or the agent is not available.
-func newAgent(name, dir, gitDir string) (*workerAgent, error) {
-	hints, err := agentHints(name)
-	if err != nil {
-		return nil, err
-	}
+// newAgent returns the agent named name, which runs workers in the checkout dir whose git directory is gitDir, with
+// the settings of the Kiro workers kiroOpts. An empty name means claude. It returns an error when the name is not one
+// of agentNames.
+func newAgent(name, dir, gitDir string, kiroOpts kiro.Options) (*workerAgent, error) {
+	switch recordedAgent(name) {
+	case agentClaude:
+		configDir, err := claude.ConfigDir()
+		if err != nil {
+			return nil, err
+		}
 
-	configDir, err := claude.ConfigDir()
-	if err != nil {
-		return nil, err
-	}
+		return &workerAgent{
+			runtime: claude.New(claude.ExecRunner{}, dir, gitDir, configDir), hints: claude.Hints{}, jobNotes: claudeJobNotes(configDir),
+		}, nil
+	case agentKiro:
+		rt := kiro.New(kiro.ExecRunner{}, dir, gitDir, kiroOpts)
 
-	return &workerAgent{runtime: claude.New(claude.ExecRunner{}, dir, gitDir, configDir), hints: hints, configDir: configDir}, nil
+		return &workerAgent{
+			runtime: rt, hints: kiro.NewHints(dir, gitDir),
+			jobNotes: func(w *core.Worker) string { return rt.JobNotes(w.Worktree, w.Issue) },
+		}, nil
+	default:
+		return nil, invalidAgentError(name)
+	}
 }
 
-// agentHints returns the commands of the agent named name that the user is told to type, without running anything.
-// An empty name means claude. It returns an error when the name is not one of agentNames or the agent is not
-// available.
-func agentHints(name string) (core.Hints, error) {
+// claudeJobNotes returns where the notes of a Claude Code worker are while its session exists, in Claude Code's
+// configuration directory configDir.
+func claudeJobNotes(configDir string) func(w *core.Worker) string {
+	return func(w *core.Worker) string {
+		return filepath.Join(configDir, "jobs", w.ID, "tmp", "implement-issue", strconv.Itoa(w.Issue))
+	}
+}
+
+// agentHints returns the commands of the agent named name that the user is told to type, for the workers of the main
+// checkout dir, without starting anything. An empty name means claude. The hints of Kiro look up the git directory of
+// dir, and do without it when it cannot be found. It returns an error when the name is not one of agentNames.
+func agentHints(ctx context.Context, name, dir string) (core.Hints, error) {
 	switch recordedAgent(name) {
 	case agentClaude:
 		return claude.Hints{}, nil
 	case agentKiro:
-		return nil, fmt.Errorf("agent %s is not available yet: use %s", agentKiro, agentClaude)
+		gitDir := ""
+
+		if dir != "" {
+			found, err := gitCommonDir(ctx, dir)
+			if err != nil {
+				slog.Debug("Kiro hints without the jobs of the workers", slog.Any("error", err))
+			}
+
+			gitDir = found
+		}
+
+		return kiro.NewHints(dir, gitDir), nil
 	default:
 		return nil, invalidAgentError(name)
 	}

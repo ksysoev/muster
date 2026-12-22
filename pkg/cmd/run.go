@@ -20,6 +20,7 @@ import (
 	"github.com/ksysoev/muster/pkg/core"
 	"github.com/ksysoev/muster/pkg/engine"
 	forge "github.com/ksysoev/muster/pkg/forge/github"
+	"github.com/ksysoev/muster/pkg/runtime/kiro"
 	"github.com/ksysoev/muster/pkg/store"
 	"github.com/ksysoev/muster/pkg/tracker/github"
 )
@@ -48,6 +49,7 @@ const (
 	keyNoMerge        = "no_merge"
 	keyNotifyCommand  = "notify_command"
 	keyAgent          = "agent"
+	keyKiroTrustTools = "kiro_trust_tools"
 )
 
 // permissionModes are the values accepted by --permission-mode.
@@ -56,7 +58,7 @@ var permissionModes = []string{"auto", "manual", "acceptEdits", "dontAsk"}
 // knownKeys are the keys a config file may hold.
 var knownKeys = []string{
 	keyMilestone, keyParallel, keyRounds, keyUpdateEvery, keyIdleExit, keyPermissionMode, keyNoMerge, keyNotifyCommand,
-	keyAgent,
+	keyAgent, keyKiroTrustTools,
 }
 
 // The times between two looks at the workers, the pull requests, the backlog and the answers of "muster answer". They
@@ -87,6 +89,8 @@ type runConfig struct {
 	NotifyCommand string
 	// Agent is the program that runs the workers, one of agentNames.
 	Agent string
+	// KiroTrustTools are the tools that Kiro workers may use, nil to trust them all. Empty trusts none.
+	KiroTrustTools []string
 	// MilestoneNumber is the number of Milestone, 0 when unknown.
 	MilestoneNumber int
 	Parallel        int
@@ -131,9 +135,15 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 			"Run it in a local clone of the repository. gh must be logged in, and Claude Code must have the\n" +
 			"implement-issue skill. The workers use your Claude subscription; when an API key, an auth token, Bedrock,\n" +
 			"Vertex or a Console login is configured, which they would bill instead, muster asks first (--yes answers for you).\n\n" +
-			"--agent names the program that runs the workers: claude, which is Claude Code. kiro is planned and refused for\n" +
-			"now. It is also set by MUSTER_AGENT or the agent key of the config file. A resumed run keeps the agent it was\n" +
-			"started with and refuses another one; \"muster answer\" and \"muster status\" read it from the run's log.\n\n" +
+			"--agent names the program that runs the workers: claude, which is Claude Code, or kiro, which is Kiro CLI.\n" +
+			"It is also set by MUSTER_AGENT or the agent key of the config file. A resumed run keeps the agent it was\n" +
+			"started with and refuses another one; \"muster answer\" and \"muster status\" read it from the run's log.\n" +
+			"A Kiro worker is a kiro-cli chat in non-interactive mode, detached, in a worktree at .muster/worktrees/<name>\n" +
+			"from the default branch of origin, with its job directory in muster/kiro of the git directory. kiro-cli must be\n" +
+			"logged in and Kiro must have the implement-issue skill, in ~/.kiro/skills or ~/.agents/skills. It trusts every\n" +
+			"tool, or only those of --kiro-trust-tools (a list in the config file, else separated by commas),\n" +
+			"and a tool that is not trusted is denied. Answers and fixes are not delivered to Kiro workers yet: a worker\n" +
+			"that asks a question is reported, and you answer it in the session (kiro-cli chat --resume-id <id>).\n\n" +
 			"Ctrl-C stops muster only, the workers keep going. Running the same command again picks them up from the\n" +
 			"run's event log. An issue that had a worker is never started again. A worktree left from an earlier run is\n" +
 			"reported and not touched.\n\n" +
@@ -184,6 +194,8 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 		fmt.Sprintf("permission mode of the workers (%s)", strings.Join(permissionModes, ", ")))
 	f.String(flagName(keyAgent), defaultAgent,
 		fmt.Sprintf("program that runs the workers (%s); a resumed run keeps the one it was started with", strings.Join(agentNames, ", ")))
+	f.String(flagName(keyKiroTrustTools), "",
+		"tools that kiro workers may use, separated by commas, empty for none (default: all tools)")
 	f.Bool(flagName(keyNoMerge), false, "do not merge pull requests that pass (default: off, passing pull requests are merged)")
 	f.BoolVarP(&yes, "yes", "y", false, "start without asking when the workers would bill metered usage")
 
@@ -287,7 +299,7 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 		return err
 	}
 
-	agent, err := newAgent(cfg.Agent, dir, gitDir)
+	agent, err := newAgent(cfg.Agent, dir, gitDir, kiro.Options{TrustTools: cfg.KiroTrustTools})
 	if err != nil {
 		return err
 	}
@@ -312,7 +324,7 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 	}
 
 	hints := agent.hints
-	report := &reporter{w: cmd.OutOrStdout(), notifier: notify, hints: hints, configDir: agent.configDir}
+	report := &reporter{w: cmd.OutOrStdout(), notifier: notify, hints: hints, jobNotes: agent.jobNotes}
 	stopTimer := report.every(ctx, time.Duration(cfg.UpdateEvery)*time.Minute)
 
 	err = engine.New(engine.Config{
@@ -489,6 +501,10 @@ func buildRunConfig(v *viper.Viper) (*runConfig, error) {
 		}
 	}
 
+	if v.IsSet(keyKiroTrustTools) {
+		cfg.KiroTrustTools = listSetting(v.Get(keyKiroTrustTools))
+	}
+
 	noMerge := strings.TrimSpace(v.GetString(keyNoMerge))
 	if noMerge != "" {
 		if cfg.NoMerge, err = strconv.ParseBool(noMerge); err != nil {
@@ -497,6 +513,35 @@ func buildRunConfig(v *viper.Viper) (*runConfig, error) {
 	}
 
 	return cfg, nil
+}
+
+// listSetting returns the items of a setting that is a list: a list of the config file, or a string of items
+// separated by commas, as the environment gives it. Items are trimmed and blank ones dropped. The result is never nil,
+// so that a setting that is set to nothing is told from one that is not set.
+func listSetting(raw any) []string {
+	var items []string
+
+	switch value := raw.(type) {
+	case []any:
+		for _, item := range value {
+			items = append(items, fmt.Sprint(item))
+		}
+	case []string:
+		items = value
+	case nil:
+	default:
+		items = strings.Split(fmt.Sprint(value), ",")
+	}
+
+	list := []string{}
+
+	for _, item := range items {
+		if item = strings.TrimSpace(item); item != "" {
+			list = append(list, item)
+		}
+	}
+
+	return list
 }
 
 // intSetting reads key as a whole number and checks it is at least lo and, when hi is not below lo, at most hi.
@@ -596,6 +641,11 @@ func printRunConfig(w io.Writer, cfg *runConfig) {
 	_, _ = fmt.Fprintf(w, "idle_exit: %d\n", cfg.IdleExit)
 	_, _ = fmt.Fprintf(w, "permission_mode: %s\n", cfg.PermissionMode)
 	_, _ = fmt.Fprintf(w, "agent: %s\n", cfg.Agent)
+
+	if cfg.Agent == agentKiro {
+		_, _ = fmt.Fprintf(w, "kiro_trust_tools: %s\n", trustText(cfg.KiroTrustTools))
+	}
+
 	_, _ = fmt.Fprintf(w, "no_merge: %t\n", cfg.NoMerge)
 	// The command may embed a token or webhook URL, so only say whether it is set.
 	notify := "(none)"
@@ -604,6 +654,15 @@ func printRunConfig(w io.Writer, cfg *runConfig) {
 	}
 
 	_, _ = fmt.Fprintf(w, "notify_command: %s\n", notify)
+}
+
+// trustText describes the tools that Kiro workers may use.
+func trustText(tools []string) string {
+	if tools == nil {
+		return "(all)"
+	}
+
+	return orNone(cleanText(strings.Join(tools, ",")))
 }
 
 func orNone(s string) string {

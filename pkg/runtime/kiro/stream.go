@@ -1,0 +1,215 @@
+package kiro
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"regexp"
+	"strings"
+	"unicode"
+)
+
+// Event types of the stream of kiro-cli chat --output-format stream-json. Any other type is ignored.
+const (
+	// eventRunFinished is the last event of a run: the turn ended.
+	eventRunFinished = "runFinished"
+	// statusSuccess is the status of a run that ended its turn normally.
+	statusSuccess = "success"
+)
+
+const (
+	// tailSize is how much of a stream is read first, from its end, to find how the run finished. Streams can be large
+	// and are read at every poll.
+	tailSize = 1 << 20
+	// headSize is how much of a stream is read to find its session id. It is in the first few events.
+	headSize = 1 << 20
+	// maxAsk is the most characters of what a worker asks that are kept.
+	maxAsk = 2000
+	// maxWhy is the most characters of a line of kiro-cli's standard error that are quoted.
+	maxWhy = 300
+)
+
+// questionPattern matches the line a worker's question starts with, also as a heading or in bold.
+var questionPattern = regexp.MustCompile(`(?m)^[ \t#*_]*QUESTION:[ \t*_]*`)
+
+// event is one line of the stream, with the fields muster reads.
+type event struct {
+	Type string `json:"type"`
+	Data struct {
+		SessionID  string `json:"sessionId"`
+		Status     string `json:"status"`
+		StopReason string `json:"stopReason"`
+		FinalText  string `json:"finalText"`
+	} `json:"data"`
+}
+
+// finish is how a run finished, from its runFinished event.
+type finish struct {
+	// Status is "success" for a turn that ended normally.
+	Status string
+	// StopReason is why the turn ended, such as "end_turn".
+	StopReason string
+	// FinalText is the last message of the worker.
+	FinalText string
+}
+
+// isQuestion reports whether the last message asks the user something: a line of it starts with QUESTION:.
+func (f *finish) isQuestion() bool {
+	return questionPattern.MatchString(f.FinalText)
+}
+
+// question returns what the last message asks: everything after the marker, cut to maxAsk characters, as the Claude
+// runtime has it.
+func (f *finish) question() string {
+	at := questionPattern.FindStringIndex(f.FinalText)
+	if at == nil {
+		return ""
+	}
+
+	return shorten(strings.TrimSpace(f.FinalText[at[1]:]), maxAsk)
+}
+
+// readSessionID returns the session id of the first event in the stream at path that has one, or "" when there is none
+// yet. A missing stream has none.
+func readSessionID(path string) (string, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+
+	if err != nil {
+		return "", err
+	}
+
+	defer func() { _ = f.Close() }()
+
+	sc := bufio.NewScanner(io.LimitReader(f, headSize))
+	sc.Buffer(make([]byte, 0, 64*1024), headSize)
+
+	for sc.Scan() {
+		var e event
+
+		// A line that is not JSON, such as the last one while it is written, is skipped.
+		if json.Unmarshal(sc.Bytes(), &e) == nil && e.Data.SessionID != "" {
+			return e.Data.SessionID, nil
+		}
+	}
+
+	// A line longer than headSize says nothing about the session id either.
+	if err := sc.Err(); err != nil && !errors.Is(err, bufio.ErrTooLong) {
+		return "", err
+	}
+
+	return "", nil
+}
+
+// readFinish returns how the run of the stream at path finished, or nil when it has not: its last complete event is
+// not runFinished. It looks at the last window bytes first and at ever more of the file until it finds a complete event
+// or reaches the start. A missing stream has not finished.
+func readFinish(path string, window int64) (*finish, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+
+	for size := info.Size(); ; window *= 4 {
+		start := max(0, size-window)
+
+		tail, err := io.ReadAll(io.NewSectionReader(f, start, size-start))
+		if err != nil {
+			return nil, err
+		}
+
+		if e, ok := lastEvent(tail); ok || start == 0 {
+			if !ok || e.Type != eventRunFinished {
+				return nil, nil
+			}
+
+			return &finish{Status: e.Data.Status, StopReason: e.Data.StopReason, FinalText: e.Data.FinalText}, nil
+		}
+	}
+}
+
+// lastEvent returns the last event in the lines of data. Lines that are not JSON, such as a first line that was cut or
+// a last one still being written, are skipped.
+func lastEvent(data []byte) (event, bool) {
+	for len(data) > 0 {
+		var line []byte
+
+		if i := bytes.LastIndexByte(data, '\n'); i >= 0 {
+			data, line = data[:i], data[i+1:]
+		} else {
+			data, line = nil, data
+		}
+
+		var e event
+		if len(bytes.TrimSpace(line)) > 0 && json.Unmarshal(line, &e) == nil && e.Type != "" {
+			return e, true
+		}
+	}
+
+	return event{}, false
+}
+
+// lastLine returns the last line of the file at path that is not blank, cleaned of control characters and cut to
+// maxWhy characters, or "" when there is none or the file cannot be read: it only adds to a message.
+func lastLine(path string) string {
+	data, err := readTail(path, 64*1024)
+	if err != nil {
+		return ""
+	}
+
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	line := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+
+		return r
+	}, lines[len(lines)-1])
+
+	return shorten(strings.TrimSpace(line), maxWhy)
+}
+
+// readTail returns the last size bytes of the file at path, or all of it when it is smaller.
+func readTail(path string, size int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+
+	start := max(0, info.Size()-size)
+
+	return io.ReadAll(io.NewSectionReader(f, start, info.Size()-start))
+}
+
+// shorten returns s, cut to limit characters when it is longer.
+func shorten(s string, limit int) string {
+	if runes := []rune(s); len(runes) > limit {
+		return string(runes[:limit]) + "..."
+	}
+
+	return s
+}

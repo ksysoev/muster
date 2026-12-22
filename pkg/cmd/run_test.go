@@ -335,6 +335,7 @@ func TestRun_HelpDocumentsOptions(t *testing.T) {
 		"(1 to 5) (default 1)", "(5 to 30) (default 10)", "default 0)", `(default "auto")`,
 		"default: no milestone filter", "default: off", "default: the worker chooses", "auto, manual, acceptEdits, dontAsk",
 		`(claude, kiro); a resumed run keeps the one it was started with (default "claude")`, "MUSTER_AGENT",
+		"--kiro-trust-tools", "empty for none (default: all tools)", "kiro-cli chat --resume-id <id>",
 		"MUSTER_", "notify_command", "Precedence: flag, environment, config file, default",
 	} {
 		assert.Contains(t, out, want)
@@ -436,6 +437,82 @@ func TestRun_Agent(t *testing.T) {
 			assert.Equal(t, tt.want, cfg.Agent)
 			assert.Equal(t, tt.wantSet, cfg.AgentSet)
 			assert.Equal(t, tt.want, cfg.core().Agent)
+		})
+	}
+}
+
+func TestRun_KiroTrustTools(t *testing.T) {
+	tests := []struct {
+		env  map[string]string
+		name string
+		file string
+		want []string
+		args []string
+	}{
+		{name: "unset trusts all"},
+		{name: "file list", file: "kiro_trust_tools: [read, \" write \"]\n", want: []string{"read", "write"}},
+		{name: "file empty list trusts none", file: "kiro_trust_tools: []\n", want: []string{}},
+		{name: "file string", file: "kiro_trust_tools: read,shell\n", want: []string{"read", "shell"}},
+		{
+			name: "env over file", file: "kiro_trust_tools: [read]\n", env: map[string]string{"MUSTER_KIRO_TRUST_TOOLS": " write , ,shell"},
+			want: []string{"write", "shell"},
+		},
+		{name: "empty env is unset, as every setting", env: map[string]string{"MUSTER_KIRO_TRUST_TOOLS": ""}},
+		{
+			name: "flag over env", env: map[string]string{"MUSTER_KIRO_TRUST_TOOLS": "write"}, args: []string{"--kiro-trust-tools=read"},
+			want: []string{"read"},
+		},
+		{name: "empty flag trusts none", args: []string{"--kiro-trust-tools="}, want: []string{}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+
+			file := ""
+			if tt.file != "" {
+				file = writeConfig(t, "c.yaml", tt.file)
+			}
+
+			cmd := newRunCommand(&cmdFlags{})
+			require.NoError(t, cmd.Flags().Parse(tt.args))
+
+			cfg, err := loadRunConfig(t.Context(), nil, file, cmd.Flags(), []string{"o/r"})
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cfg.KiroTrustTools)
+		})
+	}
+}
+
+func TestPrintRunConfig_Kiro(t *testing.T) {
+	tests := []struct {
+		name  string
+		agent string
+		want  string
+		tools []string
+	}{
+		{name: "claude says nothing of it", agent: "claude"},
+		{name: "all", agent: "kiro", want: "kiro_trust_tools: (all)\n"},
+		{name: "none", agent: "kiro", tools: []string{}, want: "kiro_trust_tools: (none)\n"},
+		{name: "a list", agent: "kiro", tools: []string{"read", "shell"}, want: "kiro_trust_tools: read,shell\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+
+			printRunConfig(&out, &runConfig{Repo: "o/r", Agent: tt.agent, KiroTrustTools: tt.tools})
+
+			if tt.want == "" {
+				assert.NotContains(t, out.String(), "kiro_trust_tools")
+
+				return
+			}
+
+			assert.Contains(t, out.String(), "agent: kiro\n"+tt.want)
 		})
 	}
 }

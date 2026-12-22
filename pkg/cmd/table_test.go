@@ -76,7 +76,7 @@ func TestFinalReport_Golden(t *testing.T) {
 
 	var out bytes.Buffer
 
-	(&finalReport{s: &s, hints: claude.Hints{}, configDir: "/home/u/.claude", now: mixNow}).print(&out)
+	(&finalReport{s: &s, hints: claude.Hints{}, jobNotes: claudeJobNotes("/home/u/.claude"), now: mixNow}).print(&out)
 
 	golden(t, "mix.report.golden.txt", out.String())
 }
@@ -97,7 +97,7 @@ func TestStatusTable_PlainText(t *testing.T) {
 
 	table := buildStatusTable(&s, mixNow, claude.Hints{})
 	table.render(&out, mixNow)
-	(&finalReport{s: &s, hints: claude.Hints{}, configDir: "/c", now: mixNow}).print(&out)
+	(&finalReport{s: &s, hints: claude.Hints{}, jobNotes: claudeJobNotes("/c"), now: mixNow}).print(&out)
 
 	assert.NotContains(t, out.String(), "\x1b")
 	assert.NotContains(t, out.String(), "\x07")
@@ -348,7 +348,7 @@ func TestReporter_ProgressEventPrintsNothing(t *testing.T) {
 func TestReporter_Final(t *testing.T) {
 	var out bytes.Buffer
 
-	r := &reporter{w: &out, hints: claude.Hints{}, configDir: "/c"}
+	r := &reporter{w: &out, hints: claude.Hints{}, jobNotes: claudeJobNotes("/c")}
 
 	r.final()
 	assert.Empty(t, out.String(), "no run, no report")

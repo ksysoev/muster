@@ -16,6 +16,7 @@ import (
 
 	"github.com/ksysoev/muster/pkg/core"
 	"github.com/ksysoev/muster/pkg/engine"
+	"github.com/ksysoev/muster/pkg/runtime/kiro"
 	"github.com/ksysoev/muster/pkg/store"
 	"github.com/ksysoev/muster/pkg/tracker/github"
 )
@@ -133,7 +134,7 @@ func runAnswer(cmd *cobra.Command, configPath, repo string, yes bool, args []str
 	}
 
 	// What the user saw when they wrote the answer, so it is read before they type one.
-	state, err := a.question(issue)
+	state, err := a.question(ctx, issue)
 	if err != nil {
 		return err
 	}
@@ -272,7 +273,7 @@ func (a *answerer) load() (core.State, error) {
 // question returns the state of the run as the log has it, and takes the agent and its hints from it. It returns an
 // error when the run or the worker of issue is not there, when the worker has reached its end, or when the run's agent
 // is not known.
-func (a *answerer) question(issue int) (core.State, error) {
+func (a *answerer) question(ctx context.Context, issue int) (core.State, error) {
 	state, err := a.load()
 	if err != nil {
 		return core.State{}, err
@@ -285,7 +286,7 @@ func (a *answerer) question(issue int) (core.State, error) {
 
 	a.agent = state.Run.Config.Agent
 
-	if a.hints, err = agentHints(a.agent); err != nil {
+	if a.hints, err = agentHints(ctx, a.agent, state.Run.Config.Checkout); err != nil {
 		return core.State{}, err
 	}
 
@@ -332,7 +333,8 @@ func (a *answerer) send(ctx context.Context, r *core.AnswerRequest) (err error) 
 		return err
 	}
 
-	agent, err := newAgent(a.agent, dir, gitDir)
+	// Kiro workers take no answers, so their settings do not matter here.
+	agent, err := newAgent(a.agent, dir, gitDir, kiro.Options{})
 	if err != nil {
 		return err
 	}

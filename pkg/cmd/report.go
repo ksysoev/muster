@@ -29,8 +29,8 @@ type reporter struct {
 	shown string
 	// hints are the commands the user is told to type.
 	hints core.Hints
-	// configDir is Claude Code's configuration directory, for the final report.
-	configDir string
+	// jobNotes returns where the notes of a worker are while it is not removed, for the final report.
+	jobNotes func(w *core.Worker) string
 	// waiting are the pull requests the user was last told about waiting for.
 	waiting string
 	// state is the state after the last event.
@@ -744,6 +744,6 @@ func (r *reporter) final() {
 
 	_, _ = fmt.Fprintln(r.w)
 
-	report := finalReport{s: &r.state, hints: r.hints, configDir: r.configDir, now: r.clock()}
+	report := finalReport{s: &r.state, hints: r.hints, jobNotes: r.jobNotes, now: r.clock()}
 	report.print(r.w)
 }
