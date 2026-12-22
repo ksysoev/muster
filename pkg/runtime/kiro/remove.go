@@ -41,6 +41,8 @@ const removeTimeout = 2 * time.Minute
 // also when the branch is gone from the remote. A head that is empty, not a commit id or not in the repository is
 // ignored. It returns an error wrapping ErrStillRunning
 // when kiro-cli still runs, also one that resumes the session of the worker (see processes.kiro), and one wrapping ErrWorktreeLeft when git left something.
+// When it cannot tell whether a kiro-cli runs for the worker, as when the processes cannot be listed (see
+// kiroRunsSure), it removes nothing and returns an error.
 func (r *Runtime) RemoveWorker(ctx context.Context, cmd core.RemoveWorker) error {
 	ctx, cancel := context.WithTimeout(ctx, removeTimeout)
 	defer cancel()
@@ -54,7 +56,16 @@ func (r *Runtime) RemoveWorker(ctx context.Context, cmd core.RemoveWorker) error
 	}
 
 	if found {
-		if pid, ok := r.kiroRuns(ctx, dir, &j); ok {
+		// The removal must not guess: a job whose process id is not recorded, or that has no job.json, has nothing but
+		// the list of the processes to say that its kiro-cli runs.
+		pid, running, err := r.kiroRunsSure(ctx, dir, &j)
+
+		switch {
+		case err != nil && ctx.Err() != nil:
+			return ctx.Err()
+		case err != nil:
+			return fmt.Errorf("cannot tell whether kiro-cli still runs in %s, nothing is removed: %w", path, err)
+		case running:
 			return fmt.Errorf("%w (pid %d) in %s", ErrStillRunning, pid, path)
 		}
 	}
