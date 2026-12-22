@@ -17,6 +17,8 @@ import (
 type finalReport struct {
 	now time.Time
 	s   *core.State
+	// hints are the commands the report tells the user to type.
+	hints core.Hints
 	// configDir is Claude Code's configuration directory, where the notes of a worker that is not removed are.
 	configDir string
 }
@@ -195,7 +197,7 @@ func (r *finalReport) attention() []string {
 	lines := make([]string, 0, len(r.s.Attention))
 
 	for i := range r.s.Attention {
-		lines = append(lines, attentionText(&r.s.Attention[i], r.s))
+		lines = append(lines, attentionText(&r.s.Attention[i], r.s, r.hints))
 	}
 
 	return lines
@@ -210,7 +212,7 @@ func (r *finalReport) failed() []string {
 	for _, issue := range slices.Sorted(maps.Keys(s.Workers)) {
 		w := s.Workers[issue]
 		ref := issueRef(issue)
-		attach := "claude attach " + w.ID
+		attach := r.hints.Attach(w.ID)
 
 		switch {
 		case w.Phase == core.PhaseStartFailed:
@@ -267,7 +269,7 @@ func (r *finalReport) worktrees() []string {
 			continue
 		}
 
-		lines = append(lines, fmt.Sprintf("%s .claude/worktrees/%s: %s", issueRef(issue), w.Worktree, worktreeReason(&w)))
+		lines = append(lines, fmt.Sprintf("%s %s: %s", issueRef(issue), r.hints.Worktree(w.Worktree), worktreeReason(&w)))
 	}
 
 	return lines

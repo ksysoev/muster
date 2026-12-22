@@ -296,11 +296,12 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 			cleanText(movedFrom), cfg.Repo, dir)
 	}
 
-	report := &reporter{w: cmd.OutOrStdout(), notifier: notify, configDir: configDir}
+	hints := claude.Hints{}
+	report := &reporter{w: cmd.OutOrStdout(), notifier: notify, hints: hints, configDir: configDir}
 	stopTimer := report.every(ctx, time.Duration(cfg.UpdateEvery)*time.Minute)
 
 	err = engine.New(engine.Config{
-		Store: log, Tracker: tracker, Forge: forge.New(github.ExecRunner{}), Runtime: runtime, OnEvent: report.event,
+		Store: log, Tracker: tracker, Forge: forge.New(github.ExecRunner{}), Runtime: runtime, Hints: hints, OnEvent: report.event,
 		OnBatch: report.batch,
 		Answers: store.NewAnswerBox(runDir), AnswerInterval: answerInterval,
 		PollInterval: pollInterval, PullRequestInterval: pullRequestInterval, BacklogInterval: backlogInterval,

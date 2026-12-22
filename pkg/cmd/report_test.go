@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/runtime/claude"
 )
 
 func TestReporter(t *testing.T) {
@@ -133,7 +134,7 @@ func TestReporter(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
 
-			r := reporter{w: &out}
+			r := reporter{w: &out, hints: claude.Hints{}}
 			r.event(core.Event{Type: tt.typ, Payload: json.RawMessage(`{"issue":7}`)}, &tt.state)
 
 			assert.Equal(t, tt.want, out.String())
@@ -144,7 +145,7 @@ func TestReporter(t *testing.T) {
 func TestReporter_NoSession(t *testing.T) {
 	var out bytes.Buffer
 
-	r := reporter{w: &out}
+	r := reporter{w: &out, hints: claude.Hints{}}
 	r.event(core.Event{
 		Type: core.EventWorkerStartFailed, Payload: json.RawMessage(`{"issue":7,"kind":"no_session","reason":"why"}`),
 	}, &core.State{})
@@ -214,7 +215,7 @@ func TestReporter_Cleanup(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
 
-			r := reporter{w: &out}
+			r := reporter{w: &out, hints: claude.Hints{}}
 			r.event(core.Event{Type: tt.typ, Payload: json.RawMessage(tt.payload)},
 				&core.State{Workers: map[int]core.Worker{
 					7: {Issue: 7, ID: "aaaa0007", Cleanup: tt.cleanup},
@@ -339,7 +340,7 @@ func TestReporter_Merge(t *testing.T) {
 
 			tt.worker.Issue, tt.worker.ID = 7, "aaaa0007"
 
-			r := reporter{w: &out}
+			r := reporter{w: &out, hints: claude.Hints{}}
 			s := core.State{
 				Workers: map[int]core.Worker{7: tt.worker},
 				Backlog: core.Backlog{Repo: "o/r", Scope: []int{7, 8, 9}, Tasks: map[int]core.TaskObserved{
@@ -435,7 +436,7 @@ func TestReporter_Fix(t *testing.T) {
 			tt.worker.Issue, tt.worker.ID = 7, "aaaa0007"
 			s := core.State{Workers: map[int]core.Worker{7: tt.worker}}
 
-			r := reporter{w: &out}
+			r := reporter{w: &out, hints: claude.Hints{}}
 			r.event(core.Event{Type: tt.typ, Payload: json.RawMessage(payload)}, &s)
 			assert.Equal(t, tt.want, out.String())
 		})
@@ -446,7 +447,7 @@ func TestReporter_Fix(t *testing.T) {
 func TestReporter_Waiting(t *testing.T) {
 	var out bytes.Buffer
 
-	r := reporter{w: &out}
+	r := reporter{w: &out, hints: claude.Hints{}}
 	observed := core.Event{Type: core.EventBacklogObserved, Payload: json.RawMessage(`{}`)}
 	waits := func(issue int) core.Worker {
 		return core.Worker{Issue: issue, Phase: core.PhaseFinished, Result: &core.WorkerFinished{
@@ -495,7 +496,7 @@ func TestReporter_Left(t *testing.T) {
 
 	var out bytes.Buffer
 
-	r := reporter{w: &out}
+	r := reporter{w: &out, hints: claude.Hints{}}
 	r.event(core.Event{Type: core.EventRunFinished}, &s)
 
 	assert.Equal(t, "Run finished: nothing ready. Left: needs-triage #5, #6; blocked #4 (by #3, o/x#1); "+
@@ -528,7 +529,7 @@ func TestReporter_Changes(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
 
-			r := reporter{w: &out}
+			r := reporter{w: &out, hints: claude.Hints{}}
 			r.event(core.Event{Type: core.EventIssueChanged, Payload: json.RawMessage(tt.payload)}, &core.State{})
 			assert.Equal(t, tt.want, out.String())
 		})
@@ -544,7 +545,7 @@ func TestReporter_Idle(t *testing.T) {
 	prints := func(typ core.EventType, at time.Time) string {
 		var out bytes.Buffer
 
-		r := reporter{w: &out}
+		r := reporter{w: &out, hints: claude.Hints{}}
 		r.event(core.Event{Type: typ, Time: at}, &s)
 
 		return out.String()
@@ -593,6 +594,14 @@ func TestReporter_Provider(t *testing.T) {
 				reset.Local().Format(time.TimeOnly) + "\n",
 		},
 		{
+			name: "the agent's sessions are named by the runtime",
+			events: []core.Event{
+				{Type: core.EventProviderDegraded, Payload: json.RawMessage(`{"provider":"agent","call":"agent sessions","error":"no login"}`)},
+				{Type: core.EventProviderRecovered, Payload: json.RawMessage(`{"provider":"agent","call":"agent sessions"}`)},
+			},
+			want: "claude agents failed: no login; retrying\nclaude agents works again\n",
+		},
+		{
 			name: "the events of older versions say nothing",
 			events: []core.Event{
 				{Type: core.EventWorkersUnreadable, Payload: json.RawMessage(`{"reason":"no login"}`)},
@@ -609,7 +618,7 @@ func TestReporter_Provider(t *testing.T) {
 				err   error
 			)
 
-			r := reporter{w: &out}
+			r := reporter{w: &out, hints: claude.Hints{}}
 
 			for i, e := range tt.events {
 				e.Seq, e.Time = uint64(i+1), reset.Add(-time.Hour)

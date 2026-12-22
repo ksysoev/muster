@@ -144,7 +144,7 @@ func TestReduce_AnswerNotSent(t *testing.T) {
 
 	s := apply(apply(question, EventAnswerGiven, given), EventAnswerFailed, `{"issue":1,"id":"aaaa0001","reason":"no","not_sent":true}`)
 	assert.Equal(t, "no", s.Workers[1].NotSent)
-	require.NoError(t, CheckAnswer(&s, &AnswerRequest{Issue: 1, Item: 5, Text: "a"}))
+	require.NoError(t, CheckAnswer(&s, &AnswerRequest{Issue: 1, Item: 5, Text: "a"}, testHints{}))
 
 	opened, resolved := AttentionChanges(&s, finishTime)
 	assert.Empty(t, opened)
@@ -204,7 +204,7 @@ func TestCheckAnswer(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := CheckAnswer(&tt.state, &AnswerRequest{Issue: tt.issue, Item: tt.item, Text: "a"})
+			err := CheckAnswer(&tt.state, &AnswerRequest{Issue: tt.issue, Item: tt.item, Text: "a"}, testHints{})
 			if tt.want == "" {
 				require.NoError(t, err)
 

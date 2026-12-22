@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/runtime/claude"
 	"github.com/ksysoev/muster/pkg/store"
 )
 
@@ -233,7 +234,7 @@ func (w *world) run(ctx context.Context, s core.Store, parallel int) error {
 // however fast it is.
 func (w *world) config(s core.Store) Config {
 	return Config{
-		Store: s, Tracker: w, Forge: w, Runtime: w,
+		Store: s, Tracker: w, Forge: w, Runtime: w, Hints: claude.Hints{},
 		PollInterval: time.Millisecond, PullRequestInterval: time.Nanosecond, BacklogInterval: time.Nanosecond, inline: true,
 	}
 }

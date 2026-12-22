@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/runtime/claude"
 )
 
 // itemOf returns an open item of kind about issue 7 and its worker.
@@ -145,7 +146,7 @@ func TestAttentionText(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.state.Run.Config.Repo = "o/r"
-			assert.Equal(t, tt.want, attentionText(&tt.item, &tt.state))
+			assert.Equal(t, tt.want, attentionText(&tt.item, &tt.state, claude.Hints{}))
 		})
 	}
 }
@@ -204,7 +205,7 @@ func TestReporter_Attention(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
 
-			r := reporter{w: &out}
+			r := reporter{w: &out, hints: claude.Hints{}}
 			r.event(core.Event{Type: tt.typ, Seq: 9, Payload: json.RawMessage(tt.payload)}, &s)
 
 			assert.Equal(t, tt.want, out.String())
@@ -284,7 +285,7 @@ func TestPrintStatus_Failing(t *testing.T) {
 	since := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
 	degraded := map[string]core.Degradation{
 		core.CallPullRequests: {Since: since.Add(30 * time.Minute), Provider: core.ProviderGitHub, Call: core.CallPullRequests, Error: "HTTP 502", Failures: 1},
-		core.CallAgents:       {Since: since, Provider: core.ProviderClaude, Call: core.CallAgents, Error: "no login", Failures: 9},
+		core.CallAgents:       {Since: since, Provider: core.ProviderAgent, Call: core.CallAgents, Error: "no login", Failures: 9},
 	}
 
 	tests := []struct {

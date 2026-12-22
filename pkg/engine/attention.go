@@ -213,7 +213,7 @@ func (e *Engine) lookAt(ctx context.Context, issue int) error {
 // answer gives r to its worker if core allows it and records how that went. It returns a *core.AnswerRefusedError, and
 // has recorded nothing, when core does not.
 func (e *Engine) answer(ctx context.Context, r *core.AnswerRequest) error {
-	if err := core.CheckAnswer(&e.state, r); err != nil {
+	if err := core.CheckAnswer(&e.state, r, e.cfg.Hints); err != nil {
 		return err
 	}
 

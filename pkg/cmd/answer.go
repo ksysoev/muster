@@ -21,7 +21,7 @@ import (
 	"github.com/ksysoev/muster/pkg/tracker/github"
 )
 
-// maxAnswer is the most bytes of an answer. It becomes an argument of claude, which an operating system limits.
+// maxAnswer is the most bytes of an answer. It becomes an argument of the agent's program, which an operating system limits.
 const maxAnswer = 100_000
 
 // The times of waiting for a running muster run to send an answer. They are variables for tests only.
@@ -157,8 +157,8 @@ func runAnswer(cmd *cobra.Command, configPath, repo string, yes bool, args []str
 	switch {
 	case errors.As(err, &failed):
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "The answer to #%d is recorded but was not delivered. Open the worker and paste it:\n\n"+
-			"  claude attach %s\n\nOr give the worker up, with claude rm %s. Until then it keeps its place in the run.\n\n%s\n",
-			issue, w.ID, w.ID, text)
+			"  %s\n\nOr give the worker up, with %s. Until then it keeps its place in the run.\n\n%s\n",
+			issue, a.hints.Attach(w.ID), a.hints.Remove(w.ID), text)
 
 		return err
 	case err != nil:
@@ -231,8 +231,10 @@ func answerText(ctx context.Context, in io.Reader, out io.Writer, args []string)
 type answerer struct {
 	out io.Writer
 	// in is where the user agrees to bill metered usage, nil when the answer took all of it.
-	in  io.Reader
-	box *store.AnswerBox
+	in io.Reader
+	// hints are the commands the user is told to type.
+	hints core.Hints
+	box   *store.AnswerBox
 	// direct gives the answer in this process. It returns a *store.LockedError when another one has the log open.
 	direct func(ctx context.Context, r *core.AnswerRequest) error
 	// inUse reports whether a process has the log open.
@@ -245,7 +247,7 @@ type answerer struct {
 
 // newAnswerer returns the answerer of the run key in the run directory dir. It says on out when it has to wait.
 func newAnswerer(key runKey, dir string, out io.Writer) *answerer {
-	a := &answerer{key: key, dir: dir, out: out, box: store.NewAnswerBox(dir), inUse: store.InUse}
+	a := &answerer{key: key, dir: dir, out: out, box: store.NewAnswerBox(dir), inUse: store.InUse, hints: claude.Hints{}}
 	a.direct = a.send
 
 	return a
@@ -280,7 +282,7 @@ func (a *answerer) question(issue int) (core.State, error) {
 	}
 
 	if w := state.Workers[issue]; !w.Active() {
-		return core.State{}, core.CheckAnswer(&state, &core.AnswerRequest{Issue: issue})
+		return core.State{}, core.CheckAnswer(&state, &core.AnswerRequest{Issue: issue}, a.hints)
 	}
 
 	return state, nil
@@ -335,7 +337,7 @@ func (a *answerer) send(ctx context.Context, r *core.AnswerRequest) (err error) 
 		return fmt.Errorf("the answer was not sent: %w", err)
 	}
 
-	return engine.New(engine.Config{Store: log, Runtime: runtime}).Answer(ctx, *r)
+	return engine.New(engine.Config{Store: log, Runtime: runtime, Hints: a.hints}).Answer(ctx, *r)
 }
 
 // handOver hands r to the process that has the log open and waits until the log says what became of it. It returns

@@ -160,3 +160,18 @@ func NewWorktreeExistsError(path string) *WorktreeExistsError {
 func (e *WorktreeExistsError) Error() string {
 	return "worktree " + e.Path + " already exists"
 }
+
+// Hints are the commands of the worker agent's own program that muster tells the user to type, and where the agent
+// keeps a worker's worktree. They are text for people; muster never runs them.
+type Hints interface {
+	// Attach returns the command that opens the session of worker id.
+	Attach(id string) string
+	// Remove returns the command that gives worker id up: it removes its session and worktree.
+	Remove(id string) string
+	// Sessions returns the command that lists the agent's sessions, which is also how muster names that read.
+	Sessions() string
+	// InspectSessions returns the command that shows the sessions with the details muster reads.
+	InspectSessions() string
+	// Worktree returns the location of the worktree named name, relative to the main checkout.
+	Worktree(name string) string
+}

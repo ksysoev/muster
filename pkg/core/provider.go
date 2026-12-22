@@ -15,20 +15,29 @@ type Provider string
 const (
 	// ProviderGitHub is the GitHub CLI, gh.
 	ProviderGitHub Provider = "gh"
-	// ProviderClaude is the Claude Code CLI, claude.
-	ProviderClaude Provider = "claude"
+	// ProviderAgent is the worker agent's own program, as the runtime runs it.
+	ProviderAgent Provider = "agent"
 )
 
 // Calls are the reads of a provider that the run makes again and again. A failure of one is recorded as
 // EventProviderDegraded and its end as EventProviderRecovered.
 const (
-	// CallAgents is the list of Claude's sessions, which tells how the workers are and whether a start left a session.
-	CallAgents = "claude agents"
+	// CallAgents is the list of the agent's sessions, which tells how the workers are and whether a start left a session.
+	CallAgents = "agent sessions"
 	// CallBacklog is the read of the backlog from GitHub.
 	CallBacklog = "gh backlog"
 	// CallPullRequests is the read of the pull requests of finished workers from GitHub, for their state and the merge
 	// gate.
 	CallPullRequests = "gh pull requests"
+)
+
+// The names of the provider and call of the agent's sessions in logs written before they were agent-neutral. Such logs
+// are replayed as ProviderAgent and CallAgents.
+const (
+	// legacyProviderClaude is what ProviderAgent was recorded as.
+	legacyProviderClaude Provider = "claude"
+	// legacyCallAgents is what CallAgents was recorded as.
+	legacyCallAgents = "claude agents"
 )
 
 // MaxRetryDelay is the longest wait before a failed call is made again.
@@ -164,9 +173,11 @@ func (s *State) degrade(e *Event, p *ProviderDegraded) error {
 		return invalidEvent(e, "provider and call must be given")
 	}
 
-	d, ok := s.degraded(p.Call)
+	provider, call := currentProvider(p.Provider), currentCall(p.Call)
+
+	d, ok := s.degraded(call)
 	if !ok {
-		d = Degradation{Since: e.Time, Provider: p.Provider, Call: p.Call}
+		d = Degradation{Since: e.Time, Provider: provider, Call: call}
 	}
 
 	d.Error, d.RetryAt, d.RateLimited = p.Error, p.RetryAt, p.RateLimited
@@ -177,9 +188,29 @@ func (s *State) degrade(e *Event, p *ProviderDegraded) error {
 		s.Degraded = make(map[string]Degradation, 1)
 	}
 
-	s.Degraded[p.Call] = d
+	s.Degraded[call] = d
 
 	return nil
+}
+
+// currentProvider returns the name provider has now, which differs from the one a log written before agent-neutral
+// names recorded.
+func currentProvider(provider Provider) Provider {
+	if provider == legacyProviderClaude {
+		return ProviderAgent
+	}
+
+	return provider
+}
+
+// currentCall returns the name call has now, which differs from the one a log written before agent-neutral names
+// recorded.
+func currentCall(call string) string {
+	if call == legacyCallAgents {
+		return CallAgents
+	}
+
+	return call
 }
 
 // applyProviderRecovered records that a call works again, which ends its streak of failures.
@@ -192,10 +223,12 @@ func applyProviderRecovered(s *State, e *Event) error {
 	return s.endStreak(e, p.Call)
 }
 
-// endStreak ends the streak of failures of call, recorded by e.
-func (s *State) endStreak(e *Event, call string) error {
+// endStreak ends the streak of failures of the call named name, recorded by e. The name may be one a log written before
+// agent-neutral names recorded.
+func (s *State) endStreak(e *Event, name string) error {
+	call := currentCall(name)
 	if _, ok := s.degraded(call); !ok {
-		return invalidEvent(e, fmt.Sprintf("%q is not failing", call))
+		return invalidEvent(e, fmt.Sprintf("%q is not failing", name))
 	}
 
 	s.Degraded = maps.Clone(s.Degraded)
@@ -209,20 +242,20 @@ func (s *State) endStreak(e *Event, call string) error {
 }
 
 // applyWorkersUnreadable records the event of older versions that the workers' states cannot be read as a failure of
-// CallAgents.
+// CallAgents, under the names those versions gave it.
 func applyWorkersUnreadable(s *State, e *Event) error {
 	var p WorkersUnreadable
 	if err := decodePayload(e, &p); err != nil {
 		return err
 	}
 
-	return s.degrade(e, &ProviderDegraded{Provider: ProviderClaude, Call: CallAgents, Error: p.Reason})
+	return s.degrade(e, &ProviderDegraded{Provider: legacyProviderClaude, Call: legacyCallAgents, Error: p.Reason})
 }
 
 // applyWorkersReadable records the event of older versions that the workers' states can be read again as the end of
-// the failures of CallAgents.
+// the failures of CallAgents, under the name those versions gave it.
 func applyWorkersReadable(s *State, e *Event) error {
-	return s.endStreak(e, CallAgents)
+	return s.endStreak(e, legacyCallAgents)
 }
 
 // forgetDegraded drops, when the run is resumed, the streaks of failures the user has not been told of: the time without
@@ -244,7 +277,7 @@ func (s *State) forgetDegraded() {
 
 // degradedKind returns the kind of the attention item of a streak of failures of provider.
 func degradedKind(provider Provider) AttentionKind {
-	if provider == ProviderClaude {
+	if provider == ProviderAgent {
 		return AttentionUnreadable
 	}
 

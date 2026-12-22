@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/runtime/claude"
 	"github.com/ksysoev/muster/pkg/store"
 )
 
@@ -60,7 +61,7 @@ func TestStatusTable_Golden(t *testing.T) {
 	require.NoError(t, err)
 
 	s := loadMix(t, len(events)-1)
-	table := buildStatusTable(&s, mixNow)
+	table := buildStatusTable(&s, mixNow, claude.Hints{})
 
 	var out bytes.Buffer
 
@@ -75,7 +76,7 @@ func TestFinalReport_Golden(t *testing.T) {
 
 	var out bytes.Buffer
 
-	(&finalReport{s: &s, configDir: "/home/u/.claude", now: mixNow}).print(&out)
+	(&finalReport{s: &s, hints: claude.Hints{}, configDir: "/home/u/.claude", now: mixNow}).print(&out)
 
 	golden(t, "mix.report.golden.txt", out.String())
 }
@@ -94,9 +95,9 @@ func TestStatusTable_PlainText(t *testing.T) {
 
 	var out bytes.Buffer
 
-	table := buildStatusTable(&s, mixNow)
+	table := buildStatusTable(&s, mixNow, claude.Hints{})
 	table.render(&out, mixNow)
-	(&finalReport{s: &s, configDir: "/c", now: mixNow}).print(&out)
+	(&finalReport{s: &s, hints: claude.Hints{}, configDir: "/c", now: mixNow}).print(&out)
 
 	assert.NotContains(t, out.String(), "\x1b")
 	assert.NotContains(t, out.String(), "\x07")
@@ -108,20 +109,20 @@ func TestStatusTable_Signature(t *testing.T) {
 	s := loadMix(t, -1)
 	s.Run.Finished = false
 
-	before := buildStatusTable(&s, mixNow)
+	before := buildStatusTable(&s, mixNow, claude.Hints{})
 
 	w := s.Workers[11]
 	w.ActiveAt = w.ActiveAt.Add(3 * time.Minute)
 	s.Workers[11] = w
 
-	later := buildStatusTable(&s, mixNow.Add(time.Minute))
+	later := buildStatusTable(&s, mixNow.Add(time.Minute), claude.Hints{})
 	assert.Equal(t, before.signature(), later.signature())
 	assert.NotEqual(t, before.rows[10].activeAt, later.rows[10].activeAt)
 
 	w.Step = "verifying"
 	s.Workers[11] = w
 
-	changed := buildStatusTable(&s, mixNow)
+	changed := buildStatusTable(&s, mixNow, claude.Hints{})
 	assert.NotEqual(t, before.signature(), changed.signature())
 }
 
@@ -224,7 +225,7 @@ func feed(t *testing.T, r *reporter, from, to int) {
 func TestReporter_Batch(t *testing.T) {
 	var out bytes.Buffer
 
-	r := &reporter{w: &out, now: func() time.Time { return mixNow }}
+	r := &reporter{w: &out, hints: claude.Hints{}, now: func() time.Time { return mixNow }}
 
 	// The events of a worker that started, then the batch.
 	feed(t, r, 0, 18)
@@ -241,7 +242,7 @@ func TestReporter_Batch(t *testing.T) {
 func TestReporter_BatchOfFinishedRunPrintsNoTable(t *testing.T) {
 	var out bytes.Buffer
 
-	r := &reporter{w: &out}
+	r := &reporter{w: &out, hints: claude.Hints{}}
 	s := loadMix(t, -1)
 
 	r.batch(&s)
@@ -253,7 +254,7 @@ func TestReporter_Tick(t *testing.T) {
 
 	s := loadMix(t, 92)
 	now := mixNow
-	r := &reporter{w: &out, now: func() time.Time { return now }}
+	r := &reporter{w: &out, hints: claude.Hints{}, now: func() time.Time { return now }}
 
 	// Before the run there is nothing to show.
 	r.tick()
@@ -298,7 +299,7 @@ func TestReporter_Tick(t *testing.T) {
 func TestReporter_Every(t *testing.T) {
 	var out output
 
-	r := &reporter{w: &out}
+	r := &reporter{w: &out, hints: claude.Hints{}}
 	r.state = loadMix(t, 92)
 
 	stop := r.every(t.Context(), time.Millisecond)
@@ -318,7 +319,7 @@ func TestReporter_Every(t *testing.T) {
 func TestReporter_ProgressEventPrintsNothing(t *testing.T) {
 	var out bytes.Buffer
 
-	r := &reporter{w: &out}
+	r := &reporter{w: &out, hints: claude.Hints{}}
 
 	// The events up to the first observation of worker 13, which is a change, and then one that only tells its progress.
 	events, err := store.Load(filepath.Join("testdata", "mix.jsonl"))
@@ -347,7 +348,7 @@ func TestReporter_ProgressEventPrintsNothing(t *testing.T) {
 func TestReporter_Final(t *testing.T) {
 	var out bytes.Buffer
 
-	r := &reporter{w: &out, configDir: "/c"}
+	r := &reporter{w: &out, hints: claude.Hints{}, configDir: "/c"}
 
 	r.final()
 	assert.Empty(t, out.String(), "no run, no report")
@@ -364,7 +365,7 @@ func TestStatus_SameTableAsRun(t *testing.T) {
 
 	var run, status bytes.Buffer
 
-	r := &reporter{w: &run, now: func() time.Time { return mixNow }, state: s}
+	r := &reporter{w: &run, hints: claude.Hints{}, now: func() time.Time { return mixNow }, state: s}
 	r.table()
 
 	printStatus(&status, "ksysoev/muster", "Phase 1", &runView{state: s, writer: writerAlive}, mixNow)
@@ -376,7 +377,7 @@ func TestStatus_SameTableAsRun(t *testing.T) {
 func TestReporter_BatchOfActivityOnly(t *testing.T) {
 	var out bytes.Buffer
 
-	r := &reporter{w: &out, now: func() time.Time { return mixNow }}
+	r := &reporter{w: &out, hints: claude.Hints{}, now: func() time.Time { return mixNow }}
 	r.state = loadMix(t, 92)
 
 	r.batch(&r.state)

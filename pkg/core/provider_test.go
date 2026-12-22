@@ -18,7 +18,7 @@ import (
 func failing(s State, call string, since time.Time) State { //nolint:gocritic // hugeParam: a copy is what is changed
 	provider := ProviderGitHub
 	if call == CallAgents {
-		provider = ProviderClaude
+		provider = ProviderAgent
 	}
 
 	degraded := maps.Clone(s.Degraded)
@@ -60,10 +60,17 @@ func TestReduce_ProviderEvents(t *testing.T) {
 			}},
 		},
 		{
-			name: "another call", in: backlogDown, typ: EventProviderDegraded, payload: `{"provider":"claude","call":"claude agents","error":"x"}`,
+			name: "another call", in: backlogDown, typ: EventProviderDegraded, payload: `{"provider":"agent","call":"agent sessions","error":"x"}`,
 			want: map[string]Degradation{
 				CallBacklog: backlogDown.Degraded[CallBacklog],
-				CallAgents:  {Since: finishTime, Provider: ProviderClaude, Call: CallAgents, Error: "x", Failures: 1},
+				CallAgents:  {Since: finishTime, Provider: ProviderAgent, Call: CallAgents, Error: "x", Failures: 1},
+			},
+		},
+		{
+			name: "another call, old names", in: backlogDown, typ: EventProviderDegraded, payload: `{"provider":"claude","call":"claude agents","error":"x"}`,
+			want: map[string]Degradation{
+				CallBacklog: backlogDown.Degraded[CallBacklog],
+				CallAgents:  {Since: finishTime, Provider: ProviderAgent, Call: CallAgents, Error: "x", Failures: 1},
 			},
 		},
 		{name: "no provider", typ: EventProviderDegraded, payload: `{"call":"gh backlog"}`, wantErr: "provider and call must be given"},
@@ -73,6 +80,10 @@ func TestReduce_ProviderEvents(t *testing.T) {
 		{
 			name: "one of two recovered", in: bothDown, typ: EventProviderRecovered, payload: `{"provider":"gh","call":"gh backlog"}`,
 			want: map[string]Degradation{CallAgents: bothDown.Degraded[CallAgents]},
+		},
+		{
+			name: "recovered, old names", in: bothDown, typ: EventProviderRecovered, payload: `{"provider":"claude","call":"claude agents"}`,
+			want: map[string]Degradation{CallBacklog: bothDown.Degraded[CallBacklog]},
 		},
 		{
 			name: "recovered but not failing", in: backlogDown, typ: EventProviderRecovered, payload: `{"provider":"claude","call":"claude agents"}`,
@@ -99,6 +110,65 @@ func TestReduce_ProviderEvents(t *testing.T) {
 
 	assert.Len(t, backlogDown.Degraded, 1, "the input is not changed")
 	assert.Len(t, bothDown.Degraded, 2, "the input is not changed")
+}
+
+// A streak of failures of the agent's sessions recorded under the names of older logs is the streak of CallAgents: it
+// grows, its item is the one of unreadable workers, and the recovery under the old names ends it.
+func TestReduce_ProviderEvents_LegacyNames(t *testing.T) {
+	const (
+		degraded  = `{"provider":"claude","call":"claude agents","error":"no login"}`
+		recovered = `{"provider":"claude","call":"claude agents"}`
+	)
+
+	tests := []struct {
+		want   map[string]Degradation
+		name   string
+		events []Event
+	}{
+		{
+			name:   "old failure",
+			events: []Event{event(9, EventProviderDegraded, startTime, degraded)},
+			want: map[string]Degradation{
+				CallAgents: {Since: startTime, Provider: ProviderAgent, Call: CallAgents, Error: "no login", Failures: 1},
+			},
+		},
+		{
+			name: "old and new failures make one streak",
+			events: []Event{
+				event(9, EventProviderDegraded, startTime, degraded),
+				event(10, EventProviderDegraded, finishTime, `{"provider":"agent","call":"agent sessions","error":"still"}`),
+			},
+			want: map[string]Degradation{
+				CallAgents: {Since: startTime, Provider: ProviderAgent, Call: CallAgents, Error: "still", Failures: 2},
+			},
+		},
+		{
+			name: "old failure and recovery",
+			events: []Event{
+				event(9, EventProviderDegraded, startTime, degraded),
+				event(10, EventProviderRecovered, finishTime, recovered),
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := startedState()
+
+			for _, e := range tt.events {
+				var err error
+
+				s, _, err = Reduce(s, e)
+				require.NoError(t, err)
+			}
+
+			assert.Equal(t, tt.want, s.Degraded)
+
+			for _, d := range s.Degraded {
+				assert.Equal(t, AttentionUnreadable, degradedKind(d.Provider))
+			}
+		})
+	}
 }
 
 // A streak of failures goes on after a pause only when the user was told of it.
@@ -214,7 +284,7 @@ func TestAttentionChanges_AgentsStreak(t *testing.T) {
 		s, _, err = Reduce(s, event(seq, typ, at, string(raw)))
 		require.NoError(t, err)
 	}
-	failure := ProviderDegraded{Provider: ProviderClaude, Call: CallAgents, Error: "no login"}
+	failure := ProviderDegraded{Provider: ProviderAgent, Call: CallAgents, Error: "no login"}
 
 	var opened []AttentionKind
 
@@ -234,7 +304,7 @@ func TestAttentionChanges_AgentsStreak(t *testing.T) {
 	assert.Equal(t, []AttentionKind{AttentionUnreadable}, opened)
 	assert.Equal(t, 10, s.Degraded[CallAgents].Failures)
 
-	apply(100, EventProviderRecovered, askedTime.Add(time.Hour), ProviderRecovered{Provider: ProviderClaude, Call: CallAgents})
+	apply(100, EventProviderRecovered, askedTime.Add(time.Hour), ProviderRecovered{Provider: ProviderAgent, Call: CallAgents})
 
 	items, resolved := AttentionChanges(&s, askedTime.Add(time.Hour))
 	assert.Empty(t, items)
