@@ -112,7 +112,8 @@ func (r ExecRunner) path(name string) string {
 }
 
 // Run runs a program and waits for it. See Runner. A call whose context has no deadline is stopped after Timeout. The
-// program gets a process group of its own, so that Ctrl-C in the terminal reaches muster only.
+// program gets a process group of its own, so that Ctrl-C in the terminal reaches muster only, and the whole group is
+// killed when the context ends, where the platform has process groups.
 func (r ExecRunner) Run(ctx context.Context, dir, name string, args []string) (Output, error) {
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
