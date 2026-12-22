@@ -306,7 +306,7 @@ func cleanUp(s *State, issue int) ([]Command, error) {
 	case CleanupKeepNotes:
 		typ, payload = CommandKeepNotes, KeepNotes{Issue: issue, ID: w.ID, RequestedAt: w.RequestedAt}
 	default:
-		typ, payload = CommandRemoveWorker, RemoveWorker{Issue: issue, ID: w.ID, Worktree: w.Worktree}
+		typ, payload = CommandRemoveWorker, RemoveWorker{Issue: issue, ID: w.ID, Worktree: w.Worktree, MergedHead: w.MergedHead}
 	}
 
 	cmd, err := newCommand(string(typ)+"/"+strconv.Itoa(issue), typ, payload)

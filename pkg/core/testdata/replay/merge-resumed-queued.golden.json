@@ -62,6 +62,7 @@
           "payload": {
             "id": "aaaa0007",
             "worktree": "issue-7",
+            "merged_head": "c0ffee",
             "issue": 7
           }
         }
@@ -89,6 +90,7 @@
         "name": "muster-7",
         "title": "Issue 7",
         "worktree": "issue-7",
+        "merged_head": "c0ffee",
         "phase": "finished",
         "pull_request": "merged",
         "cleanup": "done",

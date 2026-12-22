@@ -3,6 +3,7 @@ package kiro
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,8 +13,39 @@ import (
 )
 
 func TestRuntime_RemoveWorker(t *testing.T) {
+	// commit makes a commit on the branch feat/7 of the worktree, which it creates when needed.
+	commit := func(t *testing.T, worktree, file string) {
+		t.Helper()
+
+		if gitIn(t, worktree, "branch", "--show-current") != "feat/7" {
+			gitIn(t, worktree, "switch", "-q", "-c", "feat/7")
+		}
+
+		writeFile(t, file, worktree, file)
+		gitIn(t, worktree, "add", file)
+		gitIn(t, worktree, "commit", "-q", "-m", file)
+	}
+
+	// mergedAndPruned makes a commit on feat/7 whose branch was pushed, deleted on the remote and pruned, as after a
+	// squash merge that deletes the branch: the commit is on no remote ref then.
+	mergedAndPruned := func(t *testing.T, _ *testRepo, worktree string) {
+		t.Helper()
+		commit(t, worktree, "change.txt")
+		gitIn(t, worktree, "push", "-q", "origin", "feat/7")
+		gitIn(t, worktree, "push", "-q", "origin", "--delete", "feat/7")
+		gitIn(t, worktree, "fetch", "-q", "--prune", "origin")
+		require.Empty(t, gitIn(t, worktree, "branch", "--remotes", "--list", "origin/feat/7"), "the remote branch is pruned")
+	}
+
+	head := func(t *testing.T, worktree string) string {
+		t.Helper()
+
+		return gitIn(t, worktree, "rev-parse", "HEAD")
+	}
+
 	tests := []struct {
 		change     func(t *testing.T, tr *testRepo, worktree string)
+		mergedHead func(t *testing.T, worktree string) string // nil means that no merged head is known
 		want       error
 		name       string
 		wantText   string
@@ -53,6 +85,64 @@ func TestRuntime_RemoveWorker(t *testing.T) {
 			},
 			want: ErrUnpushed, wantText: "commits that are not pushed: 2 on branch feat/7 in ", wantBranch: "feat/7",
 		},
+		{name: "merged and pruned", change: mergedAndPruned, mergedHead: head},
+		{
+			name: "merged and pruned, head not known", change: mergedAndPruned,
+			want: ErrUnpushed, wantText: "commits that are not pushed: 1 on branch feat/7 in ", wantBranch: "feat/7",
+		},
+		{
+			name:   "behind the merged head",
+			change: func(*testing.T, *testRepo, string) {},
+			mergedHead: func(t *testing.T, worktree string) string {
+				t.Helper()
+				commit(t, worktree, "a.txt")
+				commit(t, worktree, "b.txt")
+
+				merged := head(t, worktree)
+				gitIn(t, worktree, "reset", "-q", "--hard", "HEAD~1")
+
+				return merged
+			},
+		},
+		{
+			name:   "commits after the merged head",
+			change: func(*testing.T, *testRepo, string) {},
+			mergedHead: func(t *testing.T, worktree string) string {
+				t.Helper()
+				commit(t, worktree, "a.txt")
+
+				merged := head(t, worktree)
+				commit(t, worktree, "b.txt")
+
+				return merged
+			},
+			want: ErrUnpushed, wantText: "commits that are not pushed: 1 on branch feat/7 in ", wantBranch: "feat/7",
+		},
+		{
+			name: "merged head, uncommitted changes", change: mergedAndPruned,
+			mergedHead: func(t *testing.T, worktree string) string {
+				t.Helper()
+				writeFile(t, "new", worktree, "new.txt")
+
+				return head(t, worktree)
+			},
+			want: ErrUncommitted, wantText: "uncommitted changes in ", wantBranch: "feat/7",
+		},
+		{
+			name: "merged head is an option of git", change: mergedAndPruned,
+			mergedHead: func(*testing.T, string) string { return "--all" },
+			want:       ErrUnpushed, wantText: "commits that are not pushed: 1 on branch feat/7 in ", wantBranch: "feat/7",
+		},
+		{
+			name: "merged head is a ref and not a commit id", change: mergedAndPruned,
+			mergedHead: func(*testing.T, string) string { return "feat/7" },
+			want:       ErrUnpushed, wantText: "commits that are not pushed: 1 on branch feat/7 in ", wantBranch: "feat/7",
+		},
+		{
+			name: "merged head not in the repository", change: mergedAndPruned,
+			mergedHead: func(*testing.T, string) string { return strings.Repeat("0123456789", 4) },
+			want:       ErrUnpushed, wantText: "commits that are not pushed: 1 on branch feat/7 in ", wantBranch: "feat/7",
+		},
 	}
 
 	for _, tt := range tests {
@@ -65,6 +155,9 @@ func TestRuntime_RemoveWorker(t *testing.T) {
 			tt.change(t, tr, worktree)
 
 			cmd := core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"}
+			if tt.mergedHead != nil {
+				cmd.MergedHead = tt.mergedHead(t, worktree)
+			}
 
 			err := tr.r.RemoveWorker(t.Context(), cmd)
 

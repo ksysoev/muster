@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -19,19 +20,25 @@ var (
 	ErrStillRunning = errors.New("kiro-cli still runs")
 	// ErrUncommitted means the worktree has changes that are not committed.
 	ErrUncommitted = errors.New("uncommitted changes")
-	// ErrUnpushed means the worktree has commits that are on no remote.
+	// ErrUnpushed means the worktree has commits that are on no remote and not in the worker's merged pull request.
 	ErrUnpushed = errors.New("commits that are not pushed")
 	// ErrWorktreeLeft means git reported success but the worktree or the job directory is still there.
 	ErrWorktreeLeft = errors.New("the worktree or the job directory is left")
 )
 
+// commitID matches the id of a commit, whole or abbreviated, as git and GitHub write it.
+var commitID = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+
 // removeTimeout limits the git commands that remove a worktree.
 const removeTimeout = 2 * time.Minute
 
 // RemoveWorker removes the worktree and the job directory of a worker whose kiro-cli has exited, and the local branch of
-// the worktree, whose commits are all on a remote then. A worker that is gone already is not removed again. Work that
-// exists only in the worktree, changes that are not committed or commits that are not pushed, stops the removal, with
-// an error wrapping ErrUncommitted or ErrUnpushed: muster never forces it. It returns an error wrapping ErrStillRunning
+// the worktree, whose commits are all on a remote or in the merged pull request then. A worker that is gone already is
+// not removed again. Work that exists only in the worktree, changes that are not committed or commits that are not
+// pushed, stops the removal, with an error wrapping ErrUncommitted or ErrUnpushed: muster never forces it. The commits
+// that cmd.MergedHead holds, the head of the worker's merged pull request, are merged and do not count as not pushed,
+// also when the branch is gone from the remote. A head that is empty, not a commit id or not in the repository is
+// ignored. It returns an error wrapping ErrStillRunning
 // when kiro-cli still runs, also one that resumes the session of the worker (see processes.kiro), and one wrapping ErrWorktreeLeft when git left something.
 func (r *Runtime) RemoveWorker(ctx context.Context, cmd core.RemoveWorker) error {
 	ctx, cancel := context.WithTimeout(ctx, removeTimeout)
@@ -58,7 +65,7 @@ func (r *Runtime) RemoveWorker(ctx context.Context, cmd core.RemoveWorker) error
 	}
 
 	if !workfiles.IsGone(path) {
-		if err := r.removeWorktree(ctx, path); err != nil {
+		if err := r.removeWorktree(ctx, path, cmd.MergedHead); err != nil {
 			return err
 		}
 	}
@@ -78,8 +85,9 @@ func (r *Runtime) RemoveWorker(ctx context.Context, cmd core.RemoveWorker) error
 	return nil
 }
 
-// removeWorktree removes the worktree at path, and its branch, unless it has work that is on no remote.
-func (r *Runtime) removeWorktree(ctx context.Context, path string) error {
+// removeWorktree removes the worktree at path, and its branch, unless it has work that is on no remote. The commits
+// that mergedHead holds, the head of the worker's merged pull request, are not such work.
+func (r *Runtime) removeWorktree(ctx context.Context, path, mergedHead string) error {
 	status, err := r.git(ctx, path, "status", "--porcelain")
 	if err != nil {
 		return fmt.Errorf("failed to check %s for uncommitted changes: %w", path, err)
@@ -96,7 +104,12 @@ func (r *Runtime) removeWorktree(ctx context.Context, path string) error {
 
 	branch := strings.TrimSpace(out)
 
-	unpushed, err := r.git(ctx, path, "log", "--oneline", "HEAD", "--not", "--remotes")
+	args := []string{"log", "--oneline", "HEAD", "--not", "--remotes"}
+	if merged := r.mergedCommit(ctx, path, mergedHead); merged != "" {
+		args = append(args, merged)
+	}
+
+	unpushed, err := r.git(ctx, path, args...)
 	if err != nil {
 		return fmt.Errorf("failed to check %s for commits that are not pushed: %w", path, err)
 	}
@@ -112,7 +125,7 @@ func (r *Runtime) removeWorktree(ctx context.Context, path string) error {
 		return fmt.Errorf("failed to remove the worktree %s: %w", path, err)
 	}
 
-	// Every commit of the branch is on a remote, so deleting it loses nothing. A branch that is left is only clutter.
+	// Every commit of the branch is on a remote or in the merged pull request, so deleting it loses nothing. A branch that is left is only clutter.
 	if branch != "" {
 		if _, err := r.git(ctx, r.dir, "branch", "-D", branch); err != nil {
 			slog.Warn("Branch of a removed worker not deleted", slog.String("branch", branch), slog.Any("error", err))
@@ -120,6 +133,21 @@ func (r *Runtime) removeWorktree(ctx context.Context, path string) error {
 	}
 
 	return nil
+}
+
+// mergedCommit returns head when the commits it holds may be left out of the check for commits that are not pushed: it
+// is a commit id, so that git never reads it as an option, and the repository of the worktree at path has that commit.
+// It returns "" otherwise, also when git fails, and the check is as strict as without a merged head then.
+func (r *Runtime) mergedCommit(ctx context.Context, path, head string) string {
+	if !commitID.MatchString(head) {
+		return ""
+	}
+
+	if _, err := r.git(ctx, path, "cat-file", "-e", head+"^{commit}"); err != nil {
+		return ""
+	}
+
+	return head
 }
 
 // orDetached returns the branch, or says that there is none.

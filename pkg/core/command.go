@@ -124,6 +124,9 @@ type RemoveWorker struct {
 	ID string `json:"id"`
 	// Worktree is the name of the worker's git worktree, not its path.
 	Worktree string `json:"worktree"`
+	// MergedHead is the head commit of the worker's merged pull request, empty when it is not known. The commits it
+	// holds are merged and need not be on a remote.
+	MergedHead string `json:"merged_head,omitempty"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`
 }

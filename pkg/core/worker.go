@@ -204,6 +204,9 @@ type Worker struct {
 	NotesFailed string `json:"notes_failed,omitempty"`
 	// Worktree is the name of the worker's git worktree, not its path.
 	Worktree string `json:"worktree"`
+	// MergedHead is the head commit of the pull request when it was merged, empty when it is not merged or when the
+	// commit is not known.
+	MergedHead string `json:"merged_head,omitempty"`
 	// Phase is where the worker is in its life.
 	Phase WorkerPhase `json:"phase"`
 	// BlockedOn is set while Phase is PhaseBlocked.

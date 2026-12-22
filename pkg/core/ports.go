@@ -62,6 +62,7 @@ type Runtime interface {
 	KeepNotes(ctx context.Context, cmd KeepNotes) (NotesKept, error)
 	// RemoveWorker removes the session and the worktree of a finished worker. It returns nil when both are gone, also
 	// when they were before, and an error when either is left. It never discards work that exists only in the worktree.
+	// The commits that cmd.MergedHead holds are merged, so they are not such work, also when they are on no remote.
 	RemoveWorker(ctx context.Context, cmd RemoveWorker) error
 	// SendMessage sends the user's answer to a worker that ended its turn with a question. It returns nil only when the
 	// worker surely got it. Otherwise it returns an error, and the answer may or may not have arrived, unless the error
