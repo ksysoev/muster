@@ -99,6 +99,7 @@ func TestRun_Defaults(t *testing.T) {
 	assert.Contains(t, out, "update_every: 10\n")
 	assert.Contains(t, out, "idle_exit: 0\n")
 	assert.Contains(t, out, "permission_mode: auto\n")
+	assert.Contains(t, out, "agent: claude\n")
 	assert.Contains(t, out, "no_merge: false\n")
 	assert.Contains(t, out, "notify_command: (none)\n")
 }
@@ -330,9 +331,10 @@ func TestRun_HelpDocumentsOptions(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, want := range []string{
-		"--milestone", "--parallel", "--rounds", "--update-every", "--idle-exit", "--permission-mode", "--no-merge", "--yes",
+		"--milestone", "--parallel", "--rounds", "--update-every", "--idle-exit", "--permission-mode", "--agent", "--no-merge", "--yes",
 		"(1 to 5) (default 1)", "(5 to 30) (default 10)", "default 0)", `(default "auto")`,
 		"default: no milestone filter", "default: off", "default: the worker chooses", "auto, manual, acceptEdits, dontAsk",
+		`(claude, kiro); a resumed run keeps the one it was started with (default "claude")`, "MUSTER_AGENT",
 		"MUSTER_", "notify_command", "Precedence: flag, environment, config file, default",
 	} {
 		assert.Contains(t, out, want)
@@ -381,6 +383,68 @@ func TestRun_PrecedenceCases(t *testing.T) {
 		_, err := runCmd(t, "--config", writeConfig(t, "c.yaml", "no_merge: maybe\n"))
 		require.ErrorContains(t, err, "no_merge")
 	})
+}
+
+func TestRun_Agent(t *testing.T) {
+	tests := []struct {
+		env     map[string]string
+		name    string
+		file    string
+		wantErr string
+		want    string
+		args    []string
+		wantSet bool
+	}{
+		{name: "default", want: "claude"},
+		{name: "file", file: "agent: kiro\n", want: "kiro", wantSet: true},
+		{name: "env over file", file: "agent: kiro\n", env: map[string]string{"MUSTER_AGENT": "claude"}, want: "claude", wantSet: true},
+		{name: "flag over env", env: map[string]string{"MUSTER_AGENT": "claude"}, args: []string{"--agent", "kiro"}, want: "kiro", wantSet: true},
+		{
+			name: "flag equal to default over env and file", file: "agent: kiro\n", env: map[string]string{"MUSTER_AGENT": "kiro"},
+			args: []string{"--agent=claude"}, want: "claude", wantSet: true,
+		},
+		{name: "spaces around it", env: map[string]string{"MUSTER_AGENT": " kiro "}, want: "kiro", wantSet: true},
+		{name: "unknown flag value", args: []string{"--agent=codex"}, wantErr: `invalid agent "codex": must be one of claude, kiro`},
+		{name: "unknown env value", env: map[string]string{"MUSTER_AGENT": "Claude"}, wantErr: `invalid agent "Claude": must be one of claude, kiro`},
+		{name: "unknown file value", file: "agent: gpt\n", wantErr: `invalid agent "gpt": must be one of claude, kiro`},
+		{name: "empty flag value", args: []string{"--agent="}, wantErr: `invalid agent "": must be one of claude, kiro`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+
+			file := ""
+			if tt.file != "" {
+				file = writeConfig(t, "c.yaml", tt.file)
+			}
+
+			cmd := newRunCommand(&cmdFlags{})
+			require.NoError(t, cmd.Flags().Parse(tt.args))
+
+			cfg, err := loadRunConfig(t.Context(), nil, file, cmd.Flags(), []string{"o/r"})
+
+			if tt.wantErr != "" {
+				require.EqualError(t, err, tt.wantErr)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cfg.Agent)
+			assert.Equal(t, tt.wantSet, cfg.AgentSet)
+			assert.Equal(t, tt.want, cfg.core().Agent)
+		})
+	}
+}
+
+// An unknown agent fails before anything starts, the checkout and the log included.
+func TestRun_UnknownAgentFailsFirst(t *testing.T) {
+	_, err := runCmd(t, "o/r", "--agent", "codex")
+
+	require.EqualError(t, err, `invalid agent "codex": must be one of claude, kiro`)
 }
 
 func TestRun_EveryKeyHasFlagExceptNotify(t *testing.T) {

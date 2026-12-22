@@ -236,7 +236,7 @@ func TestPrintStatus_Sending(t *testing.T) {
 			printStatus(&out, "o/r", "", &runView{writer: tt.writer, state: core.State{
 				Run: core.Run{Started: true}, Attention: []core.Attention{itemOf(core.AttentionQuestion, "A?", "")},
 				Workers: map[int]core.Worker{7: {Answer: &tt.answer}},
-			}}, time.Time{})
+			}}, claude.Hints{}, time.Time{})
 
 			assert.Contains(t, out.String(), tt.want)
 		})
@@ -274,7 +274,7 @@ func TestPrintStatus_Attention(t *testing.T) {
 	printStatus(&out, "o/r", "", &runView{
 		writer: writerAlive,
 		state:  core.State{Run: core.Run{Started: true, StartedAt: opened}, Attention: []core.Attention{triage, dialog}},
-	}, opened.Add(time.Hour))
+	}, claude.Hints{}, opened.Add(time.Hour))
 
 	assert.Equal(t, "repo: o/r\nscope: all open issues\nstarted: 2026-12-17T10:00:00Z\nstatus: running\n"+emptyTable+"attention: 2\n"+
 		"  1h00m  #7 needs triage: Title — triage it, with /review-issues or by hand, and remove the label needs-triage; it is not started before\n"+
@@ -310,7 +310,7 @@ func TestPrintStatus_Failing(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
 
-			printStatus(&out, "o/r", "", &runView{writer: writerAlive, state: core.State{Run: tt.run, Degraded: degraded}}, since.Add(time.Hour))
+			printStatus(&out, "o/r", "", &runView{writer: writerAlive, state: core.State{Run: tt.run, Degraded: degraded}}, claude.Hints{}, since.Add(time.Hour))
 
 			assert.Equal(t, tt.want, out.String())
 		})

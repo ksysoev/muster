@@ -368,7 +368,7 @@ func TestStatus_SameTableAsRun(t *testing.T) {
 	r := &reporter{w: &run, hints: claude.Hints{}, now: func() time.Time { return mixNow }, state: s}
 	r.table()
 
-	printStatus(&status, "ksysoev/muster", "Phase 1", &runView{state: s, writer: writerAlive}, mixNow)
+	printStatus(&status, "ksysoev/muster", "Phase 1", &runView{state: s, writer: writerAlive}, claude.Hints{}, mixNow)
 
 	assert.Contains(t, status.String(), run.String())
 }

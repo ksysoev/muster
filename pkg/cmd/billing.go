@@ -9,19 +9,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ksysoev/muster/pkg/runtime/claude"
+	"github.com/ksysoev/muster/pkg/core"
 )
-
-// loginWarning is how long before the login expires the user is warned. Workers stop when it does.
-const loginWarning = 48 * time.Hour
 
 // billingSource tells who pays for the workers.
 type billingSource interface {
-	// Auth returns how Claude Code is logged in.
-	Auth(ctx context.Context) (claude.Auth, error)
-	// MeteredSources names the places that make the workers bill metered usage instead of the subscription, given
-	// how Claude Code is logged in, without any secret.
-	MeteredSources(auth claude.Auth) []string
+	// Billing returns what the user is to be told at the time now about who pays for the workers. It returns an
+	// error when the workers cannot start, such as without a login, and ctx.Err() when ctx is canceled.
+	Billing(ctx context.Context, now time.Time) (core.Billing, error)
 }
 
 // billingCheck makes sure that the user knows who pays for the workers before any is started.
@@ -38,39 +33,30 @@ type billingCheck struct {
 	newRun bool
 }
 
-// run prints the warnings. It returns an error when the workers have neither a valid login nor an API key, or when
-// they would bill an API key and the user does not agree.
+// run prints the warnings. It returns an error when the workers cannot start, or when they would bill metered usage
+// and the user does not agree.
 func (b *billingCheck) run(ctx context.Context) error {
-	auth, err := b.source.Auth(ctx)
-	keys := b.source.MeteredSources(auth)
+	billing, err := b.source.Billing(ctx, b.now)
 
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case err != nil:
-		b.warn("cannot check the Claude Code login: %v", err)
-	case !auth.LoggedIn && len(keys) == 0:
-		return errors.New("Claude Code is not logged in: run `claude auth login`") //nolint:staticcheck // ST1005: Claude Code is a name
-	case !auth.LoggedIn || auth.LoginExpiresAt.IsZero():
-	case !auth.LoginExpiresAt.After(b.now) && len(keys) == 0:
-		return fmt.Errorf("the Claude Code login expired at %s: run `claude auth login`", formatTime(auth.LoginExpiresAt))
-	case !auth.LoginExpiresAt.After(b.now):
-		b.warn("the Claude Code login expired at %s, run `claude auth login` to renew it", formatTime(auth.LoginExpiresAt))
-	case !auth.LoginExpiresAt.After(b.now.Add(loginWarning)):
-		b.warn("the Claude Code login expires at %s, run `claude auth login` to renew it: workers that use it stop then",
-			formatTime(auth.LoginExpiresAt))
+		return err
 	}
 
-	if len(keys) > 0 {
-		b.warn("the workers would bill metered usage instead of your subscription: %s", strings.Join(keys, ", "))
+	for _, warning := range billing.Warnings {
+		b.warn("%s", warning)
+	}
 
+	if billing.Metered {
 		if err := b.confirm(ctx); err != nil {
 			return err
 		}
 	}
 
-	if b.newRun {
-		_, _ = fmt.Fprintln(b.out, "Reminder: all sessions and their subagents share your plan's 5-hour and weekly limits, see /usage in claude.")
+	if b.newRun && billing.Reminder != "" {
+		_, _ = fmt.Fprintln(b.out, billing.Reminder)
 	}
 
 	return nil

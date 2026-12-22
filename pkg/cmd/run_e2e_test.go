@@ -908,12 +908,168 @@ func TestRunConfig_core(t *testing.T) {
 	rounds := 2
 	cfg := runConfig{
 		Rounds: &rounds, Repo: "o/r", Milestone: "v1", PermissionMode: "auto", Checkout: "/src/r", NotifyCommand: "secret", Parallel: 1,
-		UpdateEvery: 5, IdleExit: 6, NoMerge: true,
+		UpdateEvery: 5, IdleExit: 6, NoMerge: true, Agent: "claude", AgentSet: true,
 	}
 
 	raw, err := json.Marshal(cfg.core())
 
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"rounds":2,"repo":"o/r","milestone":"v1","permission_mode":"auto","checkout":"/src/r","parallel":1,"update_every":5,
-		"idle_exit":6,"no_merge":true}`, string(raw))
+	assert.JSONEq(t, `{"rounds":2,"repo":"o/r","milestone":"v1","permission_mode":"auto","checkout":"/src/r","agent":"claude","parallel":1,
+		"update_every":5,"idle_exit":6,"no_merge":true}`, string(raw))
+}
+
+// recordedAgents returns the agent that each run_started and run_resumed event of the run of o/repo records.
+func (w *world) recordedAgents(t *testing.T) []string {
+	t.Helper()
+
+	events, err := store.Load(filepath.Join(store.RunDir(w.home, "o/repo", ""), store.LogFile))
+	require.NoError(t, err)
+
+	var agents []string
+
+	for _, e := range events {
+		if e.Type != core.EventRunStarted && e.Type != core.EventRunResumed {
+			continue
+		}
+
+		var p struct {
+			Config map[string]any `json:"config"`
+		}
+
+		require.NoError(t, json.Unmarshal(e.Payload, &p))
+
+		agent, _ := p.Config["agent"].(string)
+		agents = append(agents, agent)
+	}
+
+	return agents
+}
+
+// startedWith writes the log of a run of o/repo that was started, as recorded by config.
+func (w *world) startedWith(t *testing.T, config string) {
+	t.Helper()
+
+	l, err := store.Open(store.RunDir(w.home, "o/repo", ""), systemClock{})
+	require.NoError(t, err)
+
+	_, err = l.Append(t.Context(), core.EventRunStarted, json.RawMessage(`{"config":`+config+`}`))
+	require.NoError(t, err)
+	require.NoError(t, l.Close())
+}
+
+// A new run records its agent, and a resumed one keeps it.
+func TestRun_RecordsAgent(t *testing.T) {
+	w := newWorld(t)
+	w.write(t, "status: failed no network", w.bin, "result-7")
+	w.write(t, "status: failed no network", w.bin, "result-8")
+
+	require.NoError(t, w.muster(t.Context(), io.Discard))
+	require.NoError(t, w.muster(t.Context(), io.Discard))
+
+	assert.Equal(t, []string{"claude", "claude"}, w.recordedAgents(t))
+}
+
+// A log written before the agent was recorded is that of a claude run: it resumes as one, also with --agent claude.
+func TestRun_OldLogResumesAsClaude(t *testing.T) {
+	for _, args := range [][]string{nil, {"--agent", "claude"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			w := newWorld(t)
+			w.write(t, "status: failed no network", w.bin, "result-7")
+			w.write(t, "status: failed no network", w.bin, "result-8")
+			w.startedWith(t, `{"repo":"o/repo","permission_mode":"auto","parallel":1,"update_every":10,"idle_exit":0,"no_merge":true}`)
+
+			var out output
+
+			require.NoError(t, w.muster(t.Context(), &out, args...))
+			assert.Contains(t, out.messages(), "Resuming the run started at ")
+			assert.NotContains(t, out.messages(), "The run goes on with agent")
+			assert.Len(t, w.starts(t), 2)
+			assert.Equal(t, []string{"", "claude"}, w.recordedAgents(t))
+		})
+	}
+}
+
+// A run goes on with the agent it was started with: another one is refused before anything starts or is recorded.
+func TestRun_ResumeWithAnotherAgent(t *testing.T) {
+	tests := []struct {
+		env     string
+		name    string
+		config  string
+		wantErr string
+		wantOut string
+		args    []string
+	}{
+		{
+			name: "flag", config: `{"repo":"o/repo","agent":"kiro"}`, args: []string{"--agent", "claude"},
+			wantErr: "the run was started with agent kiro, not claude: pass --agent kiro or leave the agent unset",
+		},
+		{
+			name: "environment", config: `{"repo":"o/repo","agent":"kiro"}`, env: "claude",
+			wantErr: "the run was started with agent kiro, not claude: pass --agent kiro or leave the agent unset",
+		},
+		{
+			name: "old log", config: `{"repo":"o/repo"}`, args: []string{"--agent", "kiro"},
+			wantErr: "the run was started with agent claude, not kiro: pass --agent claude or leave the agent unset",
+		},
+		{
+			name: "recorded agent not available", config: `{"repo":"o/repo","agent":"kiro"}`,
+			wantErr: "agent kiro is not available yet: use claude", wantOut: "The run goes on with agent kiro, which it was started with.\n",
+		},
+		{
+			name: "new run with kiro", args: []string{"--agent", "kiro"}, wantErr: "agent kiro is not available yet: use claude",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			if tt.env != "" {
+				t.Setenv("MUSTER_AGENT", tt.env)
+			}
+
+			if tt.config != "" {
+				w.startedWith(t, tt.config)
+			}
+
+			var out output
+
+			require.EqualError(t, w.muster(t.Context(), &out, tt.args...), tt.wantErr)
+			assert.Empty(t, w.starts(t))
+			assert.Empty(t, w.calls(t, ""), "claude is not run")
+
+			if tt.wantOut != "" {
+				assert.Contains(t, out.messages(), tt.wantOut)
+			}
+
+			events, err := store.Load(filepath.Join(store.RunDir(w.home, "o/repo", ""), store.LogFile))
+			require.NoError(t, err)
+			assert.Len(t, events, min(len(tt.config), 1), "nothing is recorded")
+		})
+	}
+}
+
+// "muster status" and "muster answer" use the agent that the run's log records, and fail on one they do not know.
+func TestStatusAndAnswer_AgentFromLog(t *testing.T) {
+	tests := []struct {
+		name    string
+		agent   string
+		wantErr string
+	}{
+		{name: "unknown", agent: "codex", wantErr: `invalid agent "codex": must be one of claude, kiro`},
+		{name: "not available", agent: "kiro", wantErr: "agent kiro is not available yet: use claude"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.startedWith(t, `{"repo":"o/repo","agent":"`+tt.agent+`"}`)
+
+			_, err := statusCmd(t)
+			require.EqualError(t, err, tt.wantErr)
+
+			_, err = answerCmd(t.Context(), "", "7", "A")
+			require.EqualError(t, err, tt.wantErr)
+			assert.Empty(t, w.calls(t, ""), "claude is not run")
+		})
+	}
 }

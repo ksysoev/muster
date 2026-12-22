@@ -133,6 +133,9 @@ type RunConfig struct {
 	// Checkout is the main checkout of the repository that the run belongs to, as an absolute path. It is empty in logs
 	// written before it was recorded.
 	Checkout string `json:"checkout,omitempty"`
+	// Agent is the program that runs the workers, such as "claude". It is empty in logs written before it was
+	// recorded, which means claude.
+	Agent string `json:"agent,omitempty"`
 	// MilestoneNumber is the number of the milestone the run is limited to, which a rename keeps, or 0 for none or
 	// when it could not be read.
 	MilestoneNumber int `json:"milestone_number,omitempty"`
