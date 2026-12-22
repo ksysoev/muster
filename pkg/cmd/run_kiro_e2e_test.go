@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -185,6 +186,14 @@ func TestRun_KiroEndToEnd(t *testing.T) {
 	kiroWorld(t, w)
 	w.write(t, "", w.bin, "hold")
 
+	// A worker still held when the test fails is let go, so that it ends before its files are removed.
+	t.Cleanup(func() {
+		_ = os.WriteFile(filepath.Join(w.bin, "release-7"), nil, 0o600)
+		_ = os.WriteFile(filepath.Join(w.bin, "release-8"), nil, 0o600)
+
+		time.Sleep(200 * time.Millisecond)
+	})
+
 	gitDir := w.gitDir(t)
 	worktree := filepath.Join(w.repo, ".muster", "worktrees", "issue-7")
 	jobDir := filepath.Join(gitDir, "muster", "kiro", "issue-7")
@@ -213,11 +222,12 @@ func TestRun_KiroEndToEnd(t *testing.T) {
 
 	// Second run: the agent comes from the log. The worker of issue 7 is watched until it is done, its pull request
 	// is merged, its notes are kept and it is removed. Then issue 8 goes the same way.
-	w.write(t, "", w.bin, "release-7")
 	w.write(t, "", w.bin, "release-8")
 
 	var second output
 
+	second.when(t, func() { _ = os.WriteFile(filepath.Join(w.bin, "release-7"), nil, 0o600) },
+		"#7 already has session repo-7 ("+sid+")")
 	require.NoError(t, w.muster(t.Context(), &second, "--no-merge=false"))
 
 	kept := filepath.Join(gitDir, "implement-issue", "7")
@@ -242,7 +252,7 @@ func TestRun_KiroEndToEnd(t *testing.T) {
 	assert.NoDirExists(t, jobDir)
 	assert.NoDirExists(t, filepath.Join(w.repo, ".muster", "worktrees", "issue-8"))
 	assert.NoDirExists(t, filepath.Join(gitDir, "muster", "kiro", "issue-8"))
-	assert.Equal(t, []string{"--version", "whoami", "chat", "--version", "whoami", "chat"}, w.kiroCalls(t),
+	require.Equal(t, []string{"--version", "whoami", "chat", "--version", "whoami", "chat"}, w.kiroCalls(t),
 		"the worker of issue 7 is not started again")
 	assert.Empty(t, w.calls(t, ""), "claude is not run")
 
