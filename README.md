@@ -1,6 +1,6 @@
 # muster
 
-muster orchestrates AI coding agents across GitHub issues and pull requests. It reads a repository's backlog, starts Claude Code workers on the issues, watches them, merges the pull requests that pass and tells you what needs your attention.
+muster orchestrates AI coding agents across GitHub issues and pull requests. It reads a repository's backlog, starts Claude Code or Kiro CLI workers on the issues, watches them, merges the pull requests that pass and tells you what needs your attention.
 
 It replaces the `work-backlog` skill in [ksysoev/dotfiles](https://github.com/ksysoev/dotfiles/tree/main/skills/work-backlog) with deterministic code. The skill is the behavior muster has to match.
 
@@ -12,7 +12,7 @@ Phase 1 (a local, foreground orchestrator) is in progress. Nothing is released y
 
 - [`gh`](https://cli.github.com/), authenticated for the repository you work on, version 2.48 or newer (`gh api --slurp`).
 - [`claude`](https://docs.claude.com/en/docs/claude-code), the Claude Code CLI, or, for `--agent kiro`, [`kiro-cli`](https://kiro.dev/docs/cli/), the Kiro CLI, logged in.
-- The `implement-issue` skill, which each worker runs on its issue.
+- The `implement-issue` skill, which each worker runs on its issue. A Kiro worker finds it in `~/.kiro/skills` or `~/.agents/skills`, or in `.kiro/skills` or `.agents/skills` of the default branch of origin (see [Kiro workers](#kiro-workers)).
 
 ## Usage
 
@@ -73,6 +73,7 @@ With `--agent kiro` each worker is a `kiro-cli chat --no-interactive --output-fo
 
 - Before anything starts, muster checks that `kiro-cli` is installed, that `kiro-cli whoami` shows a login, and that Kiro has the `implement-issue` skill: in `~/.kiro/skills` or `~/.agents/skills`, or in `.kiro/skills` or `.agents/skills` of the default branch of origin, from which the worktrees are made (a skill that is only in the checkout must be committed and pushed). It also checks that the default branch of origin is known: without it, `git remote set-head origin --auto`. No billing question is asked: the workers use the credits of your Kiro plan.
 - A worker trusts every tool (`--trust-all-tools`), or only those of `--kiro-trust-tools` (`kiro_trust_tools`: a list in the config file, or a value separated by commas, also in `MUSTER_KIRO_TRUST_TOOLS`; empty, also an empty variable or a null key, trusts none). In non-interactive mode a tool that is not trusted is denied and the worker goes on without it.
+- **Warning:** with `--trust-all-tools`, the default, a worker runs every shell command and writes every file it decides to, without asking anyone. It works in its worktree, but nothing keeps it there: it runs as you, with your files, your `gh` login and your network. Start Kiro workers only on repositories and issues you trust, or narrow the tools with `--kiro-trust-tools`.
 - A worker runs one turn. One whose turn ended with a question is reported as asking it, and `muster answer` sends the answer by resuming the session for another turn (`kiro-cli chat --resume-id <id> --no-interactive ...` in its worktree); fixes of pull requests that do not pass are sent the same way. A worker resumed by `muster run` trusts the tools of that run's settings, as a new worker does; one resumed by `muster answer`, which does not know them, trusts those it was started with, as its job records. The answer is an argument of `kiro-cli`, so the process list shows it while the turn runs, as it shows the first prompt. You can also open the session yourself with `cd .muster/worktrees/issue-<n> && kiro-cli chat --resume-id <id>`, as muster says. While that session runs, muster counts the worker as working: it sends it nothing, and neither keeps its notes nor removes it.
 - A job directory left without its worktree is reported like a worktree left from an earlier run: that issue is not started, the run goes on.
 - The cleanup keeps the notes as for Claude Code workers, then removes the worktree with `git worktree remove` (never forced), its local branch and the job directory. Uncommitted changes or commits that are on no remote stop it, and muster reports them; the commits that the worker's merged pull request holds do not, also when its branch is gone from the remote and pruned. To give a worker up yourself: `git worktree remove .muster/worktrees/issue-<n> && rm -r .git/muster/kiro/issue-<n>`.
