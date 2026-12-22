@@ -1,0 +1,116 @@
+package kiro
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/ksysoev/muster/pkg/core"
+)
+
+func TestProcesses_kiro(t *testing.T) {
+	const dir = "/work/repo/.git/muster/kiro/issue-7"
+
+	tests := []struct {
+		name    string
+		ps      string
+		job     job
+		wantPID int
+		want    bool
+	}{
+		{name: "the recorded pid", ps: "  41 /usr/bin/kiro-cli chat --no-interactive\n", job: job{PID: 41}, wantPID: 41, want: true},
+		{name: "the recorded pid reused", ps: "41 /usr/bin/vim notes.txt\n", job: job{PID: 41}},
+		{
+			name: "the job directory in the prompt", job: job{},
+			ps:      "52 kiro-cli chat --no-interactive /implement-issue url\\012\\012Keep your notes in " + dir + "/implement-issue/7, written\n",
+			wantPID: 52, want: true,
+		},
+		{
+			name: "the job directory on a continued line", job: job{},
+			ps:      "52 kiro-cli chat --no-interactive /implement-issue url\n\nKeep your notes in " + dir + "/implement-issue/7,\n9 sh\n",
+			wantPID: 52, want: true,
+		},
+		{name: "another job directory", ps: "52 kiro-cli chat Keep your notes in " + dir + "0/implement-issue/70\n", job: job{}},
+		{name: "the job directory without kiro-cli", ps: "53 cat " + dir + "/stream.jsonl\n", job: job{}},
+		{name: "the session resumed", ps: "60 kiro-cli chat --resume-id sess_1\n", job: job{SessionID: "sess_1"}, wantPID: 60, want: true},
+		{name: "the session resumed with =", ps: "60 kiro-cli chat --resume-id=sess_1 --trust-all-tools\n", job: job{SessionID: "sess_1"}, wantPID: 60, want: true},
+		{name: "another session resumed", ps: "60 kiro-cli chat --resume-id sess_10\n", job: job{SessionID: "sess_1"}},
+		{name: "nothing", ps: "", job: job{PID: 41, SessionID: "sess_1"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pid, ok := parseProcesses(tt.ps).kiro(dir, &tt.job)
+
+			assert.Equal(t, tt.want, ok)
+			assert.Equal(t, tt.wantPID, pid)
+		})
+	}
+}
+
+// runFake runs the fake kiro-cli with args in dir until the test ends, and returns its process id.
+func (tr *testRepo) runFake(t *testing.T, dir string, args ...string) int {
+	t.Helper()
+
+	cmd := exec.CommandContext(t.Context(), tr.fake, args...) //nolint:gosec // G204: the fake kiro-cli of the test
+	cmd.Dir = dir
+
+	cmd.Env = append(os.Environ(), "FAKE_SLEEP=30")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	require.NoError(t, cmd.Start())
+	killAtEnd(t, cmd.Process.Pid)
+
+	go func() { _ = cmd.Wait() }()
+
+	return cmd.Process.Pid
+}
+
+// A worker without its pid in the job is found by its job directory, which the prompt of its kiro-cli names.
+func TestRuntime_ObserveWorkers_PIDNotRecorded(t *testing.T) {
+	tr := newTestRepo(t)
+	dir := tr.r.jobDir("issue-7")
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	require.NoError(t, writeJob(dir, &job{Issue: 7, Worktree: "issue-7", SessionID: "sess_1"}))
+	writeFile(t, readOr(fixture(t, "working")), dir, streamFile)
+	tr.runFake(t, tr.dir, "chat", "--no-interactive", "Keep your notes in "+filepath.Join(dir, "implement-issue", "7")+".")
+
+	obs, err := tr.r.ObserveWorkers(t.Context(), []core.Worker{worker("sess_1", time.Now())})
+
+	require.NoError(t, err)
+	require.Len(t, obs, 1)
+	assert.Equal(t, core.WorkerWorking, obs[0].Observed.State)
+}
+
+// A session that the user resumed with the attach hint counts as the worker running: it is working, its notes are not
+// kept and it is not removed.
+func TestRuntime_ResumedSession(t *testing.T) {
+	tr := newTestRepo(t)
+	tr.r.endWait = 100 * time.Millisecond
+	ref := tr.start(t, "done", "0")
+	tr.awaitExit(t)
+	writeFile(t, "x", tr.r.JobNotes("issue-7", 7), "log.md")
+
+	pid := tr.runFake(t, tr.r.worktreePath("issue-7"), "chat", "--resume-id", ref.ID)
+
+	obs, err := tr.r.ObserveWorkers(t.Context(), []core.Worker{worker(ref.ID, time.Now().Add(-time.Minute))})
+	require.NoError(t, err)
+	require.Len(t, obs, 1)
+	assert.Equal(t, core.WorkerWorking, obs[0].Observed.State, "observed working")
+
+	_, err = tr.r.KeepNotes(t.Context(), core.KeepNotes{Issue: 7, ID: ref.ID, RequestedAt: time.Now().Add(-time.Minute)})
+	require.ErrorIs(t, err, ErrStillWorking)
+	assert.NoDirExists(t, filepath.Join(tr.gitDir, "implement-issue", "7"), "nothing is copied")
+
+	err = tr.r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"})
+	require.ErrorIs(t, err, ErrStillRunning)
+	assert.ErrorContains(t, err, "(pid "+strconv.Itoa(pid)+")")
+	assert.DirExists(t, tr.r.worktreePath("issue-7"))
+	assert.DirExists(t, tr.r.jobDir("issue-7"))
+}

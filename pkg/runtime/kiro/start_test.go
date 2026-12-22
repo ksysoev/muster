@@ -129,7 +129,13 @@ func TestRuntime_StartWorker_JobLeft(t *testing.T) {
 	_, err := tr.r.StartWorker(t.Context(), startCmd())
 
 	require.ErrorIs(t, err, ErrJobLeft)
-	assert.ErrorContains(t, err, tr.r.jobDir("issue-7"))
+	assert.ErrorContains(t, err, "remove "+tr.r.jobDir("issue-7"))
+
+	// Like a worktree that is left, it concerns this issue only and does not end the run.
+	var exists *core.WorktreeExistsError
+
+	require.ErrorAs(t, err, &exists)
+	assert.Equal(t, tr.r.jobDir("issue-7"), exists.Path)
 	assert.NotErrorIs(t, err, core.ErrStartUnknown)
 	assert.NoDirExists(t, tr.r.worktreePath("issue-7"))
 }
@@ -157,6 +163,22 @@ func TestRuntime_StartWorker_NoDefaultBranch(t *testing.T) {
 
 	require.ErrorContains(t, err, "run git remote set-head origin --auto")
 	assert.NotErrorIs(t, err, core.ErrStartUnknown)
+	assert.NoDirExists(t, tr.r.jobDir("issue-7"))
+}
+
+// A git worktree add that fails leaves no directory and no worktree behind.
+func TestRuntime_StartWorker_WorktreeAddFails(t *testing.T) {
+	tr := newTestRepo(t)
+	hook := filepath.Join(tr.gitDir, "hooks", "post-checkout")
+	writeFile(t, "#!/bin/sh\necho checkout refused >&2\nexit 1\n", hook)
+	require.NoError(t, os.Chmod(hook, 0o700))
+
+	_, err := tr.r.StartWorker(t.Context(), startCmd())
+
+	require.ErrorContains(t, err, "failed to make the worktree")
+	assert.NotErrorIs(t, err, core.ErrStartUnknown)
+	assert.NoDirExists(t, tr.r.worktreePath("issue-7"), "the directory is removed")
+	assert.NotContains(t, gitIn(t, tr.dir, "worktree", "list", "--porcelain"), "issue-7", "the worktree is pruned")
 	assert.NoDirExists(t, tr.r.jobDir("issue-7"))
 }
 
@@ -274,6 +296,21 @@ func TestRuntime_FindWorker(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A process that got the id of a kiro-cli that is gone is not taken for it: the worker is not found, without a wait.
+func TestRuntime_FindWorker_PIDReused(t *testing.T) {
+	tr := newTestRepo(t)
+	requested := time.Now()
+	dir := tr.r.jobDir("issue-7")
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	require.NoError(t, writeJob(dir, &job{RequestedAt: requested, Worktree: "issue-7", Issue: 7, PID: os.Getpid()}))
+	writeFile(t, `{"type":"runStarted","data":{}}`+"\n", dir, streamFile)
+
+	_, ok, err := tr.r.FindWorker(t.Context(), core.FindWorker{Issue: 7, Worktree: "issue-7", RequestedAt: requested})
+
+	require.NoError(t, err)
+	assert.False(t, ok)
 }
 
 func TestRuntime_FindWorker_RunsWithoutSession(t *testing.T) {

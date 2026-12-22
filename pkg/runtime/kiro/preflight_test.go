@@ -138,3 +138,15 @@ func TestRuntime_Billing(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, core.Billing{Reminder: "Reminder: Kiro workers use the credits of your Kiro plan."}, b)
 }
+
+// Without the default branch of origin no worker can start, whatever skill there is.
+func TestRuntime_CheckSkill_NoDefaultBranch(t *testing.T) {
+	tr := newTestRepo(t)
+	writeFile(t, "---\nname: implement-issue\n---\n", tr.home, ".kiro", "skills", "implement-issue", "SKILL.md")
+	gitIn(t, tr.dir, "remote", "set-head", "origin", "--delete")
+
+	err := tr.r.CheckSkill()
+
+	require.ErrorIs(t, err, ErrNoDefaultBranch)
+	assert.ErrorContains(t, err, "origin has no default branch here: run git remote set-head origin --auto")
+}

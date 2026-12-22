@@ -24,8 +24,7 @@ const (
 	excludeLine = ".muster/"
 	// startWait is how long StartWorker waits for the session id of a worker it started.
 	startWait = time.Minute
-	// startTimeout limits the git commands that make a worktree, and is how long FindWorker waits for a start that was
-	// cut short.
+	// startTimeout limits each git command that makes a worktree.
 	startTimeout = 2 * time.Minute
 	// startSlack allows for the times of muster's log and of the files being rounded differently.
 	startSlack = time.Second
@@ -33,14 +32,16 @@ const (
 	jobEnv = "MUSTER_JOB_DIR"
 )
 
-// ErrJobLeft is wrapped by the error of StartWorker for a job directory left from an earlier worker.
+// ErrJobLeft is wrapped by the error of StartWorker for a job directory left from an earlier worker, next to a
+// *core.WorktreeExistsError for the job directory: like a worktree that is left, it concerns that issue only.
 var ErrJobLeft = errors.New("a job directory is left from an earlier worker")
 
 // StartWorker makes a worktree for the issue of cmd from the default branch of origin and starts kiro-cli chat in it,
 // detached, on /implement-issue for the issue. It returns once the session id is in kiro-cli's stream: that is the id
 // of the worker.
 //
-// It returns a *core.WorktreeExistsError when the worktree is there before, and touches nothing then. It returns an
+// It returns a *core.WorktreeExistsError when the worktree is there before, or the job directory, and touches nothing
+// then. It returns an
 // error wrapping core.ErrStartUnknown when kiro-cli was started but gave no session id in time, or when ctx was
 // canceled meanwhile: FindWorker finds it later from the job directory. Any other error means no worker runs, and what
 // was made for it is removed.
@@ -57,7 +58,7 @@ func (r *Runtime) StartWorker(ctx context.Context, cmd core.StartWorker) (core.W
 
 	jobDir := r.jobDir(cmd.Worktree)
 	if !workfiles.IsGone(jobDir) {
-		return core.WorkerRef{}, fmt.Errorf("%w: remove %s", ErrJobLeft, jobDir)
+		return core.WorkerRef{}, fmt.Errorf("%w: %w: remove %s", ErrJobLeft, core.NewWorktreeExistsError(jobDir), jobDir)
 	}
 
 	requested := r.now()
@@ -85,7 +86,7 @@ func (r *Runtime) StartWorker(ctx context.Context, cmd core.StartWorker) (core.W
 		return core.WorkerRef{ID: id, SessionID: id}, nil
 	case err != nil:
 		return core.WorkerRef{}, fmt.Errorf("%w: %w", core.ErrStartUnknown, err)
-	case processExists(pid):
+	case r.running(context.WithoutCancel(ctx), jobDir, &job{PID: pid}):
 		return core.WorkerRef{}, fmt.Errorf("%w: kiro-cli (pid %d) gave no session id within %s, see %s",
 			core.ErrStartUnknown, pid, r.startWait, filepath.Join(jobDir, streamFile))
 	default:
@@ -106,36 +107,57 @@ func orNothing(s string) string {
 }
 
 // makeWorktree makes a detached worktree at path from the default branch of origin, fetched first, and keeps the
-// worktrees out of the checkout's status.
+// worktrees out of the checkout's status. Each git command has startTimeout. A worktree that git did not finish is
+// removed, path and all, so that nothing of it is left.
 func (r *Runtime) makeWorktree(ctx context.Context, path string) error {
-	ctx, cancel := context.WithTimeout(ctx, startTimeout)
-	defer cancel()
-
 	if err := r.excludeWorktrees(); err != nil {
 		return err
 	}
 
-	out, err := r.git(ctx, r.dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+	remote, err := r.originHead(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to find the default branch of origin, run git remote set-head origin --auto: %w", err)
+		return err
 	}
 
-	remote := strings.TrimSpace(out)
+	// originHead checked the prefix.
+	branch := strings.TrimPrefix(remote, "origin/")
 
-	branch, ok := strings.CutPrefix(remote, "origin/")
-	if !ok || branch == "" {
-		return fmt.Errorf("unexpected default branch of origin %q, run git remote set-head origin --auto", remote)
-	}
-
-	if _, err := r.git(ctx, r.dir, "fetch", "origin", branch); err != nil {
+	if _, err := r.gitTimed(ctx, "fetch", "origin", branch); err != nil {
 		return fmt.Errorf("failed to fetch %s: %w", remote, err)
 	}
 
-	if _, err := r.git(ctx, r.dir, "worktree", "add", "--detach", path, remote); err != nil {
-		return fmt.Errorf("failed to make the worktree %s: %w", path, err)
+	if _, err := r.gitTimed(ctx, "worktree", "add", "--detach", path, remote); err != nil {
+		err = fmt.Errorf("failed to make the worktree %s: %w", path, err)
+
+		return errors.Join(err, r.undoWorktree(path))
 	}
 
 	return nil
+}
+
+// undoWorktree removes what a git worktree add that failed left at path: the directory and its record in the git
+// directory.
+func (r *Runtime) undoWorktree(path string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
+	defer cancel()
+
+	if err := os.RemoveAll(path); err != nil {
+		return fmt.Errorf("failed to remove the worktree %s that was not finished: %w", path, err)
+	}
+
+	if _, err := r.git(ctx, r.dir, "worktree", "prune"); err != nil {
+		return fmt.Errorf("failed to prune the worktree %s that was not finished: %w", path, err)
+	}
+
+	return nil
+}
+
+// gitTimed runs git with args in the main checkout, for up to startTimeout, and returns its standard output.
+func (r *Runtime) gitTimed(ctx context.Context, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, startTimeout)
+	defer cancel()
+
+	return r.git(ctx, r.dir, args...)
 }
 
 // excludeWorktrees adds excludeLine to the info/exclude file of the git directory, unless a line of it is that already.
@@ -245,7 +267,7 @@ func (r *Runtime) awaitSessionID(ctx context.Context, jobDir string, pid int, un
 
 	for {
 		// The stream is read after the look at the process, so that an id written just before it exited is not missed.
-		running := processExists(pid)
+		running := r.running(ctx, jobDir, &job{PID: pid})
 
 		id, err := readSessionID(stream)
 		if err != nil {
@@ -312,7 +334,7 @@ func (r *Runtime) FindWorker(ctx context.Context, cmd core.FindWorker) (core.Wor
 			return core.WorkerRef{ID: j.SessionID, SessionID: j.SessionID}, true, nil
 		}
 
-		running := processExists(j.PID)
+		pid, running := r.kiroRuns(ctx, jobDir, &j)
 
 		id, err := readSessionID(filepath.Join(jobDir, streamFile))
 		if err != nil {
@@ -335,7 +357,7 @@ func (r *Runtime) FindWorker(ctx context.Context, cmd core.FindWorker) (core.Wor
 
 		if !r.now().Before(until) {
 			if running {
-				return core.WorkerRef{}, false, fmt.Errorf("kiro-cli (pid %d) of %s runs without a session id", j.PID, jobDir)
+				return core.WorkerRef{}, false, fmt.Errorf("kiro-cli (pid %d) of %s runs without a session id", pid, jobDir)
 			}
 
 			return core.WorkerRef{}, false, nil

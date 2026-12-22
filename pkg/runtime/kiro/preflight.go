@@ -21,6 +21,9 @@ var (
 	ErrNotLoggedIn = errors.New("kiro-cli is not logged in: run kiro-cli login")
 	// ErrNoSkill means Kiro does not offer the implement-issue skill.
 	ErrNoSkill = errors.New("skill " + skillName + " not found for Kiro")
+	// ErrNoDefaultBranch means the checkout does not know the default branch of origin, from which the worktrees of the
+	// workers are made.
+	ErrNoDefaultBranch = errors.New("origin has no default branch here: run git remote set-head origin --auto")
 )
 
 // preflightTimeout limits each call of kiro-cli made by the checks.
@@ -67,8 +70,17 @@ func (r *Runtime) CheckAgents(ctx context.Context) error {
 // CheckSkill returns an error wrapping ErrNoSkill unless Kiro offers the implement-issue skill: in .kiro/skills or
 // .agents/skills of the home directory, or of the default branch of origin, from which the worktrees of the workers are
 // made. A skill that is in the checkout but not on that branch is not offered to the workers, and the error says to
-// commit and push it.
+// commit and push it. It returns an error wrapping ErrNoDefaultBranch first when the checkout does not know that
+// branch: no worker could start then.
 func (r *Runtime) CheckSkill() error {
+	ctx, cancel := context.WithTimeout(context.Background(), preflightTimeout)
+	defer cancel()
+
+	branch, err := r.originHead(ctx)
+	if err != nil {
+		return err
+	}
+
 	var userRoots []string
 
 	if home, err := r.home(); err == nil {
@@ -81,20 +93,13 @@ func (r *Runtime) CheckSkill() error {
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), preflightTimeout)
-	defer cancel()
-
-	branch := r.defaultBranch(ctx)
-
 	var checkoutOnly []string
 
 	for _, root := range workspaceSkills {
 		rel := root + "/" + skillName + "/SKILL.md"
 
-		if branch != "" {
-			if _, err := r.git(ctx, r.dir, "cat-file", "-e", branch+":"+rel); err == nil {
-				return nil
-			}
+		if _, err := r.git(ctx, r.dir, "cat-file", "-e", branch+":"+rel); err == nil {
+			return nil
 		}
 
 		if path := filepath.Join(r.dir, filepath.FromSlash(rel)); isFile(path) {
@@ -102,7 +107,7 @@ func (r *Runtime) CheckSkill() error {
 		}
 	}
 
-	err := fmt.Errorf("%w: install it as %s/SKILL.md in one of %s, or commit it in %s and push it to the default "+
+	err = fmt.Errorf("%w: install it as %s/SKILL.md in one of %s, or commit it in %s and push it to the default "+
 		"branch of origin", ErrNoSkill, skillName, strings.Join(userRoots, ", "), strings.Join(workspaceSkills, " or "))
 
 	if len(checkoutOnly) > 0 {
@@ -116,15 +121,20 @@ func (r *Runtime) CheckSkill() error {
 // workspaceSkills are the directories of a repository, relative to its root and with "/", where Kiro finds skills.
 var workspaceSkills = []string{".kiro/skills", ".agents/skills"}
 
-// defaultBranch returns the default branch of origin as it was last fetched, such as origin/main, or "" when it is not
-// known.
-func (r *Runtime) defaultBranch(ctx context.Context) string {
-	out, err := r.git(ctx, r.dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+// originHead returns the default branch of origin as it was last fetched, such as origin/main. It returns an error
+// wrapping ErrNoDefaultBranch when it is not known.
+func (r *Runtime) originHead(ctx context.Context) (string, error) {
+	out, err := r.gitTimed(ctx, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("%w: %w", ErrNoDefaultBranch, err)
 	}
 
-	return strings.TrimSpace(out)
+	remote := strings.TrimSpace(out)
+	if branch, ok := strings.CutPrefix(remote, "origin/"); !ok || branch == "" {
+		return "", fmt.Errorf("%w: it is %q", ErrNoDefaultBranch, remote)
+	}
+
+	return remote, nil
 }
 
 // isFile reports whether path is a regular file.

@@ -7,15 +7,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/ksysoev/muster/pkg/core"
 	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 )
-
-// psTimeout limits a look at a process with ps.
-const psTimeout = 10 * time.Second
 
 // ObserveWorkers reports the result of every worker that wrote one and the state of the others, from their job
 // directories: a worker whose kiro-cli runs is working; one whose kiro-cli is gone ended its turn, with a question, with
@@ -27,10 +23,15 @@ func (r *Runtime) ObserveWorkers(ctx context.Context, workers []core.Worker) ([]
 		errs []error
 	)
 
+	var procs processes
+	if len(workers) > 0 {
+		procs = r.processes(ctx)
+	}
+
 	for i := range workers {
 		w := &workers[i]
 
-		o, err := r.observeOne(ctx, w)
+		o, err := r.observeOne(w, &procs)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("failed to observe worker %s of issue #%d: %w", w.ID, w.Issue, err))
 
@@ -48,15 +49,19 @@ func (r *Runtime) ObserveWorkers(ctx context.Context, workers []core.Worker) ([]
 	return obs, err
 }
 
-// observeOne returns the result of w or, while there is none, its state. The process is looked at before the result is
-// read, so that a result written just before kiro-cli exited is never missed.
-func (r *Runtime) observeOne(ctx context.Context, w *core.Worker) (core.Observation, error) {
+// observeOne returns the result of w or, while there is none, its state, with procs the processes that run. They were
+// listed before the result is read, so that a result written just before kiro-cli exited is never missed. A kiro-cli
+// that resumes the session of w, as the user does to answer it, counts as w working.
+func (r *Runtime) observeOne(w *core.Worker, procs *processes) (core.Observation, error) {
 	dir, j, found, err := r.locate(w.ID, w.Worktree)
 	if err != nil {
 		return core.Observation{}, err
 	}
 
-	running := found && r.alive(ctx, j.PID)
+	running := false
+	if found {
+		_, running = procs.kiro(dir, &j)
+	}
 
 	result, err := r.result(w)
 	if err != nil {
@@ -127,30 +132,6 @@ func (r *Runtime) ReadResults(_ context.Context, workers []core.Worker) ([]core.
 	}
 
 	return results, errors.Join(errs...)
-}
-
-// alive reports whether pid is a kiro-cli that runs. The command of the process is checked, so that a process that got
-// the id of one that is gone is not taken for it. When ps cannot be run, the process counts as kiro-cli.
-func (r *Runtime) alive(ctx context.Context, pid int) bool {
-	if !processExists(pid) {
-		return false
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, psTimeout)
-	defer cancel()
-
-	out, err := r.runner.Run(ctx, "", "ps", []string{"-o", "command=", "-p", fmt.Sprint(pid)})
-
-	var exitErr *CommandError
-
-	switch {
-	case errors.As(err, &exitErr):
-		return false
-	case err != nil:
-		return true
-	default:
-		return strings.Contains(string(out.Stdout), kiroCLI)
-	}
 }
 
 // notesDir returns the directory of the notes of the worker with the session id about issue, whose worktree is called

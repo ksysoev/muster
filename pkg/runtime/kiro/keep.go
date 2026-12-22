@@ -44,7 +44,7 @@ func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.Notes
 	}
 
 	if found {
-		if err := r.awaitEnd(ctx, dir, cmd.Issue, j.PID); err != nil {
+		if err := r.awaitEnd(ctx, dir, cmd.Issue, &j); err != nil {
 			return core.NotesKept{}, err
 		}
 	}
@@ -80,12 +80,13 @@ func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.Notes
 	return kept, nil
 }
 
-// awaitEnd waits until the kiro-cli pid of the job directory dir has exited, for up to endWait. It returns an error
+// awaitEnd waits until the kiro-cli of the job j in the job directory dir has exited, for up to endWait: the process of
+// the job, or one that resumes its session, as the user does to answer it (see processes.kiro). It returns an error
 // wrapping ErrAsksQuestion when the worker's last message asks the user something, unless the worker's result about
 // issue is newer than the stream: the user answered in the resumed session, which writes no stream, and the worker
 // finished there. It returns ErrStillWorking when kiro-cli still runs after the wait.
-func (r *Runtime) awaitEnd(ctx context.Context, dir string, issue, pid int) error {
-	for until := r.now().Add(r.endWait); r.alive(ctx, pid); {
+func (r *Runtime) awaitEnd(ctx context.Context, dir string, issue int, j *job) error {
+	for until := r.now().Add(r.endWait); r.running(ctx, dir, j); {
 		if !r.now().Before(until) {
 			return ErrStillWorking
 		}

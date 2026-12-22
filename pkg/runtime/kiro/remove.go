@@ -32,7 +32,7 @@ const removeTimeout = 2 * time.Minute
 // the worktree, whose commits are all on a remote then. A worker that is gone already is not removed again. Work that
 // exists only in the worktree, changes that are not committed or commits that are not pushed, stops the removal, with
 // an error wrapping ErrUncommitted or ErrUnpushed: muster never forces it. It returns an error wrapping ErrStillRunning
-// when kiro-cli still runs, and one wrapping ErrWorktreeLeft when git left something.
+// when kiro-cli still runs, also one that resumes the session of the worker (see processes.kiro), and one wrapping ErrWorktreeLeft when git left something.
 func (r *Runtime) RemoveWorker(ctx context.Context, cmd core.RemoveWorker) error {
 	ctx, cancel := context.WithTimeout(ctx, removeTimeout)
 	defer cancel()
@@ -44,8 +44,10 @@ func (r *Runtime) RemoveWorker(ctx context.Context, cmd core.RemoveWorker) error
 		return err
 	}
 
-	if found && r.alive(ctx, j.PID) {
-		return fmt.Errorf("%w (pid %d) in %s", ErrStillRunning, j.PID, path)
+	if found {
+		if pid, ok := r.kiroRuns(ctx, dir, &j); ok {
+			return fmt.Errorf("%w (pid %d) in %s", ErrStillRunning, pid, path)
+		}
 	}
 
 	if !workfiles.IsGone(path) {
