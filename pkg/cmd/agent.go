@@ -152,3 +152,42 @@ func resumedAgent(w io.Writer, cfg *runConfig, run *core.Run) (string, error) {
 
 	return recorded, nil
 }
+
+// recordedTrust returns the tools that a run's log records for its Kiro workers as tools: nil to trust them all,
+// which is also what logs written before the setting was recorded mean, and a list that is not nil otherwise, empty
+// to trust none.
+func recordedTrust(tools *[]string) []string {
+	if tools == nil {
+		return nil
+	}
+
+	return append([]string{}, *tools...)
+}
+
+// sameTrust reports whether a and b trust the same tools. Trusting them all (nil) differs from trusting none.
+func sameTrust(a, b []string) bool {
+	return (a == nil) == (b == nil) && slices.Equal(a, b)
+}
+
+// resumedTrust returns the tools that the run's Kiro workers may use from now on, given the run as its log has it.
+// A new run uses cfg.KiroTrustTools. A started run keeps the tools that its log records, unless the setting is given
+// now by a flag, the environment or the config file: then the given tools replace the recorded ones. Nothing is
+// refused and nothing is printed. change is the line that says so, for the caller to print once the run goes on: it
+// is empty unless this is a Kiro run, whose agent cfg.Agent already names, and the given tools differ from the
+// recorded ones.
+func resumedTrust(cfg *runConfig, run *core.Run) (tools []string, change string) {
+	if !run.Started {
+		return cfg.KiroTrustTools, ""
+	}
+
+	recorded := recordedTrust(run.Config.KiroTrustTools)
+	if !cfg.KiroTrustToolsSet {
+		return recorded, ""
+	}
+
+	if cfg.Agent == agentKiro && !sameTrust(recorded, cfg.KiroTrustTools) {
+		change = fmt.Sprintf("kiro_trust_tools changes from %s to %s.\n", trustText(recorded), trustText(cfg.KiroTrustTools))
+	}
+
+	return cfg.KiroTrustTools, change
+}

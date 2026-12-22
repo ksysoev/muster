@@ -916,6 +916,68 @@ func TestRunConfig_core(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"rounds":2,"repo":"o/r","milestone":"v1","permission_mode":"auto","checkout":"/src/r","agent":"claude","parallel":1,
 		"update_every":5,"idle_exit":6,"no_merge":true}`, string(raw))
+	assert.Nil(t, cfg.core().KiroTrustTools, "tools that are not set are not recorded")
+}
+
+// TestRunConfig_coreKiroTrustTools checks that the three states of the tools of the Kiro workers stay apart on the way
+// to the log and back, through run_started and run_resumed.
+func TestRunConfig_coreKiroTrustTools(t *testing.T) {
+	tests := []struct {
+		name     string
+		wantJSON string
+		tools    []string
+	}{
+		{name: "not set trusts all", wantJSON: `{"repo":"o/r","permission_mode":"","agent":"kiro","parallel":0,"update_every":0,"idle_exit":0,"no_merge":false}`},
+		{
+			name: "empty trusts none", tools: []string{},
+			wantJSON: `{"repo":"o/r","permission_mode":"","agent":"kiro","kiro_trust_tools":[],"parallel":0,"update_every":0,"idle_exit":0,"no_merge":false}`,
+		},
+		{
+			name: "a list", tools: []string{"fs_read", "fs_write"},
+			wantJSON: `{"repo":"o/r","permission_mode":"","agent":"kiro","kiro_trust_tools":["fs_read","fs_write"],"parallel":0,"update_every":0,
+				"idle_exit":0,"no_merge":false}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := runConfig{Repo: "o/r", Agent: "kiro", KiroTrustTools: tt.tools}
+
+			started, err := json.Marshal(core.RunStarted{Config: cfg.core()})
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"config":`+tt.wantJSON+`}`, string(started))
+
+			events := []core.Event{{Type: core.EventRunStarted, Payload: started, Seq: 1, Version: core.SchemaVersion}}
+
+			state, err := replay(events)
+			require.NoError(t, err)
+			assert.Equal(t, tt.tools, recordedTrust(state.Run.Config.KiroTrustTools), "after run_started")
+
+			// A resume that gives nothing records what the log had.
+			var change string
+
+			cfg.KiroTrustTools, change = resumedTrust(&runConfig{Agent: "kiro"}, &state.Run)
+			assert.Empty(t, change)
+
+			resumed, err := json.Marshal(core.RunResumed{Config: cfg.core()})
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"config":`+tt.wantJSON+`}`, string(resumed))
+
+			state, err = replay(append(events, core.Event{Type: core.EventRunResumed, Payload: resumed, Seq: 2, Version: core.SchemaVersion}))
+			require.NoError(t, err)
+			assert.Equal(t, tt.tools, recordedTrust(state.Run.Config.KiroTrustTools), "after run_resumed")
+		})
+	}
+}
+
+// The recorded tools are a list of their own: changing the setting later does not change what was recorded.
+func TestRunConfig_coreCopiesKiroTrustTools(t *testing.T) {
+	cfg := runConfig{KiroTrustTools: []string{"fs_read"}}
+	recorded := cfg.core()
+	cfg.KiroTrustTools[0] = "fs_write"
+
+	require.NotNil(t, recorded.KiroTrustTools)
+	assert.Equal(t, []string{"fs_read"}, *recorded.KiroTrustTools)
 }
 
 // recordedAgents returns the agent that each run_started and run_resumed event of the run of o/repo records.
@@ -1037,6 +1099,42 @@ func TestRun_ResumeWithAnotherAgent(t *testing.T) {
 			events, err := store.Load(filepath.Join(store.RunDir(w.home, "o/repo", ""), store.LogFile))
 			require.NoError(t, err)
 			assert.Len(t, events, min(len(tt.config), 1), "nothing is recorded")
+		})
+	}
+}
+
+// "muster status" shows the tools that the workers of a Kiro run may use, as the run's log records them.
+func TestStatus_KiroTrustTools(t *testing.T) {
+	tests := []struct {
+		name   string
+		config string
+		want   string
+	}{
+		{name: "kiro, old log trusts all", config: `{"repo":"o/repo","agent":"kiro"}`, want: "kiro_trust_tools: (all)\n"},
+		{name: "kiro, none", config: `{"repo":"o/repo","agent":"kiro","kiro_trust_tools":[]}`, want: "kiro_trust_tools: (none)\n"},
+		{
+			name: "kiro, a list", config: `{"repo":"o/repo","checkout":"/src/repo","agent":"kiro","kiro_trust_tools":["fs_read","fs_write"]}`,
+			want: "checkout: /src/repo\nkiro_trust_tools: fs_read,fs_write\nstarted: ",
+		},
+		{name: "claude", config: `{"repo":"o/repo","agent":"claude","kiro_trust_tools":["fs_read"]}`},
+		{name: "agent not recorded", config: `{"repo":"o/repo","kiro_trust_tools":["fs_read"]}`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.startedWith(t, tt.config)
+
+			out, err := statusCmd(t)
+			require.NoError(t, err)
+
+			if tt.want == "" {
+				assert.NotContains(t, out, "kiro_trust_tools")
+
+				return
+			}
+
+			assert.Contains(t, out, tt.want)
 		})
 	}
 }
