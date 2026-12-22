@@ -16,9 +16,13 @@ import (
 )
 
 func TestProcesses_kiro(t *testing.T) {
-	const dir = "/work/repo/.git/muster/kiro/issue-7"
+	const (
+		dir      = "/work/repo/.git/muster/kiro/issue-7"
+		worktree = "/work/repo/.muster/worktrees/issue-7"
+	)
 
 	tests := []struct {
+		cwd     map[int]string
 		name    string
 		ps      string
 		job     job
@@ -51,14 +55,63 @@ func TestProcesses_kiro(t *testing.T) {
 		{name: "the session resumed with =", ps: "60 kiro-cli chat --resume-id=sess_1 --trust-all-tools\n", job: job{SessionID: "sess_1"}, wantPID: 60, want: true},
 		{name: "another session resumed", ps: "60 kiro-cli chat --resume-id sess_10\n", job: job{SessionID: "sess_1"}},
 		{name: "nothing", ps: "", job: job{PID: 41, SessionID: "sess_1"}},
+		{
+			name: "plain --resume in the worktree", ps: "70 kiro-cli chat --resume\n", cwd: map[int]string{70: worktree},
+			job: job{SessionID: "sess_1", WorktreePath: worktree}, wantPID: 70, want: true,
+		},
+		{
+			name: "--resume-picker in a directory of the worktree", ps: "70 kiro-cli chat --resume-picker\n",
+			cwd: map[int]string{70: worktree + "/pkg"}, job: job{WorktreePath: worktree}, wantPID: 70, want: true,
+		},
+		{
+			name: "kiro-cli in another worktree", ps: "70 kiro-cli chat --resume\n", cwd: map[int]string{70: worktree + "0"},
+			job: job{WorktreePath: worktree},
+		},
+		{
+			name: "another program in the worktree", ps: "70 vim notes.txt\n", cwd: map[int]string{70: worktree},
+			job: job{WorktreePath: worktree},
+		},
+		{
+			name: "the working directory unknown", ps: "70 kiro-cli chat --resume\n", job: job{WorktreePath: worktree},
+		},
+		{
+			name: "a job without its worktree path", ps: "70 kiro-cli chat --resume\n", cwd: map[int]string{70: "/"},
+			job: job{},
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			pid, ok := parseProcesses(tt.ps).kiro(dir, &tt.job)
+			ps := parseProcesses(tt.ps)
+			for i := range ps.list {
+				ps.list[i].cwd = tt.cwd[ps.list[i].pid]
+			}
+
+			pid, ok := ps.kiro(dir, &tt.job)
 
 			assert.Equal(t, tt.want, ok)
 			assert.Equal(t, tt.wantPID, pid)
+		})
+	}
+}
+
+func TestParseCwds(t *testing.T) {
+	tests := []struct {
+		want map[int]string
+		name string
+		out  string
+	}{
+		{name: "nothing", out: "", want: map[int]string{}},
+		{
+			name: "two processes", out: "p41\nfcwd\nn/work/repo/.muster/worktrees/issue-7\np52\nfcwd\nn/tmp/a b\n",
+			want: map[int]string{41: "/work/repo/.muster/worktrees/issue-7", 52: "/tmp/a b"},
+		},
+		{name: "a name before any process", out: "n/tmp\np41\n", want: map[int]string{}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, parseCwds(tt.out))
 		})
 	}
 }
@@ -121,4 +174,28 @@ func TestRuntime_ResumedSession(t *testing.T) {
 	assert.ErrorContains(t, err, "(pid "+strconv.Itoa(pid)+")")
 	assert.DirExists(t, tr.r.worktreePath("issue-7"))
 	assert.DirExists(t, tr.r.jobDir("issue-7"))
+}
+
+// A session that the user opened in the worktree with plain --resume names neither the session nor the job directory:
+// it counts as the worker running by its working directory.
+func TestRuntime_ResumedInWorktree(t *testing.T) {
+	tr := newTestRepo(t)
+	tr.r.endWait = 100 * time.Millisecond
+	ref := tr.start(t, "done", "0")
+	tr.awaitExit(t)
+
+	pid := tr.runFake(t, tr.r.worktreePath("issue-7"), "chat", "--resume")
+
+	obs, err := tr.r.ObserveWorkers(t.Context(), []core.Worker{worker(ref.ID, time.Now().Add(-time.Minute))})
+	require.NoError(t, err)
+	require.Len(t, obs, 1)
+	assert.Equal(t, core.WorkerWorking, obs[0].Observed.State, "observed working")
+
+	_, err = tr.r.KeepNotes(t.Context(), core.KeepNotes{Issue: 7, ID: ref.ID, RequestedAt: time.Now().Add(-time.Minute)})
+	require.ErrorIs(t, err, ErrStillWorking)
+
+	err = tr.r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"})
+	require.ErrorIs(t, err, ErrStillRunning)
+	assert.ErrorContains(t, err, "(pid "+strconv.Itoa(pid)+")")
+	assert.DirExists(t, tr.r.worktreePath("issue-7"))
 }

@@ -4,19 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// psTimeout limits a look at the processes with ps.
+// psTimeout limits a look at the processes with ps and lsof.
 const psTimeout = 10 * time.Second
 
 // process is a program that runs, as ps lists it.
 type process struct {
 	// command is the command line, as ps prints it.
 	command string
+	// cwd is the working directory, as lsof prints it, empty when it is not known. It is read for kiro-cli only.
+	cwd string
 	// pid is the process id.
 	pid int
 }
@@ -29,7 +32,8 @@ type processes struct {
 	listed bool
 }
 
-// processes reads the list of the processes with ps, once for all the workers a call looks at.
+// processes reads the list of the processes with ps, once for all the workers a call looks at, and the working
+// directories of the kiro-cli among them with lsof.
 func (r *Runtime) processes(ctx context.Context) processes {
 	ctx, cancel := context.WithTimeout(ctx, psTimeout)
 	defer cancel()
@@ -39,7 +43,68 @@ func (r *Runtime) processes(ctx context.Context) processes {
 		return processes{}
 	}
 
-	return parseProcesses(string(out.Stdout))
+	ps := parseProcesses(string(out.Stdout))
+	r.readCwds(ctx, &ps)
+
+	return ps
+}
+
+// readCwds sets the working directory of the kiro-cli processes of ps, as lsof prints it. It is a best effort: when
+// lsof is missing or fails, the directories stay unknown. lsof also fails when one of the processes has exited
+// meanwhile, and then still prints the others.
+func (r *Runtime) readCwds(ctx context.Context, ps *processes) {
+	var pids []string
+
+	for _, proc := range ps.list {
+		if strings.Contains(proc.command, kiroCLI) {
+			pids = append(pids, strconv.Itoa(proc.pid))
+		}
+	}
+
+	if len(pids) == 0 {
+		return
+	}
+
+	out, _ := r.runner.Run(ctx, "", "lsof", []string{"-w", "-a", "-d", "cwd", "-p", strings.Join(pids, ","), "-Fpn"})
+
+	cwds := parseCwds(string(out.Stdout))
+	for i := range ps.list {
+		ps.list[i].cwd = cwds[ps.list[i].pid]
+		if ps.list[i].cwd == "" && strings.Contains(ps.list[i].command, kiroCLI) {
+			ps.list[i].cwd = procCwd(ps.list[i].pid)
+		}
+	}
+}
+
+// procCwd returns the working directory of the process pid from /proc, for a Linux without lsof, or "" when it cannot
+// be read.
+func procCwd(pid int) string {
+	cwd, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/cwd")
+	if err != nil {
+		return ""
+	}
+
+	return cwd
+}
+
+// parseCwds returns the working directory of each process id in the output of lsof -d cwd -Fpn: a line "p<pid>"
+// starts a process and a line "n<path>" names its file.
+func parseCwds(out string) map[int]string {
+	cwds := make(map[int]string)
+	pid := 0
+
+	for line := range strings.Lines(out) {
+		line = strings.TrimRight(line, "\r\n")
+
+		switch {
+		case strings.HasPrefix(line, "p"):
+			pid, _ = strconv.Atoi(line[1:])
+		case strings.HasPrefix(line, "n") && pid > 0:
+			cwds[pid] = line[1:]
+		}
+	}
+
+	return cwds
 }
 
 // parseProcesses returns the processes of the output of ps -o pid=,command=. A line that does not start with a process
@@ -68,8 +133,9 @@ func parseProcesses(out string) processes {
 }
 
 // kiro returns the process id of the kiro-cli of the job j in the job directory dir, and false when none runs. A
-// process counts when its command is kiro-cli's and names the job directory, as the prompt of the worker does, or
-// resumes the session of the job, as the attach hint does. The recorded process id alone is not enough: another
+// process counts when its command is kiro-cli's and names the job directory, as the prompt of the worker does,
+// resumes the session of the job, as the attach hint does, or when it runs in the worktree of the job, as a session the
+// user opened there with --resume or --resume-picker does. The recorded process id alone is not enough: another
 // kiro-cli, of another worker or the user, may have got the id of one that is gone. It is used alone only when the
 // processes could not be listed.
 func (p processes) kiro(dir string, j *job) (int, bool) {
@@ -78,6 +144,7 @@ func (p processes) kiro(dir string, j *job) (int, bool) {
 	}
 
 	inDir := dir + string(filepath.Separator)
+	worktrees := worktreePaths(j.WorktreePath)
 
 	for _, proc := range p.list {
 		if !strings.Contains(proc.command, kiroCLI) {
@@ -86,12 +153,43 @@ func (p processes) kiro(dir string, j *job) (int, bool) {
 
 		switch {
 		case strings.Contains(proc.command, inDir),
-			j.SessionID != "" && resumes(proc.command, j.SessionID):
+			j.SessionID != "" && resumes(proc.command, j.SessionID),
+			within(proc.cwd, worktrees):
 			return proc.pid, true
 		}
 	}
 
 	return 0, false
+}
+
+// worktreePaths returns the path of a worktree as it is and with its symbolic links resolved, as lsof prints a working
+// directory, or nothing when path is empty.
+func worktreePaths(path string) []string {
+	if path == "" {
+		return nil
+	}
+
+	paths := []string{filepath.Clean(path)}
+	if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != paths[0] {
+		paths = append(paths, resolved)
+	}
+
+	return paths
+}
+
+// within reports whether the directory dir is one of roots or inside one of them.
+func within(dir string, roots []string) bool {
+	if dir == "" {
+		return false
+	}
+
+	for _, root := range roots {
+		if dir == root || strings.HasPrefix(dir, root+string(filepath.Separator)) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // resumes reports whether command resumes the session id.
