@@ -1,34 +1,273 @@
 package kiro
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"time"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 )
 
-// SendMessage sends nothing: a kiro-cli chat in non-interactive mode takes no messages. The error wraps core.ErrNotSent
-// and says how the user answers in the session.
+// Errors wrapped by the errors SendMessage and SendFix return, next to core.ErrNotSent.
+var (
+	// ErrNotAsking means the worker does not wait for an answer to the question any more. It was left as it is.
+	ErrNotAsking = errors.New("the worker does not wait for this answer")
+	// ErrBusy means the turn of the worker has not ended: its kiro-cli runs, or one that resumes its session, as the
+	// user's does. It was left as it is.
+	ErrBusy = errors.New("the worker's turn has not ended")
+	// ErrTooLong means the message does not fit in an argument of kiro-cli. Nothing was started.
+	ErrTooLong = errors.New("the message is too long for an argument of kiro-cli")
+)
+
+const (
+	// acceptWait is how long SendMessage and SendFix wait for the resumed session to take the message.
+	acceptWait = time.Minute
+	// maxArgument is the most bytes of a message, which is one argument of kiro-cli. Linux takes at most 131072 bytes
+	// for one argument.
+	maxArgument = 120_000
+	// answerIntro begins the message with the user's answer, as in the Claude runtime. With it the message is never
+	// taken for a flag or a command.
+	answerIntro = "The user's answer to your question:\n\n"
+)
+
+// SendMessage sends the user's answer to a worker that ended its turn with a question: it starts kiro-cli chat
+// --resume-id with the answer, detached in the worker's worktree, with the tools trusted that the worker was started
+// with, and waits until the session takes the answer. The run writes to the end of the worker's stream, so the worker
+// counts as working while it runs.
+//
+// It returns nil once the session took the answer. The errors wrap core.ErrNotSent when nothing was sent: also
+// ErrNotAsking when the worker does anything but wait for this answer, such as a kiro-cli that runs for it (a session
+// the user resumed, which is also the only way a Kiro worker waits for a permission), ErrTooLong for an answer that
+// does not fit in an argument, and none of them when kiro-cli exited before it took the answer; the stream is then put
+// back as it was. Any other error means the answer may have arrived.
 //
 //nolint:gocritic // hugeParam: the signature is core.Runtime's
-func (r *Runtime) SendMessage(_ context.Context, cmd core.SendMessage) error {
-	return r.notSent(cmd.ID, "answers")
+func (r *Runtime) SendMessage(ctx context.Context, cmd core.SendMessage) error {
+	text := answerIntro + cmd.Text
+	if err := checkLength(text); err != nil {
+		return err
+	}
+
+	dir, j, err := r.turnOver(ctx, cmd.ID, cmd.Worktree, ErrNotAsking)
+	if err != nil {
+		return fmt.Errorf("%w: %w", core.ErrNotSent, err)
+	}
+
+	if err := asking(dir, &j, &cmd); err != nil {
+		return fmt.Errorf("%w: %w", core.ErrNotSent, err)
+	}
+
+	return r.deliver(ctx, dir, &j, text)
 }
 
-// PrepareFix writes nothing and sends nothing: fixes are not delivered to Kiro workers yet. The error wraps
-// core.ErrNotSent and core.ErrWorkerGone, since no fix can ever reach the worker, so that its pull request is given to
-// the user.
-func (r *Runtime) PrepareFix(_ context.Context, cmd core.PrepareFix) (string, error) {
-	return "", fmt.Errorf("%w: %w", core.ErrWorkerGone, r.notSent(cmd.ID, "fixes"))
+// SendFix sends the message of a fix to a worker whose turn ended, in the same way as SendMessage, but whatever the
+// worker wrote last. The errors wrap core.ErrNotSent when nothing was sent: also ErrBusy when a kiro-cli runs for the
+// worker and ErrTooLong for a message that does not fit in an argument. Any other error means the message may have
+// arrived.
+func (r *Runtime) SendFix(ctx context.Context, cmd core.DeliverFix) error {
+	if err := checkLength(cmd.Text); err != nil {
+		return err
+	}
+
+	dir, j, err := r.turnOver(ctx, cmd.ID, cmd.Worktree, ErrBusy)
+	if err != nil {
+		return fmt.Errorf("%w: %w", core.ErrNotSent, err)
+	}
+
+	return r.deliver(ctx, dir, &j, cmd.Text)
 }
 
-// SendFix sends nothing: fixes are not delivered to Kiro workers yet. The error wraps core.ErrNotSent.
-func (r *Runtime) SendFix(_ context.Context, cmd core.DeliverFix) error {
-	return r.notSent(cmd.ID, "fixes")
+// checkLength returns an error wrapping core.ErrNotSent and ErrTooLong when text is longer than maxArgument bytes.
+func checkLength(text string) error {
+	if len(text) > maxArgument {
+		return fmt.Errorf("%w: %w: %d bytes, at most %d", core.ErrNotSent, ErrTooLong, len(text), maxArgument)
+	}
+
+	return nil
 }
 
-// notSent returns the error for what, which is not delivered to the worker id, with the command that opens its session.
-func (r *Runtime) notSent(id, what string) error {
-	return fmt.Errorf("%w: kiro workers take no %s yet, open the session with: %s", core.ErrNotSent, what,
-		NewHints(r.dir, r.gitDir).Attach(id))
+// turnOver returns the job directory and the job of the worker with the session id, whose worktree is called worktree,
+// or an error unless its turn ended and it can be resumed in its worktree. A kiro-cli that runs for the worker gives an
+// error wrapping busy.
+func (r *Runtime) turnOver(ctx context.Context, id, worktree string, busy error) (string, job, error) {
+	dir, j, found, err := r.locate(id, worktree)
+	if err != nil {
+		return "", job{}, err
+	}
+
+	if !found {
+		return "", job{}, fmt.Errorf("no job of session %s", id)
+	}
+
+	if pid, ok := r.kiroRuns(ctx, dir, &j); ok {
+		return "", job{}, fmt.Errorf("%w: kiro-cli (pid %d) runs for session %s", busy, pid, id)
+	}
+
+	if workfiles.IsGone(j.WorktreePath) {
+		return "", job{}, fmt.Errorf("the worktree %s of session %s is gone", j.WorktreePath, id)
+	}
+
+	return dir, j, nil
+}
+
+// asking returns an error wrapping ErrNotAsking unless the worker of the job j in the job directory dir ended its turn
+// with the question that cmd answers and nothing was written since: not its stream, and no result, which the user's
+// own session writes when the user answered there.
+func asking(dir string, j *job, cmd *core.SendMessage) error {
+	stream := filepath.Join(dir, streamFile)
+
+	end, err := readFinish(stream, tailSize)
+	if err != nil {
+		return fmt.Errorf("failed to read %s: %w", stream, err)
+	}
+
+	if end == nil || !end.isQuestion() {
+		return fmt.Errorf("%w: session %s asks nothing", ErrNotAsking, cmd.ID)
+	}
+
+	if answered(stream, filepath.Join(jobNotes(dir, j.Issue), workfiles.ResultFile)) {
+		return fmt.Errorf("%w: session %s wrote a result since", ErrNotAsking, cmd.ID)
+	}
+
+	if !cmd.AskedAt.IsZero() && !newest(stream, "").Equal(cmd.AskedAt) {
+		return fmt.Errorf("%w: session %s wrote something else since", ErrNotAsking, cmd.ID)
+	}
+
+	return nil
+}
+
+// deliver starts kiro-cli chat --resume-id with text for the job j in the job directory dir, whose turn ended, and waits
+// until the session takes it, see awaitTaken. kiro-cli writes to the end of the stream and of the error file of the
+// job. Errors up to the start wrap core.ErrNotSent.
+func (r *Runtime) deliver(ctx context.Context, dir string, j *job, text string) error {
+	stream := filepath.Join(dir, streamFile)
+
+	var before streamState
+
+	info, err := os.Stat(stream)
+
+	switch {
+	case err == nil:
+		before = streamState{size: info.Size(), modTime: info.ModTime(), existed: true}
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("%w: failed to read %s: %w", core.ErrNotSent, stream, err)
+	}
+
+	pid, err := r.resume(dir, j, text)
+	if err != nil {
+		return fmt.Errorf("%w: %w", core.ErrNotSent, err)
+	}
+
+	j.PID = pid
+
+	// The run goes on either way, and it counts as the worker's by its session id.
+	if err := writeJob(dir, j); err != nil {
+		slog.Warn("Process id of the resumed worker not recorded", slog.Int("pid", pid), slog.Any("error", err))
+	}
+
+	return r.awaitTaken(ctx, dir, j, &before)
+}
+
+// resume starts kiro-cli chat --resume-id with text for the job j in the job directory dir, detached in its worktree,
+// and returns its process id.
+func (r *Runtime) resume(dir string, j *job, text string) (int, error) {
+	stdout, err := os.OpenFile(filepath.Join(dir, streamFile), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		return 0, fmt.Errorf("failed to open the stream file: %w", err)
+	}
+
+	defer func() { _ = stdout.Close() }()
+
+	stderr, err := os.OpenFile(filepath.Join(dir, stderrFile), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		return 0, fmt.Errorf("failed to open the error file: %w", err)
+	}
+
+	defer func() { _ = stderr.Close() }()
+
+	// The session id comes right after --resume-id and is followed by another argument, as processes.kiro looks for it.
+	args := []string{"chat", "--resume-id", j.SessionID, "--no-interactive", "--output-format", "stream-json", j.trust(), text}
+
+	env := append(os.Environ(), jobEnv+"="+dir)
+
+	return r.runner.Start(j.WorktreePath, args, env, stdout, stderr)
+}
+
+// streamState is what a stream was before a run was resumed, so that it can be put back.
+type streamState struct {
+	// modTime is when the stream was last written.
+	modTime time.Time
+	// size is the size of the stream.
+	size int64
+	// existed is false when there was no stream.
+	existed bool
+}
+
+// awaitTaken waits, for up to acceptWait, until the resumed run of the job j in the job directory dir has taken its
+// message, as its stream says after the size of before. It returns nil then. When the run exited without naming a
+// session, nothing was sent: the stream is put back as before and the error wraps core.ErrNotSent. Any other error, of
+// a run that exited after it loaded the session, that did not take the message in time or of a ctx canceled meanwhile,
+// means the message may have arrived.
+func (r *Runtime) awaitTaken(ctx context.Context, dir string, j *job, before *streamState) error {
+	stream := filepath.Join(dir, streamFile)
+
+	for until := r.now().Add(r.acceptWait); ; {
+		// The stream is read after the look at the process, so that what was written just before it exited is not missed.
+		running := r.running(context.WithoutCancel(ctx), dir, j)
+
+		res, err := readResumed(stream, before.size, j.SessionID)
+		if err != nil {
+			return fmt.Errorf("failed to read %s: %w", stream, err)
+		}
+
+		switch {
+		case res.taken:
+			return nil
+		case !running && !res.sessions:
+			why := cmp.Or(res.runError, lastLine(filepath.Join(dir, stderrFile)))
+			err := fmt.Errorf("%w: kiro-cli exited before it took the message: %s", core.ErrNotSent, orNothing(why))
+
+			return errors.Join(err, restoreStream(stream, before))
+		case !running:
+			return fmt.Errorf("kiro-cli exited without saying that it took the message, see %s", stream)
+		case !r.now().Before(until):
+			return fmt.Errorf("kiro-cli (pid %d) did not say within %s that it took the message, see %s",
+				j.PID, r.acceptWait, stream)
+		}
+
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("kiro-cli (pid %d) was started with the message: %w", j.PID, ctx.Err())
+		case <-time.After(r.poll):
+		}
+	}
+}
+
+// restoreStream puts the stream at path back as before: what a run that took nothing wrote is cut off and the time of
+// the stream is set back, so that the worker asks the same question as before.
+func restoreStream(path string, before *streamState) error {
+	if !before.existed {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("failed to remove %s: %w", path, err)
+		}
+
+		return nil
+	}
+
+	if err := os.Truncate(path, before.size); err != nil {
+		return fmt.Errorf("failed to put %s back: %w", path, err)
+	}
+
+	if err := os.Chtimes(path, before.modTime, before.modTime); err != nil {
+		return fmt.Errorf("failed to put the time of %s back: %w", path, err)
+	}
+
+	return nil
 }

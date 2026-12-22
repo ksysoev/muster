@@ -45,8 +45,10 @@ type Runtime struct {
 	poll time.Duration
 	// startWait is how long StartWorker waits for the session id of a worker it started.
 	startWait time.Duration
-	// endWait is how long KeepNotes waits for a worker to end its turn.
+	// endWait is how long KeepNotes and PrepareFix wait for a worker to end its turn.
 	endWait time.Duration
+	// acceptWait is how long SendMessage and SendFix wait for a resumed session to take the message.
+	acceptWait time.Duration
 }
 
 // New returns a Runtime that runs kiro-cli and git through runner for the main checkout dir, whose git common directory
@@ -54,7 +56,7 @@ type Runtime struct {
 func New(runner Runner, dir, gitDir string, opts Options) *Runtime {
 	return &Runtime{
 		runner: runner, now: time.Now, home: userHome, dir: dir, gitDir: gitDir, opts: opts,
-		poll: 200 * time.Millisecond, startWait: startWait, endWait: endWait,
+		poll: 200 * time.Millisecond, startWait: startWait, endWait: endWait, acceptWait: acceptWait,
 	}
 }
 

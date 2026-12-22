@@ -1,0 +1,2 @@
+{"type":"runStarted","data":{"payloadSchema":"acp","acpProtocolVersion":1,"engine":"v3"}}
+{"type":"runError","data":{"sessionId":null,"stage":"init","message":"Session 'sess_aaaa0002-0000-4000-8000-000000000002' not found"}}

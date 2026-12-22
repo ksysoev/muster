@@ -58,6 +58,7 @@ func TestRuntime_StartWorker(t *testing.T) {
 			assert.Equal(t, "issue-7", j.Worktree)
 			assert.Equal(t, worktree, j.WorktreePath)
 			assert.Positive(t, j.PID)
+			assert.Equal(t, tt.wantFlag, j.TrustFlag, "a resumed run trusts the same tools")
 			assert.False(t, j.RequestedAt.Before(before.Add(-time.Second)))
 			assert.False(t, j.StartedAt.Before(j.RequestedAt))
 

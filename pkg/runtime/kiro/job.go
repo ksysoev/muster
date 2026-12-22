@@ -32,10 +32,24 @@ type job struct {
 	WorktreePath string `json:"worktreePath"`
 	// SessionID is the id of the Kiro session, empty until it is read from the stream.
 	SessionID string `json:"sessionId,omitempty"`
+	// TrustFlag is the flag of kiro-cli chat that trusts the worker's tools, see Options.trustFlag, so that a resumed
+	// run trusts what the worker was started with. It is empty for a job of an older muster.
+	TrustFlag string `json:"trustFlag,omitempty"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`
 	// PID is the process id of kiro-cli, 0 before it was started.
 	PID int `json:"pid,omitempty"`
+}
+
+// trust returns the flag of kiro-cli chat that trusts the tools of the job j: the one it was started with, or one that
+// trusts none for a job without it. muster answer runs the runtime without the settings of the run, which would trust
+// them all.
+func (j *job) trust() string {
+	if j.TrustFlag == "" {
+		return "--trust-tools="
+	}
+
+	return j.TrustFlag
 }
 
 // readJob returns the job of the job directory dir. The error wraps fs.ErrNotExist when there is no such job.

@@ -3,8 +3,10 @@
 // sessions of its own, so muster keeps a job directory per worker in the git directory: what it started, the stream
 // and the notes. docs/runtime-kiro.md says what the CLI does and how that was found out.
 //
-// A kiro-cli chat in non-interactive mode runs one turn and exits, and it takes no answers or permission prompts. So
-// SendMessage, PrepareFix and SendFix send nothing: the user opens the session with kiro-cli chat --resume-id.
+// A kiro-cli chat in non-interactive mode runs one turn and exits, and it takes no permission prompts. SendMessage and
+// SendFix deliver a message by starting kiro-cli chat --resume-id with it, detached in the worker's worktree, which
+// runs one more turn of the same session and writes to the end of its stream. They return nil once the session took
+// the message. PrepareFix writes the details of a fix to the worker's notes and sets its result aside.
 package kiro
 
 import (
