@@ -339,7 +339,7 @@ func TestRun_KiroMergedAndPruned(t *testing.T) {
 
 	shown := filepath.Join(repo, ".muster", "worktrees", "issue-7")
 	assert.Contains(t, out.messages(), "#7: worker "+sid+" not removed (commits that are not pushed: 1 on branch feat/40 in "+
-		shown+": push them, or remove the worktree yourself: git worktree remove "+shown+" && rm -r "+jobDir+")\n")
+		shown+": push them, or remove the worktree yourself: git -C "+repo+" worktree remove "+shown+" && rm -r "+jobDir+")\n")
 	assert.Contains(t, out.messages(), "#7: pull request is merged\n")
 	assert.Contains(t, out.messages(), "#7: worker "+sid+" removed\n")
 	assert.True(t, strings.HasSuffix(out.messages(), "Run finished: done\n"), out.messages())

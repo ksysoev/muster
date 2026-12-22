@@ -202,8 +202,28 @@ func TestRuntime_RemoveWorker_ByHand(t *testing.T) {
 	err := tr.r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"})
 
 	require.ErrorIs(t, err, ErrUnpushed)
-	assert.ErrorContains(t, err, "remove the worktree yourself: git worktree remove "+worktree+" && rm -r "+tr.r.jobDir("issue-7"))
+	assert.ErrorContains(t, err, "remove the worktree yourself: git -C "+tr.r.dir+" worktree remove "+worktree+" && rm -r "+tr.r.jobDir("issue-7"))
 	assert.DirExists(t, worktree, "nothing is removed")
+}
+
+func TestShellWord(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "plain path", in: "/repo/.muster/worktrees/issue-7", want: "/repo/.muster/worktrees/issue-7"},
+		{name: "space", in: "/Users/me/My Projects/repo", want: "'/Users/me/My Projects/repo'"},
+		{name: "single quote", in: "/it's", want: `'/it'\''s'`},
+		{name: "metacharacters", in: "/a;rm -rf $HOME", want: "'/a;rm -rf $HOME'"},
+		{name: "empty", in: "", want: "''"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, shellWord(tt.in))
+		})
+	}
 }
 
 func TestRuntime_RemoveWorker_StillRunning(t *testing.T) {

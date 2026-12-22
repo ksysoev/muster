@@ -120,7 +120,7 @@ func (r *Runtime) removeWorktree(ctx context.Context, path, dir, mergedHead stri
 		commits := strings.Count(s, "\n") + 1
 
 		return fmt.Errorf("%w: %d on %s in %s: push them, or remove the worktree yourself: %s", ErrUnpushed, commits,
-			orDetached(branch), path, removeByHand(path, dir))
+			orDetached(branch), path, r.removeByHand(path, dir))
 	}
 
 	if _, err := r.git(ctx, r.dir, "worktree", "remove", path); err != nil {
@@ -153,13 +153,26 @@ func (r *Runtime) mergedCommit(ctx context.Context, path, head string) string {
 }
 
 // removeByHand returns the commands that remove the worktree at path and the job directory dir, "" when there is none,
-// and keep the branch of the worktree.
-func removeByHand(path, dir string) string {
+// and keep the branch of the worktree. They run from any directory, and the paths are quoted for a POSIX shell.
+func (r *Runtime) removeByHand(path, dir string) string {
+	cmd := "git -C " + shellWord(r.dir) + " worktree remove " + shellWord(path)
 	if dir == "" {
-		return "git worktree remove " + path
+		return cmd
 	}
 
-	return "git worktree remove " + path + " && rm -r " + dir
+	return cmd + " && rm -r " + shellWord(dir)
+}
+
+// plainWord matches a word that a POSIX shell takes as it is.
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,-]+$`)
+
+// shellWord returns s as one word for a POSIX shell: as it is when that is safe, else in single quotes.
+func shellWord(s string) string {
+	if plainWord.MatchString(s) {
+		return s
+	}
+
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // orDetached returns the branch, or says that there is none.
