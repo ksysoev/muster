@@ -130,6 +130,17 @@ func TestReadResumed(t *testing.T) {
 			want:  resumed{sessions: true},
 		},
 		{
+			name:  "a turn that failed first took nothing",
+			after: `{"type":"runFinished","data":{"sessionId":"` + id + `","status":"error"}}` + "\n",
+			want:  resumed{failed: "error", sessions: true},
+		},
+		{
+			name: "a turn that failed after the message got its id took it",
+			after: `{"type":"sessionUpdate","data":{"sessionId":"` + id + `","update":{"_meta":{"kiro":{"kind":"user_message_id_assigned"}}}}}` + "\n" +
+				`{"type":"runFinished","data":{"sessionId":"` + id + `","status":"error"}}` + "\n",
+			want: resumed{taken: true, sessions: true},
+		},
+		{
 			name:  "a run that finished took it",
 			after: `{"type":"runFinished","data":{"sessionId":"` + id + `","status":"success"}}` + "\n",
 			want:  resumed{taken: true, sessions: true},

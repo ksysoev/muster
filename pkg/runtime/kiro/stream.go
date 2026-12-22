@@ -3,6 +3,7 @@ package kiro
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -124,7 +125,10 @@ func readSessionID(path string) (string, error) {
 type resumed struct {
 	// runError is the message of its runError event, "" when there is none.
 	runError string
-	// taken is true when the session took the message: an event gave it an id, or the run finished.
+	// failed is the status of a runFinished of the session that is not a success, before the message got an id: the
+	// turn ended before it took the message. "" when there is none.
+	failed string
+	// taken is true when the session took the message: an event gave it an id, or the turn finished with success.
 	taken bool
 	// sessions is true when an event names a session: the run has loaded one, so it may have the message.
 	sessions bool
@@ -168,6 +172,8 @@ func readResumed(path string, offset int64, id string) (resumed, error) {
 		switch {
 		case e.Type == eventRunError && res.runError == "":
 			res.runError = e.Data.Message
+		case e.Data.SessionID == id && e.Type == eventRunFinished && e.Data.Status != statusSuccess && res.failed == "":
+			res.failed = cmp.Or(e.Data.Status, "unknown")
 		case e.Data.SessionID == id && (e.Type == eventRunFinished || e.Data.Update.Meta.Kiro.Kind == kindMessageTaken):
 			res.taken = true
 

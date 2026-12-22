@@ -17,6 +17,9 @@ type Options struct {
 	// TrustTools are the tools a worker may use without asking, nil to trust them all. An empty list trusts none: a
 	// tool that is not trusted is denied, since a worker cannot ask.
 	TrustTools []string
+	// TrustFromJob makes a resumed worker trust the tools that its job recorded when it was started, and not TrustTools.
+	// It is for where the settings of the run are not known, as in muster answer.
+	TrustFromJob bool
 }
 
 // trustFlag returns the flag of kiro-cli chat that trusts the tools of o. It is a single argument, so that it never

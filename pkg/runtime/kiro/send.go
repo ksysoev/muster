@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"github.com/ksysoev/muster/pkg/core"
@@ -115,6 +116,11 @@ func (r *Runtime) turnOver(ctx context.Context, id, worktree string, busy error)
 		return "", job{}, fmt.Errorf("%w: kiro-cli (pid %d) runs for session %s", busy, pid, id)
 	}
 
+	// The job is in reach of the worker, so a path it names is used only where muster puts the worktree.
+	if want := r.worktreePath(j.Worktree); !validName(j.Worktree) || !samePath(j.WorktreePath, want) {
+		return "", job{}, fmt.Errorf("the job of session %s names the worktree %q, not %q", id, j.WorktreePath, want)
+	}
+
 	if workfiles.IsGone(j.WorktreePath) {
 		return "", job{}, fmt.Errorf("the worktree %s of session %s is gone", j.WorktreePath, id)
 	}
@@ -165,7 +171,12 @@ func (r *Runtime) deliver(ctx context.Context, dir string, j *job, text string) 
 		return fmt.Errorf("%w: failed to read %s: %w", core.ErrNotSent, stream, err)
 	}
 
-	pid, err := r.resume(dir, j, text)
+	trust, err := r.resumeTrust(j)
+	if err != nil {
+		return fmt.Errorf("%w: %w", core.ErrNotSent, err)
+	}
+
+	pid, err := r.resume(dir, j, trust, text)
 	if err != nil {
 		return fmt.Errorf("%w: %w", core.ErrNotSent, err)
 	}
@@ -180,9 +191,50 @@ func (r *Runtime) deliver(ctx context.Context, dir string, j *job, text string) 
 	return r.awaitTaken(ctx, dir, j, &before)
 }
 
+// trustPattern matches the flag of kiro-cli chat that trusts some tools, as Options.trustFlag makes it: tool names,
+// @server, @server/tool and patterns, separated by commas.
+var trustPattern = regexp.MustCompile(`^--trust-tools=[A-Za-z0-9_@/*?.:,-]*$`)
+
+// resumeTrust returns the flag that trusts the tools of the resumed run of the job j: that of the settings of r, or,
+// with Options.TrustFromJob, the one the job records. The job is in reach of the worker, so that one must be a flag
+// that trusts tools and nothing else. A job without one, of an older muster, is not resumed then: the tools it trusts
+// are not known.
+func (r *Runtime) resumeTrust(j *job) (string, error) {
+	if !r.opts.TrustFromJob {
+		return r.opts.trustFlag(), nil
+	}
+
+	switch flag := j.TrustFlag; {
+	case flag == "":
+		return "", fmt.Errorf("the job of session %s does not say which tools it trusts, open the session with: %s",
+			j.SessionID, NewHints(r.dir, r.gitDir).Attach(j.SessionID))
+	case flag == "--trust-all-tools", trustPattern.MatchString(flag):
+		return flag, nil
+	default:
+		return "", fmt.Errorf("the job of session %s has a trust flag that is not one: %q", j.SessionID, flag)
+	}
+}
+
+// samePath reports whether the paths a and b name the same place, also when one goes through a symbolic link.
+func samePath(a, b string) bool {
+	if a == b {
+		return true
+	}
+
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+
+	return errA == nil && errB == nil && ra == rb
+}
+
+// validName reports whether name is the name of a worktree: one element of a path.
+func validName(name string) bool {
+	return name != "" && filepath.IsLocal(name) && filepath.Base(name) == name
+}
+
 // resume starts kiro-cli chat --resume-id with text for the job j in the job directory dir, detached in its worktree,
 // and returns its process id.
-func (r *Runtime) resume(dir string, j *job, text string) (int, error) {
+func (r *Runtime) resume(dir string, j *job, trust, text string) (int, error) {
 	stdout, err := os.OpenFile(filepath.Join(dir, streamFile), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
 		return 0, fmt.Errorf("failed to open the stream file: %w", err)
@@ -198,7 +250,7 @@ func (r *Runtime) resume(dir string, j *job, text string) (int, error) {
 	defer func() { _ = stderr.Close() }()
 
 	// The session id comes right after --resume-id and is followed by another argument, as processes.kiro looks for it.
-	args := []string{"chat", "--resume-id", j.SessionID, "--no-interactive", "--output-format", "stream-json", j.trust(), text}
+	args := []string{"chat", "--resume-id", j.SessionID, "--no-interactive", "--output-format", "stream-json", trust, text}
 
 	env := append(os.Environ(), jobEnv+"="+dir)
 
@@ -235,9 +287,9 @@ func (r *Runtime) awaitTaken(ctx context.Context, dir string, j *job, before *st
 		switch {
 		case res.taken:
 			return nil
-		case !running && (!res.sessions || res.runError != ""):
+		case !running && (!res.sessions || res.runError != "" || res.failed != ""):
 			// A run that failed before the message got its id did not take it, also after it loaded the session.
-			why := cmp.Or(res.runError, lastLine(filepath.Join(dir, stderrFile)))
+			why := cmp.Or(res.runError, finishedWith(res.failed), lastLine(filepath.Join(dir, stderrFile)))
 			err := fmt.Errorf("%w: kiro-cli exited before it took the message: %s", core.ErrNotSent, orNothing(why))
 
 			return errors.Join(err, restoreStream(stream, before))
@@ -254,6 +306,15 @@ func (r *Runtime) awaitTaken(ctx context.Context, dir string, j *job, before *st
 		case <-time.After(r.poll):
 		}
 	}
+}
+
+// finishedWith returns what a turn that finished with status says, "" for none.
+func finishedWith(status string) string {
+	if status == "" {
+		return ""
+	}
+
+	return "the turn finished with status " + status
 }
 
 // restoreStream puts the stream at path back as before: what a run that took nothing wrote is cut off and the time of

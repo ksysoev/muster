@@ -120,11 +120,14 @@ func TestRuntime_SendMessage_Sent(t *testing.T) {
 		name      string
 		trust     string
 		wantTrust string
+		opts      Options
 		keep      bool
 	}{
 		{name: "trusts what the worker was started with", keep: true, wantTrust: "--trust-all-tools"},
-		{name: "trusts the tools of the job", trust: "--trust-tools=read", wantTrust: "--trust-tools=read"},
-		{name: "a job of an older muster trusts none", trust: "", wantTrust: "--trust-tools="},
+		{name: "a run trusts its own settings, not the job's", opts: Options{TrustTools: []string{"read"}}, trust: "--trust-all-tools", wantTrust: "--trust-tools=read"},
+		{name: "a run resumes a job of an older muster", trust: "", wantTrust: "--trust-all-tools"},
+		{name: "without the settings it trusts the tools of the job", opts: Options{TrustTools: []string{"read"}, TrustFromJob: true}, trust: "--trust-tools=fs_read,@git/status", wantTrust: "--trust-tools=fs_read,@git/status"},
+		{name: "without the settings it trusts all when the job does", opts: Options{TrustFromJob: true}, keep: true, wantTrust: "--trust-all-tools"},
 	}
 
 	for _, tt := range tests {
@@ -135,6 +138,8 @@ func TestRuntime_SendMessage_Sent(t *testing.T) {
 			if !tt.keep {
 				tr.setTrust(t, tt.trust)
 			}
+
+			tr.r.opts = tt.opts
 
 			before, _ := tr.streamOf(t)
 			first, err := readJob(tr.r.jobDir("issue-7"))
@@ -243,6 +248,17 @@ func TestRuntime_SendMessage_NotSent(t *testing.T) {
 					`{"type":"runError","data":{"sessionId":"`+questionID+`","stage":"prompt","message":"throttled"}}`)
 			},
 			want: "kiro-cli exited before it took the message: throttled",
+		},
+		{
+			name: "its turn fails before it took the message",
+			stream: func(t *testing.T) string {
+				t.Helper()
+
+				return streamFor(t, `{"type":"runStarted","data":{}}`,
+					`{"type":"sandboxStatus","data":{"sessionId":"`+questionID+`","status":"disabled"}}`,
+					`{"type":"runFinished","data":{"sessionId":"`+questionID+`","status":"error","finalText":""}}`)
+			},
+			want: "kiro-cli exited before it took the message: the turn finished with status error",
 		},
 	}
 
@@ -467,6 +483,37 @@ func TestRuntime_SendMessage_Refused(t *testing.T) {
 			change: func(t *testing.T, tr *testRepo) {
 				t.Helper()
 				require.NoError(t, os.RemoveAll(tr.r.worktreePath("issue-7")))
+			},
+		},
+		{
+			name: "the job names another worktree", want: "names the worktree",
+			change: func(t *testing.T, tr *testRepo) {
+				t.Helper()
+
+				dir := tr.r.jobDir("issue-7")
+				j, err := readJob(dir)
+				require.NoError(t, err)
+
+				j.WorktreePath = tr.dir
+				require.NoError(t, writeJob(dir, &j))
+			},
+		},
+		{
+			name: "without the settings, a job of an older muster", want: "does not say which tools it trusts, open the session with: cd .muster/worktrees/issue-7 && kiro-cli chat --resume-id",
+			change: func(t *testing.T, tr *testRepo) {
+				t.Helper()
+
+				tr.setTrust(t, "")
+				tr.r.opts = Options{TrustFromJob: true}
+			},
+		},
+		{
+			name: "without the settings, a job whose trust flag is not one", want: "has a trust flag that is not one",
+			change: func(t *testing.T, tr *testRepo) {
+				t.Helper()
+
+				tr.setTrust(t, "--agent=other")
+				tr.r.opts = Options{TrustFromJob: true}
 			},
 		},
 		{
