@@ -35,7 +35,8 @@ const removeTimeout = 2 * time.Minute
 // RemoveWorker removes the worktree and the job directory of a worker whose kiro-cli has exited, and the local branch of
 // the worktree, whose commits are all on a remote or in the merged pull request then. A worker that is gone already is
 // not removed again. Work that exists only in the worktree, changes that are not committed or commits that are not
-// pushed, stops the removal, with an error wrapping ErrUncommitted or ErrUnpushed: muster never forces it. The commits
+// pushed, stops the removal, with an error wrapping ErrUncommitted or ErrUnpushed: muster never forces it. The error of
+// commits that are not pushed names the commands that remove the worker by hand and keep its branch. The commits
 // that cmd.MergedHead holds, the head of the worker's merged pull request, are merged and do not count as not pushed,
 // also when the branch is gone from the remote. A head that is empty, not a commit id or not in the repository is
 // ignored. It returns an error wrapping ErrStillRunning
@@ -65,7 +66,7 @@ func (r *Runtime) RemoveWorker(ctx context.Context, cmd core.RemoveWorker) error
 	}
 
 	if !workfiles.IsGone(path) {
-		if err := r.removeWorktree(ctx, path, cmd.MergedHead); err != nil {
+		if err := r.removeWorktree(ctx, path, dir, cmd.MergedHead); err != nil {
 			return err
 		}
 	}
@@ -86,8 +87,9 @@ func (r *Runtime) RemoveWorker(ctx context.Context, cmd core.RemoveWorker) error
 }
 
 // removeWorktree removes the worktree at path, and its branch, unless it has work that is on no remote. The commits
-// that mergedHead holds, the head of the worker's merged pull request, are not such work.
-func (r *Runtime) removeWorktree(ctx context.Context, path, mergedHead string) error {
+// that mergedHead holds, the head of the worker's merged pull request, are not such work. The error of commits that are
+// not pushed names the commands that remove the worktree and the job directory dir, "" when there is none, by hand.
+func (r *Runtime) removeWorktree(ctx context.Context, path, dir, mergedHead string) error {
 	status, err := r.git(ctx, path, "status", "--porcelain")
 	if err != nil {
 		return fmt.Errorf("failed to check %s for uncommitted changes: %w", path, err)
@@ -117,8 +119,8 @@ func (r *Runtime) removeWorktree(ctx context.Context, path, mergedHead string) e
 	if s := strings.TrimSpace(unpushed); s != "" {
 		commits := strings.Count(s, "\n") + 1
 
-		return fmt.Errorf("%w: %d on %s in %s: push them, or remove the worktree yourself", ErrUnpushed, commits,
-			orDetached(branch), path)
+		return fmt.Errorf("%w: %d on %s in %s: push them, or remove the worktree yourself: %s", ErrUnpushed, commits,
+			orDetached(branch), path, removeByHand(path, dir))
 	}
 
 	if _, err := r.git(ctx, r.dir, "worktree", "remove", path); err != nil {
@@ -148,6 +150,16 @@ func (r *Runtime) mergedCommit(ctx context.Context, path, head string) string {
 	}
 
 	return head
+}
+
+// removeByHand returns the commands that remove the worktree at path and the job directory dir, "" when there is none,
+// and keep the branch of the worktree.
+func removeByHand(path, dir string) string {
+	if dir == "" {
+		return "git worktree remove " + path
+	}
+
+	return "git worktree remove " + path + " && rm -r " + dir
 }
 
 // orDetached returns the branch, or says that there is none.

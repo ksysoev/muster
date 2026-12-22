@@ -74,7 +74,7 @@ func TestMerge_Done(t *testing.T) {
 	assert.Equal(t, Verdict{Kind: VerdictPending, Wait: WaitChecks, Detail: "test"}, s.state.Workers[1].Gate)
 	assert.Equal(t, merge, s.sees(time.Minute, nil))
 	assert.Empty(t, s.do(time.Minute, EventMergeStarted, MergeStarted{Issue: 1, Head: "abc"}))
-	assert.Equal(t, settle, s.do(2*time.Minute, EventMergeFinished, MergeFinished{Issue: 1, State: MergeDone, Method: "squash"}))
+	assert.Equal(t, settle, s.do(2*time.Minute, EventMergeFinished, MergeFinished{Issue: 1, State: MergeDone, Method: "squash", Head: "abc"}))
 
 	w := s.state.Workers[1]
 	assert.Equal(t, PullRequestMerged, w.PullRequest)
@@ -87,9 +87,14 @@ func TestMerge_Done(t *testing.T) {
 	assert.Equal(t, CleanupDone, s.state.Workers[1].Cleanup)
 }
 
-// The head commit of a merged pull request is kept on the worker and given to the command that removes the worker.
+// The head commit of a merged pull request is kept on the worker and given to the command that removes the worker. A
+// head that is not known is read first, once.
 func TestMerge_MergedHead(t *testing.T) {
-	const removeAt = `{"id":"aaaa","worktree":"","merged_head":"abc","issue":1}`
+	const (
+		removeAt = `remove_worker/1 {"id":"aaaa","worktree":"","merged_head":"abc","issue":1}`
+		removed  = `remove_worker/1 {"id":"aaaa","worktree":"","issue":1}`
+		readHead = `check_pull_request/1 {"repo":"o/r","url":"https://x/1","issue":1,"merged":true}`
+	)
 
 	// byMuster has muster merge the pull request; GitHub answers with the commit head.
 	byMuster := func(head string) func(s *story) {
@@ -100,24 +105,33 @@ func TestMerge_MergedHead(t *testing.T) {
 		}
 	}
 
+	seenWithoutHead := func(s *story) {
+		s.sees(0, func(o *GateObserved) { o.State, o.Head = PullRequestMerged, "" })
+	}
+
 	tests := []struct {
 		merged func(s *story)
+		read   *PullRequestObserved
 		name   string
 		want   string
-		remove string
+		remove []string
 	}{
-		{name: "merged by muster", merged: byMuster("abc"), want: "abc", remove: removeAt},
+		{name: "merged by muster", merged: byMuster("abc"), want: "abc", remove: []string{removeAt}},
 		{
 			name: "merged by muster, head not recorded", merged: byMuster(""),
-			remove: `{"id":"aaaa","worktree":"","issue":1}`,
+			read:   &PullRequestObserved{Issue: 1, URL: "https://x/1", State: PullRequestMerged, Head: "abc"},
+			remove: []string{readHead, removeAt},
 		},
-		{name: "seen merged", merged: func(s *story) { s.sees(0, mergedByUser) }, want: "abc", remove: removeAt},
+		{name: "seen merged", merged: func(s *story) { s.sees(0, mergedByUser) }, want: "abc", remove: []string{removeAt}},
 		{
-			name: "seen merged without a head",
-			merged: func(s *story) {
-				s.sees(0, func(o *GateObserved) { o.State, o.Head = PullRequestMerged, "" })
-			},
-			remove: `{"id":"aaaa","worktree":"","issue":1}`,
+			name: "seen merged without a head", merged: seenWithoutHead,
+			read:   &PullRequestObserved{Issue: 1, URL: "https://x/1", State: PullRequestMerged, Head: "abc"},
+			remove: []string{readHead, removeAt},
+		},
+		{
+			name: "head could not be read", merged: seenWithoutHead,
+			read:   &PullRequestObserved{Issue: 1, URL: "https://x/1", State: PullRequestMerged, Reason: "rate limited"},
+			remove: []string{readHead, removed},
 		},
 	}
 
@@ -129,21 +143,13 @@ func TestMerge_MergedHead(t *testing.T) {
 			require.Equal(t, PullRequestMerged, s.state.Workers[1].PullRequest)
 			assert.Equal(t, tt.want, s.state.Workers[1].MergedHead)
 
-			raw, err := json.Marshal(NotesKept{Issue: 1, ID: "aaaa", Outcome: NotesNone})
-			require.NoError(t, err)
+			got := s.cleanup(2*time.Minute, EventNotesKept, NotesKept{Issue: 1, ID: "aaaa", Outcome: NotesNone})
 
-			_, cmds, err := Reduce(s.state, Event{Type: EventNotesKept, Time: startTime.Add(2 * time.Minute), Payload: raw})
-			require.NoError(t, err)
-
-			var got []string
-
-			for _, cmd := range cmds {
-				if cmd.Type == CommandRemoveWorker {
-					got = append(got, string(cmd.Payload))
-				}
+			if tt.read != nil {
+				got = append(got, s.cleanup(3*time.Minute, EventPullRequestObserved, tt.read)...)
 			}
 
-			assert.Equal(t, []string{tt.remove}, got)
+			assert.Equal(t, tt.remove, got)
 		})
 	}
 }

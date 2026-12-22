@@ -59,8 +59,12 @@ type PullRequestObserved struct {
 	URL string `json:"url"`
 	// State is the state of the pull request.
 	State PullRequestState `json:"state"`
-	// Reason says why State is PullRequestUnknown or PullRequestNone.
+	// Reason says why State is PullRequestUnknown or PullRequestNone, or why the head of a merged pull request could not
+	// be read.
 	Reason string `json:"reason,omitempty"`
+	// Head is the commit at the head of a merged pull request, read when its worker was to be removed and the head was
+	// not known. It is empty otherwise.
+	Head string `json:"head,omitempty"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`
 }
@@ -118,6 +122,9 @@ type WorkerRemoveFailed struct {
 // requests are merged, a worker may still be needed to fix its own, so it is only cleaned up once that is merged.
 // A cleanup that came to its end is left alone.
 func (w *Worker) startCleanup(cfg *RunConfig) {
+	// The head of a merged pull request that could not be read is read again.
+	w.HeadRead = false
+
 	switch {
 	case w.Cleanup == CleanupDone || w.Cleanup == CleanupSkipped:
 	case cfg.NoMerge && w.WaitsForMerge():
@@ -130,7 +137,8 @@ func (w *Worker) startCleanup(cfg *RunConfig) {
 }
 
 // applyPullRequestObserved records the state of the pull request of a worker that waits for it to be merged, and takes
-// the cleanup of the worker further when it waited to know that state.
+// the cleanup of the worker further when it waited to know that state. It also records the head of a merged pull
+// request that was read for the removal of its worker.
 func applyPullRequestObserved(s *State, e *Event) error {
 	var p PullRequestObserved
 	if err := decodePayload(e, &p); err != nil {
@@ -138,6 +146,18 @@ func applyPullRequestObserved(s *State, e *Event) error {
 	}
 
 	w, ok := s.Workers[p.Issue]
+	if ok && w.needsMergedHead() {
+		if p.State != PullRequestMerged {
+			return invalidEvent(e, fmt.Sprintf("the pull request of issue #%d was merged, not %q", p.Issue, p.State))
+		}
+
+		// The head is empty when it could not be read. The worker is removed without it then.
+		w.MergedHead, w.HeadRead = p.Head, true
+		s.setWorker(&w)
+
+		return nil
+	}
+
 	if !ok || !w.WaitsForMerge() {
 		return invalidEvent(e, fmt.Sprintf("the worker of issue #%d waits for no pull request", p.Issue))
 	}
@@ -155,6 +175,11 @@ func applyPullRequestObserved(s *State, e *Event) error {
 			// The cleanup had begun before and failed or was cut short, also in an earlier process.
 			w.Cleanup = CleanupKeepNotes
 		default:
+		}
+
+		// A head that is known is kept when this check does not tell one.
+		if p.Head != "" {
+			w.MergedHead = p.Head
 		}
 
 		w.MergedAt = e.Time
@@ -300,11 +325,15 @@ func cleanUp(s *State, issue int) ([]Command, error) {
 		typ     CommandType
 	)
 
-	switch w.Cleanup {
-	case CleanupCheckPR:
+	switch {
+	case w.Cleanup == CleanupCheckPR:
 		typ, payload = CommandCheckPullRequest, CheckPullRequest{Issue: issue, Repo: s.Run.Config.Repo, URL: w.Result.PRURL}
-	case CleanupKeepNotes:
+	case w.Cleanup == CleanupKeepNotes:
 		typ, payload = CommandKeepNotes, KeepNotes{Issue: issue, ID: w.ID, RequestedAt: w.RequestedAt}
+	case w.needsMergedHead():
+		// The commits of a merged pull request are not lost when the worker is removed, but only its head tells which.
+		typ = CommandCheckPullRequest
+		payload = CheckPullRequest{Issue: issue, Repo: s.Run.Config.Repo, URL: w.Result.PRURL, Merged: true}
 	default:
 		typ, payload = CommandRemoveWorker, RemoveWorker{Issue: issue, ID: w.ID, Worktree: w.Worktree, MergedHead: w.MergedHead}
 	}

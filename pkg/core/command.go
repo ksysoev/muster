@@ -14,7 +14,8 @@ const (
 	CommandStartWorker CommandType = "start_worker"
 	// CommandFindWorker looks for the session of a worker whose start was cut short. Its payload is FindWorker.
 	CommandFindWorker CommandType = "find_worker"
-	// CommandCheckPullRequest reads the state of a finished worker's pull request. Its payload is CheckPullRequest.
+	// CommandCheckPullRequest reads the state of a finished worker's pull request, or the head of one that is merged. Its
+	// payload is CheckPullRequest.
 	CommandCheckPullRequest CommandType = "check_pull_request"
 	// CommandMergePullRequest merges a finished worker's pull request that passed the merge gate. Its payload is
 	// MergePullRequest.
@@ -84,6 +85,9 @@ type CheckPullRequest struct {
 	URL string `json:"url"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`
+	// Merged is true when the pull request is known to be merged and only the commit at its head is to be read, for the
+	// removal of the worker.
+	Merged bool `json:"merged,omitempty"`
 }
 
 // MergePullRequest is the payload of CommandMergePullRequest.

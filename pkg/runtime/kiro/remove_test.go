@@ -183,6 +183,29 @@ func TestRuntime_RemoveWorker(t *testing.T) {
 	}
 }
 
+// A worker whose merged pull request is on no remote any more and whose merged head is not known is not removed, and
+// the error names the commands that remove it by hand.
+func TestRuntime_RemoveWorker_ByHand(t *testing.T) {
+	tr := newTestRepo(t)
+	ref := tr.start(t, "done", "0")
+	tr.awaitExit(t)
+
+	worktree := tr.r.worktreePath("issue-7")
+	gitIn(t, worktree, "switch", "-q", "-c", "feat/7")
+	writeFile(t, "change", worktree, "change.txt")
+	gitIn(t, worktree, "add", "change.txt")
+	gitIn(t, worktree, "commit", "-q", "-m", "change")
+	gitIn(t, worktree, "push", "-q", "origin", "feat/7")
+	gitIn(t, worktree, "push", "-q", "origin", "--delete", "feat/7")
+	gitIn(t, worktree, "fetch", "-q", "--prune", "origin")
+
+	err := tr.r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"})
+
+	require.ErrorIs(t, err, ErrUnpushed)
+	assert.ErrorContains(t, err, "remove the worktree yourself: git worktree remove "+worktree+" && rm -r "+tr.r.jobDir("issue-7"))
+	assert.DirExists(t, worktree, "nothing is removed")
+}
+
 func TestRuntime_RemoveWorker_StillRunning(t *testing.T) {
 	tr := newTestRepo(t)
 	ref := tr.start(t, "working", "30")

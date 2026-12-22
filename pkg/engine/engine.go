@@ -590,11 +590,16 @@ func (e *Engine) recordStarted(ctx context.Context, issue int, ref core.WorkerRe
 }
 
 // checkPullRequest reads a pull request and records its state. One that cannot be read is recorded as unknown, so that
-// the run goes on; when ctx is canceled nothing is recorded and the next run checks again.
+// the run goes on; when ctx is canceled nothing is recorded and the next run checks again. Of a pull request that is
+// known to be merged, only the head is read.
 func (e *Engine) checkPullRequest(ctx context.Context, cmd *core.Command) error {
 	var p core.CheckPullRequest
 	if err := decode(cmd, &p); err != nil {
 		return err
+	}
+
+	if p.Merged {
+		return e.readMergedHead(ctx, &p)
 	}
 
 	observed := core.PullRequestObserved{Issue: p.Issue, URL: p.URL}
@@ -610,6 +615,28 @@ func (e *Engine) checkPullRequest(ctx context.Context, cmd *core.Command) error 
 		observed.State, observed.Reason = core.PullRequestUnknown, err.Error()
 	default:
 		observed.State = state
+	}
+
+	return e.record(ctx, core.EventPullRequestObserved, observed)
+}
+
+// readMergedHead reads the head of a merged pull request with the read of the merge gate, and records it for the removal
+// of the worker. A head that cannot be read is recorded with the reason and no head, so that the worker is removed without
+// it; when ctx is canceled nothing is recorded and the next run reads it again.
+func (e *Engine) readMergedHead(ctx context.Context, p *core.CheckPullRequest) error {
+	observed := core.PullRequestObserved{Issue: p.Issue, URL: p.URL, State: core.PullRequestMerged}
+
+	facts, err := e.cfg.Forge.ReadGate(ctx, p.Repo, p.URL)
+
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case err != nil:
+		observed.Reason = err.Error()
+	case facts.State != core.PullRequestMerged:
+		observed.Reason = fmt.Sprintf("the pull request was read %s, so its merged head is not known", facts.State)
+	default:
+		observed.Head = facts.Head
 	}
 
 	return e.record(ctx, core.EventPullRequestObserved, observed)
