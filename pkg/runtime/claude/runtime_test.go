@@ -59,6 +59,12 @@ func readFixture(t *testing.T, elem ...string) string {
 	return string(data)
 }
 
+func TestRuntime_JobNotes(t *testing.T) {
+	r := New(ExecRunner{}, "/work/repo", "/work/repo/.git", "/home/u/.claude")
+
+	assert.Equal(t, filepath.FromSlash("/home/u/.claude/jobs/aaaa0007/tmp/implement-issue/7"), r.JobNotes("aaaa0007", 7))
+}
+
 func TestConfigDir(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "/conf")
 
