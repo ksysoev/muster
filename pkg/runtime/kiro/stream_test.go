@@ -1,0 +1,104 @@
+package kiro
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestReadSessionID(t *testing.T) {
+	tests := []struct {
+		name string
+		data string
+		want string
+	}{
+		{name: "missing"},
+		{name: "empty", data: ""},
+		{name: "none yet", data: `{"type":"runStarted","data":{"engine":"v3"}}` + "\n"},
+		{name: "first one", data: `{"type":"runStarted","data":{}}` + "\n" + `{"type":"x","data":{"sessionId":"sess_1"}}` + "\n" + `{"data":{"sessionId":"sess_2"}}`, want: "sess_1"},
+		{name: "line being written", data: `{"type":"runStarted","data":{}}` + "\n" + `{"type":"x","data":{"sessi`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), streamFile)
+			if tt.name != "missing" {
+				writeFile(t, tt.data, path)
+			}
+
+			got, err := readSessionID(path)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+
+	for _, name := range []string{"done", "question", "working", "died", "permission-denied"} {
+		t.Run("fixture "+name, func(t *testing.T) {
+			got, err := readSessionID(fixture(t, name))
+
+			require.NoError(t, err)
+			assert.True(t, strings.HasPrefix(got, "sess_aaaa000"), got)
+		})
+	}
+}
+
+func TestReadFinish(t *testing.T) {
+	finished := `{"type":"runFinished","data":{"sessionId":"s","status":"success","stopReason":"end_turn","finalText":"` +
+		strings.Repeat("y", 500) + `"}}` + "\n"
+	update := `{"type":"sessionUpdate","data":{"sessionId":"s"}}` + "\n"
+
+	tests := []struct {
+		want *finish
+		name string
+		data string
+	}{
+		{name: "empty"},
+		{name: "not finished", data: update + update},
+		{name: "finished", data: update + finished, want: &finish{Status: "success", StopReason: "end_turn", FinalText: strings.Repeat("y", 500)}},
+		{name: "longer than the window", data: finished, want: &finish{Status: "success", StopReason: "end_turn", FinalText: strings.Repeat("y", 500)}},
+		{name: "line being written after it", data: finished + `{"type":"sess`, want: &finish{Status: "success", StopReason: "end_turn", FinalText: strings.Repeat("y", 500)}},
+		{name: "finished before more events", data: finished + update},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), streamFile)
+			writeFile(t, tt.data, path)
+
+			got, err := readFinish(path, 100)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+
+	got, err := readFinish(filepath.Join(t.TempDir(), "missing"), 100)
+	require.NoError(t, err)
+	assert.Nil(t, got)
+}
+
+func TestFinish_question(t *testing.T) {
+	tests := []struct {
+		text string
+		want string
+	}{
+		{text: "I looked.\n\nQUESTION: red or blue?", want: "red or blue?"},
+		{text: "  ## **QUESTION:** which one?\nA or B", want: "which one?\nA or B"},
+		{text: "There is one QUESTION: left"},
+		{text: "Question: red?"},
+		{text: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.text, func(t *testing.T) {
+			f := &finish{FinalText: tt.text}
+
+			assert.Equal(t, tt.want != "", f.isQuestion())
+			assert.Equal(t, tt.want, f.question())
+		})
+	}
+}

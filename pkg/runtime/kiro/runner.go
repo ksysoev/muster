@@ -1,0 +1,178 @@
+// Package kiro implements core.Runtime with Kiro CLI. Each worker is a kiro-cli chat in non-interactive mode, started
+// detached in a git worktree of its own, whose stream of JSON events and notes muster reads. Kiro CLI has no background
+// sessions of its own, so muster keeps a job directory per worker in the git directory: what it started, the stream
+// and the notes. docs/runtime-kiro.md says what the CLI does and how that was found out.
+//
+// A kiro-cli chat in non-interactive mode runs one turn and exits, and it takes no answers or permission prompts. So
+// SendMessage, PrepareFix and SendFix send nothing: the user opens the session with kiro-cli chat --resume-id.
+package kiro
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+// kiroCLI is the name of the Kiro CLI executable.
+const kiroCLI = "kiro-cli"
+
+// ErrNotFound is returned when the kiro-cli executable cannot be found.
+var ErrNotFound = errors.New("kiro-cli (Kiro CLI) not found in PATH: install it from https://kiro.dev/docs/cli/ and run kiro-cli login")
+
+// defaultCallTimeout limits a call whose context has no deadline, so that a program that hangs does not hold up a run.
+const defaultCallTimeout = 2 * time.Minute
+
+// pipeDelay is how long to wait for the output of a program to be closed once it has exited. A child it leaves behind
+// may inherit the pipes and keep them open.
+const pipeDelay = 5 * time.Second
+
+// Output is what a program wrote.
+type Output struct {
+	Stdout []byte
+	Stderr []byte
+}
+
+// Runner runs the programs the runtime needs: kiro-cli, git and ps.
+type Runner interface {
+	// Run runs the program name with args in the directory dir, the current one when empty, and waits for it. The output
+	// is returned on error as well. It returns an error wrapping ErrNotFound when name is kiro-cli and it is not
+	// installed, and a *CommandError when the program exits with a non-zero status.
+	Run(ctx context.Context, dir, name string, args []string) (Output, error)
+	// Start starts kiro-cli with args in the directory dir, with the environment env, writing to stdout and stderr, and
+	// returns its process id without waiting for it. The process does not get the signals of muster's terminal and goes
+	// on when muster ends. It returns an error wrapping ErrNotFound when kiro-cli is not installed.
+	Start(dir string, args, env []string, stdout, stderr *os.File) (int, error)
+}
+
+// CommandError is returned when a program exits with a non-zero status.
+type CommandError struct {
+	// Name is the program.
+	Name string
+	// Message is what the program wrote to standard error, or to standard output when standard error is empty.
+	Message string
+	// Args are the arguments the program was run with.
+	Args []string
+	// ExitCode is the program's exit status.
+	ExitCode int
+}
+
+// newCommandError returns a *CommandError for the program name run with args that exited with exitCode after writing
+// out.
+func newCommandError(name string, args []string, exitCode int, out *Output) *CommandError {
+	msg := cmp.Or(strings.TrimSpace(string(out.Stderr)), strings.TrimSpace(string(out.Stdout)))
+
+	return &CommandError{Name: name, Args: args, ExitCode: exitCode, Message: msg}
+}
+
+// Error returns the message. It names the arguments up to the first flag only, so that it never holds a prompt.
+func (e *CommandError) Error() string {
+	name := []string{e.Name}
+
+	for _, a := range e.Args {
+		if strings.HasPrefix(a, "-") {
+			break
+		}
+
+		name = append(name, a)
+	}
+
+	msg := fmt.Sprintf("%s failed (exit %d)", strings.Join(name, " "), e.ExitCode)
+	if e.Message != "" {
+		msg += ": " + e.Message
+	}
+
+	return msg
+}
+
+// ExecRunner runs the programs from PATH. The zero value runs "kiro-cli", and a call takes at most two minutes when
+// the caller set no deadline.
+type ExecRunner struct {
+	// Path is the kiro-cli executable to run, "kiro-cli" when empty. Other programs are always looked up in PATH.
+	Path string
+	// Timeout is the longest a call of Run may take when its context has no deadline, two minutes when zero. A deadline
+	// of the context is kept as it is, also when it is later.
+	Timeout time.Duration
+}
+
+// path returns the executable to run for the program name.
+func (r ExecRunner) path(name string) string {
+	if name == kiroCLI {
+		return cmp.Or(r.Path, kiroCLI)
+	}
+
+	return name
+}
+
+// Run runs a program and waits for it. See Runner. A call whose context has no deadline is stopped after Timeout. The
+// program gets a process group of its own, so that Ctrl-C in the terminal reaches muster only.
+func (r ExecRunner) Run(ctx context.Context, dir, name string, args []string) (Output, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+
+		ctx, cancel = context.WithTimeout(ctx, cmp.Or(r.Timeout, defaultCallTimeout))
+		defer cancel()
+	}
+
+	var stdout, stderr bytes.Buffer
+
+	cmd := exec.CommandContext(ctx, r.path(name), args...) //nolint:gosec // G204: the arguments are muster's own, no shell is involved
+	cmd.Dir = dir
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	cmd.WaitDelay = pipeDelay
+	setProcessGroup(cmd)
+
+	err := cmd.Run()
+	out := Output{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
+
+	// ErrWaitDelay means the program itself exited with status 0 and only the pipes stayed open.
+	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
+		return out, nil
+	}
+
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return out, fmt.Errorf("failed to run %s: %w", name, ctxErr)
+	}
+
+	if errors.Is(err, exec.ErrNotFound) && name == kiroCLI {
+		return out, ErrNotFound
+	}
+
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		err = newCommandError(name, args, exitErr.ExitCode(), &out)
+
+		return out, err
+	}
+
+	return out, fmt.Errorf("failed to run %s: %w", name, err)
+}
+
+// Start starts kiro-cli in a session of its own, with no input, and returns its process id. See Runner. The process is
+// waited for in the background, so that it does not stay behind as a zombie that looks alive while muster runs.
+func (r ExecRunner) Start(dir string, args, env []string, stdout, stderr *os.File) (int, error) {
+	cmd := exec.Command(r.path(kiroCLI), args...) //nolint:gosec // G204: the arguments are muster's own, no shell is involved
+	cmd.Dir = dir
+	cmd.Env = env
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	setSession(cmd)
+
+	if err := cmd.Start(); err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return 0, ErrNotFound
+		}
+
+		return 0, fmt.Errorf("failed to start %s: %w", kiroCLI, err)
+	}
+
+	go func() { _ = cmd.Wait() }()
+
+	return cmd.Process.Pid, nil
+}

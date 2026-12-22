@@ -1011,13 +1011,6 @@ func TestRun_ResumeWithAnotherAgent(t *testing.T) {
 			name: "old log", config: `{"repo":"o/repo"}`, args: []string{"--agent", "kiro"},
 			wantErr: "the run was started with agent claude, not kiro: pass --agent claude or leave the agent unset",
 		},
-		{
-			name: "recorded agent not available", config: `{"repo":"o/repo","agent":"kiro"}`,
-			wantErr: "agent kiro is not available yet: use claude", wantOut: "The run goes on with agent kiro, which it was started with.\n",
-		},
-		{
-			name: "new run with kiro", args: []string{"--agent", "kiro"}, wantErr: "agent kiro is not available yet: use claude",
-		},
 	}
 
 	for _, tt := range tests {
@@ -1056,7 +1049,6 @@ func TestStatusAndAnswer_AgentFromLog(t *testing.T) {
 		wantErr string
 	}{
 		{name: "unknown", agent: "codex", wantErr: `invalid agent "codex": must be one of claude, kiro`},
-		{name: "not available", agent: "kiro", wantErr: "agent kiro is not available yet: use claude"},
 	}
 
 	for _, tt := range tests {

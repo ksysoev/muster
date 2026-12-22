@@ -4,9 +4,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,8 +17,8 @@ type finalReport struct {
 	s   *core.State
 	// hints are the commands the report tells the user to type.
 	hints core.Hints
-	// configDir is Claude Code's configuration directory, where the notes of a worker that is not removed are.
-	configDir string
+	// jobNotes returns where the notes of a worker that is not removed are, while it has no kept notes.
+	jobNotes func(w *core.Worker) string
 }
 
 // print writes the report to w. Sections that have nothing to say are left out.
@@ -227,13 +225,13 @@ func (r *finalReport) failed() []string {
 	return lines
 }
 
-// notesAt says where the notes of w are: the place they were kept in, or the directory of its session while it exists.
+// notesAt says where the notes of w are: the place they were kept in, or the directory of its job while it exists.
 func (r *finalReport) notesAt(w *core.Worker) string {
 	if w.NotesDir != "" {
 		return w.NotesDir
 	}
 
-	return filepath.Join(r.configDir, "jobs", w.ID, "tmp", "implement-issue", strconv.Itoa(w.Issue))
+	return r.jobNotes(w)
 }
 
 // notesFailed returns the workers that were left in place because their notes could not be kept.

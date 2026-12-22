@@ -109,7 +109,7 @@ func runStatus(ctx context.Context, w io.Writer, titler runLookup, configPath st
 	}
 
 	// The commands to type are those of the agent that the run was started with.
-	hints, err := agentHints(view.state.Run.Config.Agent)
+	hints, err := agentHints(ctx, view.state.Run.Config.Agent, view.state.Run.Config.Checkout)
 	if err != nil {
 		return err
 	}

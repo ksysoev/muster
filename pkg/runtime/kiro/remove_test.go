@@ -1,0 +1,121 @@
+package kiro
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/ksysoev/muster/pkg/core"
+)
+
+func TestRuntime_RemoveWorker(t *testing.T) {
+	tests := []struct {
+		change     func(t *testing.T, tr *testRepo, worktree string)
+		want       error
+		name       string
+		wantText   string
+		wantBranch string
+	}{
+		{name: "clean", change: func(*testing.T, *testRepo, string) {}},
+		{
+			name: "branch pushed",
+			change: func(t *testing.T, _ *testRepo, worktree string) {
+				t.Helper()
+				gitIn(t, worktree, "switch", "-q", "-c", "feat/7")
+				writeFile(t, "change", worktree, "change.txt")
+				gitIn(t, worktree, "add", "change.txt")
+				gitIn(t, worktree, "commit", "-q", "-m", "change")
+				gitIn(t, worktree, "push", "-q", "origin", "feat/7")
+			},
+		},
+		{
+			name: "uncommitted changes",
+			change: func(t *testing.T, _ *testRepo, worktree string) {
+				t.Helper()
+				writeFile(t, "new", worktree, "new.txt")
+			},
+			want: ErrUncommitted, wantText: "uncommitted changes in ",
+		},
+		{
+			name: "unpushed commits",
+			change: func(t *testing.T, _ *testRepo, worktree string) {
+				t.Helper()
+				gitIn(t, worktree, "switch", "-q", "-c", "feat/7")
+
+				for _, f := range []string{"a.txt", "b.txt"} {
+					writeFile(t, f, worktree, f)
+					gitIn(t, worktree, "add", f)
+					gitIn(t, worktree, "commit", "-q", "-m", f)
+				}
+			},
+			want: ErrUnpushed, wantText: "commits that are not pushed: 2 on branch feat/7 in ", wantBranch: "feat/7",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tr := newTestRepo(t)
+			ref := tr.start(t, "done", "0")
+			tr.awaitExit(t)
+
+			worktree := tr.r.worktreePath("issue-7")
+			tt.change(t, tr, worktree)
+
+			cmd := core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"}
+
+			err := tr.r.RemoveWorker(t.Context(), cmd)
+
+			if tt.want != nil {
+				require.ErrorIs(t, err, tt.want)
+				assert.ErrorContains(t, err, tt.wantText+worktree)
+				assert.DirExists(t, worktree, "nothing is removed")
+				assert.DirExists(t, tr.r.jobDir("issue-7"), "nothing is removed")
+				assert.Equal(t, tt.wantBranch, gitIn(t, worktree, "branch", "--show-current"))
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.NoDirExists(t, worktree)
+			assert.NoDirExists(t, tr.r.jobDir("issue-7"))
+			assert.NotContains(t, gitIn(t, tr.dir, "worktree", "list"), "issue-7")
+			assert.Empty(t, gitIn(t, tr.dir, "branch", "--list", "feat/7"), "the local branch is deleted")
+
+			// Removing it again is fine.
+			require.NoError(t, tr.r.RemoveWorker(t.Context(), cmd))
+		})
+	}
+}
+
+func TestRuntime_RemoveWorker_StillRunning(t *testing.T) {
+	tr := newTestRepo(t)
+	ref := tr.start(t, "working", "30")
+
+	err := tr.r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"})
+
+	require.ErrorIs(t, err, ErrStillRunning)
+	assert.DirExists(t, tr.r.worktreePath("issue-7"))
+	assert.DirExists(t, tr.r.jobDir("issue-7"))
+}
+
+// A job directory whose job.json lacks the session id, and whose stream does not give it, is removed with the worktree.
+func TestRuntime_RemoveWorker_NoSessionID(t *testing.T) {
+	tr := newTestRepo(t)
+	ref := tr.start(t, "done", "0")
+	tr.awaitExit(t)
+
+	dir := tr.r.jobDir("issue-7")
+	j, err := readJob(dir)
+	require.NoError(t, err)
+
+	j.SessionID = ""
+	require.NoError(t, writeJob(dir, &j))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, streamFile), nil, 0o600))
+
+	require.NoError(t, tr.r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"}))
+	assert.NoDirExists(t, tr.r.worktreePath("issue-7"))
+	assert.NoDirExists(t, dir)
+}
