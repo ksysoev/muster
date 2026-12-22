@@ -1,6 +1,8 @@
 package kiro
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -97,4 +99,23 @@ func TestRuntime_RemoveWorker_StillRunning(t *testing.T) {
 	require.ErrorIs(t, err, ErrStillRunning)
 	assert.DirExists(t, tr.r.worktreePath("issue-7"))
 	assert.DirExists(t, tr.r.jobDir("issue-7"))
+}
+
+// A job directory whose job.json lacks the session id, and whose stream does not give it, is removed with the worktree.
+func TestRuntime_RemoveWorker_NoSessionID(t *testing.T) {
+	tr := newTestRepo(t)
+	ref := tr.start(t, "done", "0")
+	tr.awaitExit(t)
+
+	dir := tr.r.jobDir("issue-7")
+	j, err := readJob(dir)
+	require.NoError(t, err)
+
+	j.SessionID = ""
+	require.NoError(t, writeJob(dir, &j))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, streamFile), nil, 0o600))
+
+	require.NoError(t, tr.r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"}))
+	assert.NoDirExists(t, tr.r.worktreePath("issue-7"))
+	assert.NoDirExists(t, dir)
 }

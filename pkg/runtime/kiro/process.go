@@ -66,9 +66,10 @@ func parseProcesses(out string) processes {
 }
 
 // kiro returns the process id of the kiro-cli of the job j in the job directory dir, and false when none runs. A
-// process counts when its command is kiro-cli's and it is the process of the job, or its command names the job
-// directory, as the prompt of the worker does, or it resumes the session of the job, as the attach hint does. A
-// process that got the id of one that is gone is not taken for it.
+// process counts when its command is kiro-cli's and names the job directory, as the prompt of the worker does, or
+// resumes the session of the job, as the attach hint does. The recorded process id alone is not enough: another
+// kiro-cli, of another worker or the user, may have got the id of one that is gone. It is used alone only when the
+// processes could not be listed.
 func (p processes) kiro(dir string, j *job) (int, bool) {
 	if !p.listed {
 		return j.PID, processExists(j.PID)
@@ -82,8 +83,7 @@ func (p processes) kiro(dir string, j *job) (int, bool) {
 		}
 
 		switch {
-		case j.PID > 0 && proc.pid == j.PID,
-			strings.Contains(proc.command, inDir),
+		case strings.Contains(proc.command, inDir),
 			j.SessionID != "" && resumes(proc.command, j.SessionID):
 			return proc.pid, true
 		}

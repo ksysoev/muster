@@ -25,8 +25,16 @@ func TestProcesses_kiro(t *testing.T) {
 		wantPID int
 		want    bool
 	}{
-		{name: "the recorded pid", ps: "  41 /usr/bin/kiro-cli chat --no-interactive\n", job: job{PID: 41}, wantPID: 41, want: true},
+		{
+			name: "the recorded pid", job: job{PID: 41},
+			ps:      "  41 /usr/bin/kiro-cli chat --no-interactive Keep your notes in " + dir + "/implement-issue/7\n",
+			wantPID: 41, want: true,
+		},
 		{name: "the recorded pid reused", ps: "41 /usr/bin/vim notes.txt\n", job: job{PID: 41}},
+		{
+			name: "the recorded pid reused by another kiro-cli", job: job{PID: 41, SessionID: "sess_1"},
+			ps: "41 kiro-cli chat --resume-id sess_2\n",
+		},
 		{
 			name: "the job directory in the prompt", job: job{},
 			ps:      "52 kiro-cli chat --no-interactive /implement-issue url\\012\\012Keep your notes in " + dir + "/implement-issue/7, written\n",
