@@ -581,7 +581,7 @@ func (r *reporter) result(w *core.Worker) {
 }
 
 // cleanup prints how e went: a step of the cleanup of a finished worker, or a change of its pull request after that.
-// An open pull request is not mentioned again.
+// An open pull request is not mentioned again, nor the head of a merged one that was read.
 func (r *reporter) cleanup(e *core.Event, s *core.State) error {
 	switch e.Type {
 	case core.EventPullRequestObserved:
@@ -592,6 +592,17 @@ func (r *reporter) cleanup(e *core.Event, s *core.State) error {
 
 		w := s.Workers[p.Issue]
 		id := w.ID
+
+		switch {
+		case w.HeadRead && p.Reason != "":
+			// The head of the merged pull request was read for the removal of the worker, which goes on without it.
+			r.line("#%d: head of the merged pull request not read (%s)", p.Issue, p.Reason)
+
+			return nil
+		case w.HeadRead:
+			return nil
+		default:
+		}
 
 		switch p.State {
 		case core.PullRequestOpen:

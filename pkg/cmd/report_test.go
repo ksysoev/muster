@@ -155,13 +155,23 @@ func TestReporter_NoSession(t *testing.T) {
 
 func TestReporter_Cleanup(t *testing.T) {
 	tests := []struct {
-		name    string
-		typ     core.EventType
-		payload string
-		want    string
-		cleanup core.CleanupPhase
+		name     string
+		typ      core.EventType
+		payload  string
+		want     string
+		cleanup  core.CleanupPhase
+		headRead bool
 	}{
 		{name: "pull request open", typ: core.EventPullRequestObserved, payload: `{"issue":7,"state":"open"}`},
+		{
+			name: "merged head read", typ: core.EventPullRequestObserved, payload: `{"issue":7,"state":"merged","head":"abc"}`,
+			cleanup: core.CleanupRemove, headRead: true,
+		},
+		{
+			name: "merged head not read", typ: core.EventPullRequestObserved,
+			payload: `{"issue":7,"state":"merged","reason":"no network"}`, cleanup: core.CleanupRemove, headRead: true,
+			want: "#7: head of the merged pull request not read (no network)\n",
+		},
 		{
 			name: "pull request merged", typ: core.EventPullRequestObserved, payload: `{"issue":7,"state":"merged"}`,
 			want: "#7: pull request is merged, worker aaaa0007 left in place\n", cleanup: core.CleanupSkipped,
@@ -218,7 +228,7 @@ func TestReporter_Cleanup(t *testing.T) {
 			r := reporter{w: &out, hints: claude.Hints{}}
 			r.event(core.Event{Type: tt.typ, Payload: json.RawMessage(tt.payload)},
 				&core.State{Workers: map[int]core.Worker{
-					7: {Issue: 7, ID: "aaaa0007", Cleanup: tt.cleanup},
+					7: {Issue: 7, ID: "aaaa0007", Cleanup: tt.cleanup, HeadRead: tt.headRead},
 				}})
 
 			assert.Equal(t, tt.want, out.String())

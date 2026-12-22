@@ -231,6 +231,10 @@ type Worker struct {
 	Fix Fix `json:"fix,omitzero"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`
+	// HeadRead is true once the head of the merged pull request was read for the removal of the worker in this process.
+	// The head may still be unknown when the read failed. It is false again when the run is resumed, so that a resumed
+	// run reads it again.
+	HeadRead bool `json:"head_read,omitempty"`
 }
 
 // Active reports whether the worker takes up a slot: it is being started or has not reached its end.
@@ -251,6 +255,12 @@ func (w *Worker) WaitsForMerge() bool {
 	}
 
 	return w.PullRequest == "" || w.PullRequest == PullRequestOpen || w.PullRequest == PullRequestUnknown
+}
+
+// needsMergedHead reports whether the worker is to be removed now and the head of its merged pull request is to be read
+// first: the head is not known, and it was not read in this process yet.
+func (w *Worker) needsMergedHead() bool {
+	return w.Cleanup == CleanupRemove && w.PullRequest == PullRequestMerged && w.MergedHead == "" && !w.HeadRead
 }
 
 // Changed reports whether o tells something new about the worker, so that it is worth an event. Another question, or

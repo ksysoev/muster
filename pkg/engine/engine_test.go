@@ -881,6 +881,90 @@ func TestEngine_Run_InterruptedCleanup(t *testing.T) {
 	}
 }
 
+// A worker whose pull request was merged after its removal failed is removed with the head of the pull request, which
+// is read for it as the run knows none. A head that cannot be read is read again by the next run.
+func TestEngine_Run_MergedHead(t *testing.T) {
+	broken := errors.New("broken")
+
+	// removesAt expects the worker of issue 7 to be removed once with the merged head head.
+	removesAt := func(f *fixture, head string, err error) {
+		f.runtime.EXPECT().RemoveWorker(mock.Anything, core.RemoveWorker{Issue: 7, ID: testID, Worktree: "issue-7", MergedHead: head}).
+			Return(err).Once()
+	}
+
+	// readsHead expects one read of the head of the merged pull request.
+	readsHead := func(f *fixture, head string, err error) {
+		f.forge.EXPECT().ReadGate(mock.Anything, "o/r", "https://x/1").
+			Return(core.GateObserved{State: core.PullRequestMerged, Head: head}, err).Once()
+	}
+
+	// observedHead returns the head and the reason of the last pull_request_observed event.
+	observedHead := func(t *testing.T, f *fixture) (head, reason string) {
+		t.Helper()
+
+		var p core.PullRequestObserved
+
+		for _, e := range f.events {
+			if e.Type == core.EventPullRequestObserved {
+				p = core.PullRequestObserved{}
+				require.NoError(t, json.Unmarshal(e.Payload, &p))
+			}
+		}
+
+		assert.Equal(t, core.PullRequestMerged, p.State)
+
+		return p.Head, p.Reason
+	}
+
+	s := store.NewMemory(fixedClock{})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	// The removal fails while the pull request is open.
+	f := newFixture(t, s)
+	f.backlog(7)
+	f.starts(7, core.WorkerRef{ID: testID}, nil)
+	f.observes(7, nil, finished(7, core.ResultPROpen))
+	f.pullRequest(core.PullRequestOpen, nil)
+	f.keepsNotes(7, nil)
+	f.removes(7, broken)
+	f.interrupts(cancel)
+
+	require.NoError(t, f.run(ctx))
+	assert.Equal(t, core.CleanupFailed, f.replayed(t).Workers[7].Cleanup)
+
+	// The next run sees it merged, and its head cannot be read: the worker is removed without it, which fails.
+	f = newFixture(t, s)
+	f.pullRequest(core.PullRequestMerged, nil)
+	f.keepsNotes(7, nil)
+	readsHead(f, "", broken)
+	removesAt(f, "", broken)
+	f.backlog()
+
+	require.NoError(t, f.run(t.Context()))
+	assert.Equal(t, core.CleanupFailed, f.replayed(t).Workers[7].Cleanup)
+
+	head, reason := observedHead(t, f)
+	assert.Empty(t, head)
+	assert.Equal(t, "broken", reason)
+
+	// The run after it reads the head again and removes the worker with it.
+	f = newFixture(t, s)
+	f.keepsNotes(7, nil)
+	readsHead(f, "abc", nil)
+	removesAt(f, "abc", nil)
+	f.backlog()
+
+	require.NoError(t, f.run(t.Context()))
+	assert.Equal(t, core.CleanupDone, f.replayed(t).Workers[7].Cleanup)
+	assert.Equal(t, "abc", f.replayed(t).Workers[7].MergedHead)
+
+	head, reason = observedHead(t, f)
+	assert.Equal(t, "abc", head)
+	assert.Empty(t, reason)
+}
+
 // OnBatch is told of every look that recorded events, with the state after them, and not of one that recorded none.
 func TestEngine_Run_Batches(t *testing.T) {
 	f := newFixture(t, store.NewMemory(&tickingClock{}))

@@ -1,7 +1,9 @@
 package core
 
 import (
+	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -285,4 +287,147 @@ func TestReduce_CleanupOfSeveral(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, cmds, 1)
 	assert.Equal(t, "keep_notes/2", cmds[0].ID)
+}
+
+// cleanup applies an event like do and returns the cleanup steps that follow, each as its id and payload.
+func (s *story) cleanup(at time.Duration, typ EventType, payload any) []string {
+	s.t.Helper()
+
+	raw, err := json.Marshal(payload)
+	require.NoError(s.t, err)
+
+	next, cmds, err := Reduce(s.state, Event{Type: typ, Time: startTime.Add(at), Payload: raw})
+	require.NoError(s.t, err)
+
+	s.state = next
+
+	var steps []string
+
+	for _, cmd := range cmds {
+		switch cmd.Type {
+		case CommandCheckPullRequest, CommandKeepNotes, CommandRemoveWorker:
+			steps = append(steps, cmd.ID+" "+string(cmd.Payload))
+		default:
+		}
+	}
+
+	return steps
+}
+
+// A worker whose pull request was merged while it was still to be removed has the head of its pull request read before
+// it is removed, whether the merge was learned in a run without merging or by the check of a resumed run.
+func TestReduce_CleanupReadsMergedHead(t *testing.T) {
+	const (
+		check    = `check_pull_request/1 {"repo":"o/r","url":"https://x/1","issue":1}`
+		readHead = `check_pull_request/1 {"repo":"o/r","url":"https://x/1","issue":1,"merged":true}`
+		keep     = `keep_notes/1 {"requested_at":"2026-12-17T10:00:00Z","id":"aaaa0001","issue":1}`
+		removeAt = `remove_worker/1 {"id":"aaaa0001","worktree":"issue-1","merged_head":"abc","issue":1}`
+		remove   = `remove_worker/1 {"id":"aaaa0001","worktree":"issue-1","issue":1}`
+	)
+
+	resumed := RunResumed{Config: RunConfig{Repo: "o/r", NoMerge: true}}
+
+	tests := []struct {
+		name  string
+		phase CleanupPhase
+		pr    PullRequestState
+	}{
+		{name: "removal refused while the pull request was open", phase: CleanupFailed, pr: PullRequestOpen},
+		{name: "cut short before the removal", phase: CleanupRemove, pr: PullRequestOpen},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := cleaningState(tt.phase)
+			w := in.Workers[1]
+			w.PullRequest = tt.pr
+			in.Workers[1] = w
+
+			s := &story{t: t, state: in}
+
+			assert.Equal(t, []string{check}, s.cleanup(0, EventRunResumed, resumed))
+			assert.Equal(t, []string{keep}, s.cleanup(time.Minute, EventPullRequestObserved,
+				PullRequestObserved{Issue: 1, URL: "https://x/1", State: PullRequestMerged}))
+			assert.Equal(t, []string{readHead}, s.cleanup(time.Minute, EventNotesKept,
+				NotesKept{Issue: 1, ID: "aaaa0001", Outcome: NotesNone}))
+			assert.Equal(t, []string{removeAt}, s.cleanup(2*time.Minute, EventPullRequestObserved,
+				PullRequestObserved{Issue: 1, URL: "https://x/1", State: PullRequestMerged, Head: "abc"}))
+			assert.Equal(t, "abc", s.state.Workers[1].MergedHead)
+			assert.Empty(t, s.cleanup(2*time.Minute, EventWorkerRemoved, WorkerRemoved{Issue: 1, ID: "aaaa0001"}))
+			assert.Equal(t, CleanupDone, s.state.Workers[1].Cleanup)
+		})
+	}
+
+	// A head that could not be read is not read again in the same run: the worker is removed without it, which the
+	// runtime may refuse. A resumed run reads it again.
+	t.Run("head could not be read", func(t *testing.T) {
+		in := cleaningState(CleanupRemove)
+		w := in.Workers[1]
+		w.PullRequest = PullRequestMerged
+		in.Workers[1] = w
+
+		s := &story{t: t, state: in}
+
+		assert.Equal(t, []string{keep}, s.cleanup(0, EventRunResumed, resumed))
+		assert.Equal(t, []string{readHead}, s.cleanup(0, EventNotesKept,
+			NotesKept{Issue: 1, ID: "aaaa0001", Outcome: NotesNone}))
+		assert.Equal(t, []string{remove}, s.cleanup(time.Minute, EventPullRequestObserved,
+			PullRequestObserved{Issue: 1, URL: "https://x/1", State: PullRequestMerged, Reason: "rate limited"}))
+		assert.True(t, s.state.Workers[1].HeadRead)
+		assert.Empty(t, s.cleanup(time.Minute, EventWorkerRemoveFailed,
+			WorkerRemoveFailed{Issue: 1, ID: "aaaa0001", Reason: "commits that are not pushed"}))
+		assert.Equal(t, CleanupFailed, s.state.Workers[1].Cleanup)
+
+		assert.Equal(t, []string{keep}, s.cleanup(2*time.Minute, EventRunResumed, resumed))
+		assert.False(t, s.state.Workers[1].HeadRead, "a resumed run reads the head again")
+		assert.Equal(t, []string{readHead}, s.cleanup(2*time.Minute, EventNotesKept,
+			NotesKept{Issue: 1, ID: "aaaa0001", Outcome: NotesNone}))
+		assert.Equal(t, []string{removeAt}, s.cleanup(3*time.Minute, EventPullRequestObserved,
+			PullRequestObserved{Issue: 1, URL: "https://x/1", State: PullRequestMerged, Head: "abc"}))
+	})
+}
+
+// The head of a merged pull request is read only when its worker is to be removed and the head is not known.
+func TestReduce_CleanupMergedHeadNotRead(t *testing.T) {
+	tests := []struct {
+		name string
+		head string
+		want string
+		pr   PullRequestState
+	}{
+		{
+			name: "head known", pr: PullRequestMerged, head: "abc",
+			want: `remove_worker/1 {"id":"aaaa0001","worktree":"issue-1","merged_head":"abc","issue":1}`,
+		},
+		{name: "pull request open", pr: PullRequestOpen, want: `remove_worker/1 {"id":"aaaa0001","worktree":"issue-1","issue":1}`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := cleaningState(CleanupKeepNotes)
+			w := in.Workers[1]
+			w.PullRequest, w.MergedHead = tt.pr, tt.head
+			in.Workers[1] = w
+
+			s := &story{t: t, state: in}
+
+			assert.Equal(t, []string{tt.want}, s.cleanup(0, EventNotesKept, NotesKept{Issue: 1, ID: "aaaa0001", Outcome: NotesNone}))
+		})
+	}
+}
+
+// Only a merged pull request has a head to read for the removal of its worker.
+func TestReduce_MergedHeadInvalid(t *testing.T) {
+	in := cleaningState(CleanupRemove)
+	w := in.Workers[1]
+	w.PullRequest = PullRequestMerged
+	in.Workers[1] = w
+
+	for _, state := range []string{"open", "unknown", "closed"} {
+		t.Run(state, func(t *testing.T) {
+			_, _, err := Reduce(in, event(9, EventPullRequestObserved, finishTime, `{"issue":1,"state":"`+state+`"}`))
+			require.ErrorIs(t, err, ErrInvalidEvent)
+			assert.ErrorContains(t, err, `the pull request of issue #1 was merged, not "`+state+`"`)
+		})
+	}
 }

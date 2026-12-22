@@ -101,12 +101,13 @@
     {
       "commands": [
         {
-          "id": "remove_worker/7",
-          "type": "remove_worker",
+          "id": "check_pull_request/7",
+          "type": "check_pull_request",
           "payload": {
-            "id": "aaaa0007",
-            "worktree": "issue-7",
-            "issue": 7
+            "repo": "ksysoev/muster",
+            "url": "https://github.com/ksysoev/muster/pull/40",
+            "issue": 7,
+            "merged": true
           }
         }
       ],

@@ -103,7 +103,8 @@ func (m *merger) MergePullRequest(_ context.Context, cmd core.MergePullRequest) 
 
 	m.done(cmd.Issue)
 
-	return core.MergeFinished{State: core.MergeDone, Method: "squash"}, nil
+	// GitHub tells the head it merged, so that the worker is removed without reading it again.
+	return core.MergeFinished{State: core.MergeDone, Method: "squash", Head: cmd.Head}, nil
 }
 
 func (m *merger) DeleteBranch(_ context.Context, cmd core.DeleteBranch) error {

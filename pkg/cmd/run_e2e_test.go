@@ -101,8 +101,8 @@ esac
 // time, every pull request is merged and its issue closed. Its files are in %GITHUB%.
 //
 // The checks of a pull request passed, or are what the file checks-4<n> says. A merge is written to merges and is done
-// at once, unless the file queue is there: then it takes two looks at the merge gate. The head of 4<n> is abc4<n>, its
-// branch feat/4<n>, whose deletion is written to deleted.
+// at once, unless the file queue is there: then it takes two looks at the merge gate. The head of 4<n> is abc4<n>, or
+// what the file head-4<n> says to the merge gate, its branch feat/4<n>, whose deletion is written to deleted.
 const fakeGHScript = `cd '%GITHUB%' || exit 1
 case "$1 $2" in
 "auth status") exit 0 ;;
@@ -117,9 +117,10 @@ case "$1 $2" in
     fi
     if [ -f "pr-$n" ]; then state="$(cat "pr-$n")"; fi
     if [ -f "checks-$n" ]; then conclusion="$(cat "checks-$n")"; fi
+    head="abc$n"; if [ -f "head-$n" ]; then head="$(cat "head-$n")"; fi
     echo '{"data":{"repository":{"pullRequest":{"viewerDidAuthor":true,"url":"https://github.com/o/repo/pull/'"$n"'","state":"'"$state"'",
-      "mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"abc'"$n"'","baseRefName":"main","isInMergeQueue":'"$queued"',
-      "commits":{"nodes":[{"commit":{"oid":"abc'"$n"'","statusCheckRollup":{"contexts":{"nodes":[
+      "mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"'"$head"'","baseRefName":"main","isInMergeQueue":'"$queued"',
+      "commits":{"nodes":[{"commit":{"oid":"'"$head"'","statusCheckRollup":{"contexts":{"nodes":[
       {"name":"tests","status":"COMPLETED","conclusion":"'"$conclusion"'"}]}}}}]}}}}}'
     exit ;;
   esac

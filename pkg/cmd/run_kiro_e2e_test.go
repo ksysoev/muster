@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -269,6 +270,101 @@ func TestRun_KiroEndToEnd(t *testing.T) {
 	require.NoError(t, w.muster(t.Context(), &third))
 	assert.True(t, strings.HasSuffix(third.messages(), "Run finished: done\n"), third.messages())
 	assert.NotContains(t, w.kiroCalls(t)[6:], "chat")
+}
+
+// A run without merging whose Kiro worker has a commit that is on no remote, as when its branch was pushed, deleted and
+// pruned: the worker is not removed while its pull request is open, and the command to remove it by hand is shown.
+// Once the pull request is squash-merged at that commit, muster reads its head and removes the worker with its branch.
+func TestRun_KiroMergedAndPruned(t *testing.T) {
+	w := newWorld(t)
+	kiroWorld(t, w)
+	w.write(t, "", w.bin, "hold")
+	w.write(t, "", w.bin, "release-8")
+
+	t.Cleanup(func() {
+		_ = os.WriteFile(filepath.Join(w.bin, "release-7"), nil, 0o600)
+
+		time.Sleep(200 * time.Millisecond)
+	})
+
+	gitDir := w.gitDir(t)
+	worktree := filepath.Join(w.repo, ".muster", "worktrees", "issue-7")
+	jobDir := filepath.Join(gitDir, "muster", "kiro", "issue-7")
+	sid := "sess_aaaa0007-0000-4000-8000-000000000007"
+
+	// commit makes the worker's commit on feat/40 while it works, and lets it finish. GitHub merged the pull request at
+	// that commit.
+	committed := make(chan error, 1)
+	commit := func() {
+		defer func() { _ = os.WriteFile(filepath.Join(w.bin, "release-7"), nil, 0o600) }()
+
+		git := func(args ...string) (string, error) {
+			out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", worktree}, args...)...).Output() //nolint:gosec // G204: the test's own git commands
+
+			return strings.TrimSpace(string(out)), err
+		}
+
+		if _, err := git("switch", "-q", "-c", "feat/40"); err != nil {
+			committed <- err
+
+			return
+		}
+
+		if _, err := git("-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+			"commit", "-q", "--allow-empty", "-m", "change"); err != nil {
+			committed <- err
+
+			return
+		}
+
+		head, err := git("rev-parse", "HEAD")
+		if err == nil {
+			err = os.WriteFile(filepath.Join(w.github, "head-40"), []byte(head), 0o600)
+		}
+
+		committed <- err
+	}
+
+	var out output
+
+	out.when(t, commit, "#7 working\n")
+	out.when(t, func() { _ = os.WriteFile(filepath.Join(w.github, "merge-in"), []byte("0"), 0o600) },
+		"#7: worker "+sid+" not removed (", "#8: worker sess_aaaa0008-0000-4000-8000-000000000008 removed\n")
+	require.NoError(t, w.muster(t.Context(), &out, "--agent", "kiro"))
+	require.NoError(t, <-committed)
+
+	// Kiro names the worktree by its real path.
+	repo, err := filepath.EvalSymlinks(w.repo)
+	require.NoError(t, err)
+
+	shown := filepath.Join(repo, ".muster", "worktrees", "issue-7")
+	assert.Contains(t, out.messages(), "#7: worker "+sid+" not removed (commits that are not pushed: 1 on branch feat/40 in "+
+		shown+": push them, or remove the worktree yourself: git -C "+repo+" worktree remove "+shown+" && rm -r "+jobDir+")\n")
+	assert.Contains(t, out.messages(), "#7: pull request is merged\n")
+	assert.Contains(t, out.messages(), "#7: worker "+sid+" removed\n")
+	assert.True(t, strings.HasSuffix(out.messages(), "Run finished: done\n"), out.messages())
+	assert.NoFileExists(t, filepath.Join(w.github, "merges"), "the user merges")
+
+	assert.NoDirExists(t, worktree)
+	assert.NoDirExists(t, jobDir)
+	branches, err := exec.CommandContext(t.Context(), "git", "-C", w.repo, "branch", "--list", "feat/40").Output() //nolint:gosec // G204: the test's own git command
+	require.NoError(t, err)
+	assert.Empty(t, string(branches), "the branch is deleted")
+
+	// The head that was read is in the log.
+	events, err := store.Load(filepath.Join(store.RunDir(w.home, "o/repo", ""), store.LogFile))
+	require.NoError(t, err)
+
+	var heads []string
+
+	for _, e := range events {
+		var p core.PullRequestObserved
+		if e.Type == core.EventPullRequestObserved && json.Unmarshal(e.Payload, &p) == nil && p.Head != "" {
+			heads = append(heads, strconv.Itoa(p.Issue)+" "+p.Head)
+		}
+	}
+
+	assert.Equal(t, []string{"7 " + w.file(t, "head-40")}, heads)
 }
 
 // recordedTrust returns the kiro_trust_tools that each run_started and run_resumed event of the run of o/repo
