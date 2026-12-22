@@ -594,6 +594,14 @@ func TestReporter_Provider(t *testing.T) {
 				reset.Local().Format(time.TimeOnly) + "\n",
 		},
 		{
+			name: "the agent's sessions are named by the runtime",
+			events: []core.Event{
+				{Type: core.EventProviderDegraded, Payload: json.RawMessage(`{"provider":"agent","call":"agent sessions","error":"no login"}`)},
+				{Type: core.EventProviderRecovered, Payload: json.RawMessage(`{"provider":"agent","call":"agent sessions"}`)},
+			},
+			want: "claude agents failed: no login; retrying\nclaude agents works again\n",
+		},
+		{
 			name: "the events of older versions say nothing",
 			events: []core.Event{
 				{Type: core.EventWorkersUnreadable, Payload: json.RawMessage(`{"reason":"no login"}`)},
