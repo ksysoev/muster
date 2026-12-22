@@ -1,6 +1,7 @@
 package kiro
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -150,6 +151,38 @@ func TestRuntime_PrepareFix_Busy(t *testing.T) {
 	require.ErrorIs(t, err, ErrBusy)
 	require.NotErrorIs(t, err, core.ErrWorkerGone, "the worker may get a fix later")
 	assertNotesUntouched(t, tr)
+}
+
+func TestRuntime_PrepareFix_Unsure(t *testing.T) {
+	t.Run("the processes cannot be listed", func(t *testing.T) {
+		tr := newTestRepo(t)
+		tr.r.endWait = 200 * time.Millisecond
+		tr.finishedWorker(t)
+		t.Setenv("PATH", t.TempDir())
+
+		path, err := tr.r.PrepareFix(t.Context(), prepareCmd())
+
+		assert.Empty(t, path)
+		require.ErrorIs(t, err, core.ErrNotSent)
+		require.ErrorIs(t, err, ErrBusy)
+		assert.ErrorContains(t, err, "cannot list the processes")
+		assertNotesUntouched(t, tr)
+	})
+
+	t.Run("canceled", func(t *testing.T) {
+		tr := newTestRepo(t)
+		tr.finishedWorker(t)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		path, err := tr.r.PrepareFix(ctx, prepareCmd())
+
+		assert.Empty(t, path)
+		require.ErrorIs(t, err, core.ErrNotSent)
+		require.ErrorIs(t, err, context.Canceled)
+		assertNotesUntouched(t, tr)
+	})
 }
 
 // assertNotesUntouched checks that the notes of the worker for issue 7 have its result and nothing else.

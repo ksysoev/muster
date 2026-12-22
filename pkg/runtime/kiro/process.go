@@ -2,6 +2,8 @@ package kiro
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -101,6 +103,27 @@ func resumes(command, id string) bool {
 // process id.
 func (r *Runtime) kiroRuns(ctx context.Context, dir string, j *job) (int, bool) {
 	return r.processes(ctx).kiro(dir, j)
+}
+
+// errNotListed is wrapped by the error of kiroRunsSure when the processes could not be listed.
+var errNotListed = errors.New("cannot list the processes to tell whether a kiro-cli runs for the worker")
+
+// kiroRunsSure is kiroRuns for a caller that must not guess: before a message is sent, a kiro-cli that runs for the
+// worker may be a session the user resumed, which the recorded process id never names. It returns an error wrapping
+// errNotListed when the processes could not be listed, or ctx.Err() when ctx was canceled meanwhile.
+func (r *Runtime) kiroRunsSure(ctx context.Context, dir string, j *job) (pid int, running bool, err error) {
+	procs := r.processes(ctx)
+	if !procs.listed {
+		if err := ctx.Err(); err != nil {
+			return 0, false, err
+		}
+
+		return 0, false, fmt.Errorf("%w: session %s", errNotListed, j.SessionID)
+	}
+
+	pid, running = procs.kiro(dir, j)
+
+	return pid, running, nil
 }
 
 // running reports whether the kiro-cli of the job j in the job directory dir runs, see processes.kiro.

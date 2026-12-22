@@ -60,15 +60,21 @@ func (r *Runtime) PrepareFix(ctx context.Context, cmd core.PrepareFix) (string, 
 }
 
 // awaitIdle waits until no kiro-cli runs for the job j in the job directory dir, see processes.kiro, for up to endWait.
-// It returns an error wrapping ErrBusy when one still runs then, and ctx.Err() when ctx is canceled first.
+// It returns an error wrapping ErrBusy when one still runs then, also when the processes cannot be listed until then,
+// and ctx.Err() when ctx is canceled first.
 func (r *Runtime) awaitIdle(ctx context.Context, dir string, j *job) error {
 	for until := r.now().Add(r.endWait); ; {
-		pid, running := r.kiroRuns(ctx, dir, j)
-		if !running {
-			return nil
-		}
+		pid, running, err := r.kiroRunsSure(ctx, dir, j)
 
-		if !r.now().Before(until) {
+		switch {
+		case err != nil && ctx.Err() != nil:
+			return ctx.Err()
+		case err == nil && !running:
+			return nil
+		case !r.now().Before(until) && err != nil:
+			// Processes that cannot be listed may hide one that resumes the session: it counts as running.
+			return fmt.Errorf("%w: %w", ErrBusy, err)
+		case !r.now().Before(until):
 			return fmt.Errorf("%w: kiro-cli (pid %d) still runs for session %s after %s", ErrBusy, pid, j.SessionID, r.endWait)
 		}
 

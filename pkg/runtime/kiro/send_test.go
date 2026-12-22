@@ -233,6 +233,17 @@ func TestRuntime_SendMessage_NotSent(t *testing.T) {
 			stderr: "error: something broke",
 			want:   "kiro-cli exited before it took the message: error: something broke",
 		},
+		{
+			name: "it fails after it loaded the session",
+			stream: func(t *testing.T) string {
+				t.Helper()
+
+				return streamFor(t, `{"type":"runStarted","data":{}}`,
+					`{"type":"sandboxStatus","data":{"sessionId":"`+questionID+`","status":"disabled"}}`,
+					`{"type":"runError","data":{"sessionId":"`+questionID+`","stage":"prompt","message":"throttled"}}`)
+			},
+			want: "kiro-cli exited before it took the message: throttled",
+		},
 	}
 
 	for _, tt := range tests {
@@ -342,6 +353,16 @@ func TestRuntime_SendMessage_Busy(t *testing.T) {
 				pid, err := tr.r.runner.Start(tr.r.worktreePath("issue-7"), []string{"chat", "--resume-id", questionID}, env, devNull, devNull)
 				require.NoError(t, err)
 				killAtEnd(t, pid)
+			},
+		},
+		{
+			// A session the user resumed would be missed: the recorded process id is never its.
+			name: "the processes cannot be listed",
+			run: func(t *testing.T, tr *testRepo) {
+				t.Helper()
+
+				tr.askingWorker(t)
+				t.Setenv("PATH", t.TempDir())
 			},
 		},
 	}

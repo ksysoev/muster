@@ -106,7 +106,12 @@ func (r *Runtime) turnOver(ctx context.Context, id, worktree string, busy error)
 		return "", job{}, fmt.Errorf("no job of session %s", id)
 	}
 
-	if pid, ok := r.kiroRuns(ctx, dir, &j); ok {
+	pid, ok, err := r.kiroRunsSure(ctx, dir, &j)
+
+	switch {
+	case err != nil:
+		return "", job{}, fmt.Errorf("%w: %w", busy, err)
+	case ok:
 		return "", job{}, fmt.Errorf("%w: kiro-cli (pid %d) runs for session %s", busy, pid, id)
 	}
 
@@ -212,7 +217,7 @@ type streamState struct {
 
 // awaitTaken waits, for up to acceptWait, until the resumed run of the job j in the job directory dir has taken its
 // message, as its stream says after the size of before. It returns nil then. When the run exited without naming a
-// session, nothing was sent: the stream is put back as before and the error wraps core.ErrNotSent. Any other error, of
+// session, or with an error before it took the message, nothing was sent: the stream is put back as before and the error wraps core.ErrNotSent. Any other error, of
 // a run that exited after it loaded the session, that did not take the message in time or of a ctx canceled meanwhile,
 // means the message may have arrived.
 func (r *Runtime) awaitTaken(ctx context.Context, dir string, j *job, before *streamState) error {
@@ -230,7 +235,8 @@ func (r *Runtime) awaitTaken(ctx context.Context, dir string, j *job, before *st
 		switch {
 		case res.taken:
 			return nil
-		case !running && !res.sessions:
+		case !running && (!res.sessions || res.runError != ""):
+			// A run that failed before the message got its id did not take it, also after it loaded the session.
 			why := cmp.Or(res.runError, lastLine(filepath.Join(dir, stderrFile)))
 			err := fmt.Errorf("%w: kiro-cli exited before it took the message: %s", core.ErrNotSent, orNothing(why))
 
