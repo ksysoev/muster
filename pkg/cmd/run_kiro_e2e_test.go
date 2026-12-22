@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -423,8 +424,11 @@ func TestRun_KiroTrustToolsOnResume(t *testing.T) {
 
 			assert.Equal(t, tt.wantFlags, w.kiroTrust(t), "the worker of issue 7, then that of issue 8")
 			assert.Equal(t, tt.wantRecorded, w.recordedTrust(t), "run_started, then run_resumed")
-			assert.Contains(t, second.messages(), "The run goes on with agent kiro, which it was started with.\n"+tt.wantChange+"repo: o/repo\n")
+			// The agent line, the configuration and then, once the checks passed and right before the run goes on, the change.
+			assert.Contains(t, second.messages(), "The run goes on with agent kiro, which it was started with.\nrepo: o/repo\n")
 			assert.Contains(t, second.messages(), tt.wantOut)
+			assert.Regexp(t, `(?s)\nagent: kiro\nkiro_trust_tools: [^\n]*\n(?:[a-z_]+: [^\n]*\n)*`+regexp.QuoteMeta(tt.wantChange)+`Resuming the run started at `,
+				second.messages())
 
 			if tt.wantChange == "" {
 				assert.NotContains(t, second.messages(), "kiro_trust_tools changes")
@@ -435,6 +439,58 @@ func TestRun_KiroTrustToolsOnResume(t *testing.T) {
 			assert.Contains(t, status, strings.TrimPrefix(tt.wantOut, "agent: kiro\n"))
 		})
 	}
+}
+
+// A resume that gives other tools and fails its startup checks changes nothing: it does not say that the tools
+// change, records no run_resumed and starts no worker. The next resume that gives none goes on with the recorded tools.
+func TestRun_KiroTrustToolsNotChangedWhenChecksFail(t *testing.T) {
+	w := newWorld(t)
+	kiroWorld(t, w)
+	w.write(t, "", w.bin, "hold")
+
+	// A worker still held when the test fails is let go, so that it ends before its files are removed.
+	t.Cleanup(func() {
+		_ = os.WriteFile(filepath.Join(w.bin, "release-7"), nil, 0o600)
+		_ = os.WriteFile(filepath.Join(w.bin, "release-8"), nil, 0o600)
+
+		time.Sleep(200 * time.Millisecond)
+	})
+
+	// First run: issue 7 is started, then Ctrl-C comes while its worker works.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	var first output
+
+	first.when(t, cancel, "#7 working\n")
+	require.NoError(t, w.muster(ctx, &first, "--agent", "kiro", "--kiro-trust-tools", "fs_read"))
+	require.ErrorIs(t, ctx.Err(), context.Canceled, "the worker was never seen working")
+
+	// Second run: other tools are given, and kiro-cli is logged out.
+	w.write(t, "", w.bin, "logged-out")
+
+	var second output
+
+	err := w.muster(t.Context(), &second, "--no-merge=false", "--kiro-trust-tools", "fs_read,fs_write")
+
+	require.ErrorContains(t, err, "startup checks failed, nothing was started:\n")
+	assert.Contains(t, second.String(), "agent: kiro\nkiro_trust_tools: fs_read,fs_write\n", "the configuration it would go on with")
+	assert.NotContains(t, second.String(), "kiro_trust_tools changes")
+	assert.Equal(t, []string{`["fs_read"]`}, w.recordedTrust(t), "run_started only")
+	assert.Equal(t, []string{"--trust-tools=fs_read"}, w.kiroTrust(t), "the worker of issue 7 only")
+
+	// Third run: logged in again and given no tools, it goes on with the recorded ones.
+	require.NoError(t, os.Remove(filepath.Join(w.bin, "logged-out")))
+	w.write(t, "", w.bin, "release-7")
+	w.write(t, "", w.bin, "release-8")
+
+	var third output
+
+	require.NoError(t, w.muster(t.Context(), &third, "--no-merge=false"))
+	assert.True(t, strings.HasSuffix(third.messages(), "Run finished: done\n"), third.messages())
+	assert.NotContains(t, third.messages(), "kiro_trust_tools changes")
+	assert.Equal(t, []string{`["fs_read"]`, `["fs_read"]`}, w.recordedTrust(t), "run_started, then run_resumed")
+	assert.Equal(t, []string{"--trust-tools=fs_read", "--trust-tools=fs_read"}, w.kiroTrust(t))
 }
 
 // A Kiro run whose log was written before the tools were recorded trusts them all when it is resumed, and says so.

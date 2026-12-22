@@ -224,15 +224,13 @@ func TestResumedTrust(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var out bytes.Buffer
-
 			cfg := &runConfig{Agent: tt.agent, KiroTrustTools: tt.tools, KiroTrustToolsSet: tt.set}
 			run := &core.Run{Started: tt.started, Config: core.RunConfig{Agent: tt.agent, KiroTrustTools: tt.recorded}}
 
-			got := resumedTrust(&out, cfg, run)
+			got, change := resumedTrust(cfg, run)
 
 			assert.Equal(t, tt.want, got)
-			assert.Equal(t, tt.wantOut, out.String())
+			assert.Equal(t, tt.wantOut, change)
 		})
 	}
 }

@@ -151,7 +151,7 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 			"--kiro-trust-tools (a list in the config file, else separated by commas; set to nothing, it trusts none),\n" +
 			"and a tool that is not trusted is denied. The run's log records the setting: a resumed run keeps it, and\n" +
 			"one given on resume replaces it, which the run says. The value all, alone, trusts every tool: it is how\n" +
-			"a resumed run goes back to all tools, so a tool named all cannot be listed on its own. \"muster status\"\n" +
+			"a resumed run goes back to all tools, and a tool named all is listed on its own as \"all,\". \"muster status\"\n" +
 			"shows the setting. Answers and fixes are sent by resuming the worker's session for another turn\n" +
 			"(kiro-cli chat --resume-id <id>), trusting the tools of this run's settings (muster answer: those the\n" +
 			"worker was started with).\n\n" +
@@ -309,8 +309,11 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 		return err
 	}
 
-	// It keeps the tools its Kiro workers may use too, unless others are given now.
-	cfg.KiroTrustTools = resumedTrust(cmd.OutOrStdout(), cfg, &state.Run)
+	// It keeps the tools its Kiro workers may use too, unless others are given now. That they change is said below,
+	// once the checks have passed: until then nothing changes.
+	var trustChange string
+
+	cfg.KiroTrustTools, trustChange = resumedTrust(cfg, &state.Run)
 
 	// The configuration is printed once the log has had its say, so that it shows what the run goes on with.
 	printRunConfig(cmd.OutOrStdout(), cfg)
@@ -338,6 +341,8 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "The run moved from %s, which is gone or no longer a clone of %s, to %s.\n",
 			cleanText(movedFrom), cfg.Repo, dir)
 	}
+
+	_, _ = fmt.Fprint(cmd.OutOrStdout(), trustChange)
 
 	hints := agent.hints
 	report := &reporter{w: cmd.OutOrStdout(), notifier: notify, hints: hints, jobNotes: agent.jobNotes}
@@ -592,16 +597,31 @@ func listSetting(raw any) []string {
 	return list
 }
 
-// trustSetting returns the tools that the kiro_trust_tools setting names, read as listSetting reads a list: nil to
-// trust them all, when the setting is the single item "all", and else the list, empty to trust none. "all" is told
-// by its exact spelling, as a tool's name is, and it is one tool among the others in a longer list.
+// trustSetting returns the tools that the kiro_trust_tools setting names: nil to trust them all, when the setting is
+// "all" alone, and else the list as listSetting reads it, empty to trust none.
 func trustSetting(raw any) []string {
-	tools := listSetting(raw)
-	if len(tools) == 1 && tools[0] == trustAllTools {
+	if isTrustAll(raw) {
 		return nil
 	}
 
-	return tools
+	return listSetting(raw)
+}
+
+// isTrustAll reports whether raw, the kiro_trust_tools setting as it was given, is "all" alone: a string that is
+// "all" once the spaces around it are trimmed, or a list of exactly one item that is. "all" is told by its exact
+// spelling, as a tool's name is. The value is looked at before blank items are dropped, so "all," and a list of
+// "all" and an empty item are lists, in which "all" is a tool's name like the others.
+func isTrustAll(raw any) bool {
+	switch value := raw.(type) {
+	case nil:
+		return false
+	case []any:
+		return len(value) == 1 && strings.TrimSpace(fmt.Sprint(value[0])) == trustAllTools
+	case []string:
+		return len(value) == 1 && strings.TrimSpace(value[0]) == trustAllTools
+	default:
+		return strings.TrimSpace(fmt.Sprint(value)) == trustAllTools
+	}
 }
 
 // intSetting reads key as a whole number and checks it is at least lo and, when hi is not below lo, at most hi.

@@ -954,7 +954,10 @@ func TestRunConfig_coreKiroTrustTools(t *testing.T) {
 			assert.Equal(t, tt.tools, recordedTrust(state.Run.Config.KiroTrustTools), "after run_started")
 
 			// A resume that gives nothing records what the log had.
-			cfg.KiroTrustTools = resumedTrust(io.Discard, &runConfig{Agent: "kiro"}, &state.Run)
+			var change string
+
+			cfg.KiroTrustTools, change = resumedTrust(&runConfig{Agent: "kiro"}, &state.Run)
+			assert.Empty(t, change)
 
 			resumed, err := json.Marshal(core.RunResumed{Config: cfg.core()})
 			require.NoError(t, err)
