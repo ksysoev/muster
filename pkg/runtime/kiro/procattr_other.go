@@ -28,3 +28,9 @@ func processExists(pid int) bool {
 
 	return true
 }
+
+// ownProcess reports whether a process with the id pid exists, as processExists; this platform does not tell whose it
+// is.
+func ownProcess(pid int) bool {
+	return processExists(pid)
+}

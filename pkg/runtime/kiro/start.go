@@ -86,7 +86,7 @@ func (r *Runtime) StartWorker(ctx context.Context, cmd core.StartWorker) (core.W
 		return core.WorkerRef{ID: id, SessionID: id}, nil
 	case err != nil:
 		return core.WorkerRef{}, fmt.Errorf("%w: %w", core.ErrStartUnknown, err)
-	case r.running(context.WithoutCancel(ctx), jobDir, &job{PID: pid}):
+	case r.startedRunning(context.WithoutCancel(ctx), jobDir, pid):
 		return core.WorkerRef{}, fmt.Errorf("%w: kiro-cli (pid %d) gave no session id within %s, see %s",
 			core.ErrStartUnknown, pid, r.startWait, filepath.Join(jobDir, streamFile))
 	default:
@@ -267,7 +267,7 @@ func (r *Runtime) awaitSessionID(ctx context.Context, jobDir string, pid int, un
 
 	for {
 		// The stream is read after the look at the process, so that an id written just before it exited is not missed.
-		running := r.running(ctx, jobDir, &job{PID: pid})
+		running := r.startedRunning(ctx, jobDir, pid)
 
 		id, err := readSessionID(stream)
 		if err != nil {
@@ -334,7 +334,7 @@ func (r *Runtime) FindWorker(ctx context.Context, cmd core.FindWorker) (core.Wor
 			return core.WorkerRef{ID: j.SessionID, SessionID: j.SessionID}, true, nil
 		}
 
-		pid, running := r.kiroRuns(ctx, jobDir, &j)
+		pid, running := r.startedRuns(ctx, jobDir, &j)
 
 		id, err := readSessionID(filepath.Join(jobDir, streamFile))
 		if err != nil {
