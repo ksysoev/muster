@@ -333,8 +333,8 @@ func (a *answerer) send(ctx context.Context, r *core.AnswerRequest) (err error) 
 		return err
 	}
 
-	// Kiro workers take no answers, so their settings do not matter here.
-	agent, err := newAgent(a.agent, dir, gitDir, kiro.Options{})
+	// The settings of the run are not known here: a Kiro worker is resumed with the tools trusted that its job records.
+	agent, err := newAgent(a.agent, dir, gitDir, kiro.Options{TrustFromJob: true})
 	if err != nil {
 		return err
 	}

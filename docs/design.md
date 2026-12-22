@@ -36,7 +36,7 @@ Everything that touches the world sits behind a port, an interface the core defi
 |---|---|
 | `Tracker` | Lists and reads tasks, comments on them, moves them between states. GitHub issues first. |
 | `Forge` | Reads pull requests and their checks, and merges them. GitHub first. |
-| `Runtime` | Starts, observes, messages and removes workers, and keeps their notes. Claude Code background sessions first; Kiro CLI non-interactive chats (`--agent kiro`), which take no messages yet. |
+| `Runtime` | Starts, observes, messages and removes workers, and keeps their notes. Claude Code background sessions first; Kiro CLI non-interactive chats (`--agent kiro`), which take messages by resuming the session for another turn. |
 | `Advisor` | Optional LLM help for triage and for answering worker questions. Absent in phase 1. |
 | `Store` | Appends events and replays them. A JSONL file first. |
 | `Clock` | Time, so that timeouts and stall detection can be tested and replayed. |
@@ -223,6 +223,6 @@ The statusline, panel buffer and actions described under Frontends, built on the
 
 ### Phase 5: more runtimes and advisors, forge plugins
 
-A first Kiro CLI runtime came early (`--agent kiro`, [runtime-kiro.md](runtime-kiro.md)): it starts, watches and cleans up workers, and reports a question; delivering answers and fixes to it belongs here.
+A first Kiro CLI runtime came early (`--agent kiro`, [runtime-kiro.md](runtime-kiro.md)): it starts, watches and cleans up workers, and takes answers and fixes by resuming the session for another turn.
 
 The `Advisor` port (LLM triage and answers, recorded as events, with `advisor: none` available), further runtimes such as Codex, and forges such as GitLab through the plugin mechanism.

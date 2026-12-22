@@ -32,6 +32,10 @@ type job struct {
 	WorktreePath string `json:"worktreePath"`
 	// SessionID is the id of the Kiro session, empty until it is read from the stream.
 	SessionID string `json:"sessionId,omitempty"`
+	// TrustFlag is the flag of kiro-cli chat that trusts the worker's tools, see Options.trustFlag, so that a run
+	// resumed where the settings are not known trusts what the worker was started with (Options.TrustFromJob). It is
+	// empty for a job of an older muster.
+	TrustFlag string `json:"trustFlag,omitempty"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`
 	// PID is the process id of kiro-cli, 0 before it was started.

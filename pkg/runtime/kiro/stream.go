@@ -3,6 +3,7 @@ package kiro
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -19,6 +20,11 @@ const (
 	eventRunFinished = "runFinished"
 	// statusSuccess is the status of a run that ended its turn normally.
 	statusSuccess = "success"
+	// eventRunError is an event of a run that failed, such as one that resumes a session that is not there.
+	eventRunError = "runError"
+	// kindMessageTaken is the kind of the sessionUpdate event that gives the message of the user an id: the session took
+	// it.
+	kindMessageTaken = "user_message_id_assigned"
 )
 
 const (
@@ -44,6 +50,14 @@ type event struct {
 		Status     string `json:"status"`
 		StopReason string `json:"stopReason"`
 		FinalText  string `json:"finalText"`
+		Message    string `json:"message"`
+		Update     struct {
+			Meta struct {
+				Kiro struct {
+					Kind string `json:"kind"`
+				} `json:"kiro"`
+			} `json:"_meta"`
+		} `json:"update"`
 	} `json:"data"`
 }
 
@@ -105,6 +119,77 @@ func readSessionID(path string) (string, error) {
 	}
 
 	return "", nil
+}
+
+// resumed is what a run that resumes a session wrote to the stream.
+type resumed struct {
+	// runError is the message of its runError event, "" when there is none.
+	runError string
+	// failed is the status of a runFinished of the session that is not a success, before the message got an id: the
+	// turn ended before it took the message. "" when there is none.
+	failed string
+	// taken is true when the session took the message: an event gave it an id, or the turn finished with success.
+	taken bool
+	// sessions is true when an event names a session: the run has loaded one, so it may have the message.
+	sessions bool
+}
+
+// readResumed returns what a run that resumes the session id wrote to the stream at path after the first offset bytes.
+// A missing stream has nothing.
+func readResumed(path string, offset int64, id string) (resumed, error) {
+	var res resumed
+
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return res, nil
+	}
+
+	if err != nil {
+		return res, err
+	}
+
+	defer func() { _ = f.Close() }()
+
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return res, err
+	}
+
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), tailSize)
+
+	for sc.Scan() {
+		var e event
+
+		// A line that is not JSON, such as the last one while it is written, is skipped.
+		if json.Unmarshal(sc.Bytes(), &e) != nil {
+			continue
+		}
+
+		if e.Data.SessionID != "" {
+			res.sessions = true
+		}
+
+		switch {
+		case e.Type == eventRunError && res.runError == "":
+			res.runError = e.Data.Message
+		case e.Data.SessionID == id && e.Type == eventRunFinished && e.Data.Status != statusSuccess && res.failed == "":
+			res.failed = cmp.Or(e.Data.Status, "unknown")
+		case e.Data.SessionID == id && (e.Type == eventRunFinished || e.Data.Update.Meta.Kiro.Kind == kindMessageTaken):
+			res.taken = true
+
+			return res, nil
+		}
+	}
+
+	// A line longer than tailSize, such as a large tool result, ends the reading. Only a run that loaded the session writes
+	// one, so it may have the message.
+	if err := sc.Err(); errors.Is(err, bufio.ErrTooLong) {
+		res.sessions = true
+	} else if err != nil {
+		return res, err
+	}
+
+	return res, nil
 }
 
 // readFinish returns how the run of the stream at path finished, or nil when it has not: its last complete event is

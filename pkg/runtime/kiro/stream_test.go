@@ -1,6 +1,9 @@
 package kiro
 
 import (
+	"errors"
+	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -101,4 +104,84 @@ func TestFinish_question(t *testing.T) {
 			assert.Equal(t, tt.want, f.question())
 		})
 	}
+}
+
+func TestReadResumed(t *testing.T) {
+	const id = "sess_aaaa0002-0000-4000-8000-000000000002"
+
+	before := `{"type":"runFinished","data":{"sessionId":"` + id + `","status":"success","finalText":"QUESTION: A or B?"}}` + "\n"
+
+	tests := []struct {
+		name  string
+		after string
+		want  resumed
+	}{
+		{name: "nothing yet", want: resumed{}},
+		{name: "the resumed fixture", after: "resumed", want: resumed{taken: true, sessions: true}},
+		{name: "the failed fixture", after: "resume-failed", want: resumed{runError: "Session '" + id + "' not found"}},
+		{
+			name:  "loaded the session only",
+			after: `{"type":"sandboxStatus","data":{"sessionId":"` + id + `"}}` + "\n" + `{"type":"sessionUpd`,
+			want:  resumed{sessions: true},
+		},
+		{
+			name:  "another session took a message",
+			after: `{"type":"sessionUpdate","data":{"sessionId":"sess_other","update":{"_meta":{"kiro":{"kind":"user_message_id_assigned"}}}}}` + "\n",
+			want:  resumed{sessions: true},
+		},
+		{
+			name:  "a turn that failed first took nothing",
+			after: `{"type":"runFinished","data":{"sessionId":"` + id + `","status":"error"}}` + "\n",
+			want:  resumed{failed: "error", sessions: true},
+		},
+		{
+			name: "a turn that failed after the message got its id took it",
+			after: `{"type":"sessionUpdate","data":{"sessionId":"` + id + `","update":{"_meta":{"kiro":{"kind":"user_message_id_assigned"}}}}}` + "\n" +
+				`{"type":"runFinished","data":{"sessionId":"` + id + `","status":"error"}}` + "\n",
+			want: resumed{taken: true, sessions: true},
+		},
+		{
+			name:  "a run that finished took it",
+			after: `{"type":"runFinished","data":{"sessionId":"` + id + `","status":"success"}}` + "\n",
+			want:  resumed{taken: true, sessions: true},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), streamFile)
+
+			if tt.after == "resumed" || tt.after == "resume-failed" {
+				appendFixture(t, path, before, tt.after)
+			} else {
+				writeFile(t, before+tt.after, path)
+			}
+
+			got, err := readResumed(path, int64(len(before)), id)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+
+	got, err := readResumed(filepath.Join(t.TempDir(), "missing"), 0, id)
+	require.NoError(t, err)
+	assert.Equal(t, resumed{}, got, "a missing stream has nothing")
+}
+
+// appendFixture writes head to the file at path, then the recorded stream called name.
+func appendFixture(t *testing.T, path, head, name string) {
+	t.Helper()
+
+	src, err := os.Open(fixture(t, name))
+	require.NoError(t, err)
+
+	defer func() { _ = src.Close() }()
+
+	writeFile(t, head, path)
+
+	dest, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
+	require.NoError(t, err)
+
+	_, err = io.Copy(dest, src)
+	require.NoError(t, errors.Join(err, dest.Close()))
 }

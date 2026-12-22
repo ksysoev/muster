@@ -77,57 +77,13 @@ func (r *Runtime) prepareFix(cmd *core.PrepareFix) (string, error) {
 	}
 
 	path := filepath.Join(dir, cmd.File)
-	if err := writeFileAtomic(path, cmd.Details); err != nil {
+	if err := workfiles.WriteFileAtomic(path, cmd.Details); err != nil {
 		return "", fmt.Errorf("failed to write %s: %w", path, err)
 	}
 
-	if err := r.moveResult(dir, cmd.Aside); err != nil {
+	if err := workfiles.MoveResult(dir, cmd.Aside, r.now()); err != nil {
 		return "", err
 	}
 
 	return path, nil
-}
-
-// moveResult renames result.md in dir to aside. Something at aside already is set aside first. A missing result.md was
-// moved before.
-func (r *Runtime) moveResult(dir, aside string) error {
-	src, dest := filepath.Join(dir, resultFile), filepath.Join(dir, aside)
-
-	if _, err := os.Lstat(src); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-
-	if _, err := workfiles.SetAside(dest, r.now()); err != nil {
-		return err
-	}
-
-	if err := os.Rename(src, dest); err != nil {
-		return fmt.Errorf("failed to set the result aside: %w", err)
-	}
-
-	return workfiles.SyncDir(dir)
-}
-
-// writeFileAtomic writes data to the file at path through a file next to it, so that path is never half written.
-func writeFileAtomic(path, data string) (err error) {
-	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-")
-	if err != nil {
-		return err
-	}
-
-	defer func() {
-		if err != nil {
-			err = errors.Join(err, os.Remove(f.Name()))
-		}
-	}()
-
-	if _, err := f.WriteString(data); err != nil {
-		return errors.Join(err, f.Close())
-	}
-
-	if err := errors.Join(f.Sync(), f.Close()); err != nil {
-		return err
-	}
-
-	return os.Rename(f.Name(), path)
 }

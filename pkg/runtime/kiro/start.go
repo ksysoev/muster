@@ -67,7 +67,7 @@ func (r *Runtime) StartWorker(ctx context.Context, cmd core.StartWorker) (core.W
 		return core.WorkerRef{}, err
 	}
 
-	j := job{RequestedAt: requested, Worktree: cmd.Worktree, WorktreePath: path, Issue: cmd.Issue}
+	j := job{RequestedAt: requested, Worktree: cmd.Worktree, WorktreePath: path, Issue: cmd.Issue, TrustFlag: r.opts.trustFlag()}
 
 	pid, err := r.launch(&cmd, jobDir, &j)
 	if err != nil {
@@ -224,7 +224,7 @@ func (r *Runtime) launch(cmd *core.StartWorker, jobDir string, j *job) (int, err
 
 	defer func() { _ = stderr.Close() }()
 
-	args := []string{"chat", "--no-interactive", "--output-format", "stream-json", r.opts.trustFlag(), workerPrompt(cmd, notes)}
+	args := []string{"chat", "--no-interactive", "--output-format", "stream-json", j.TrustFlag, workerPrompt(cmd, notes)}
 
 	env := append(os.Environ(), jobEnv+"="+jobDir)
 
