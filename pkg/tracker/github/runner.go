@@ -67,16 +67,6 @@ const callTimeout = time.Minute
 // rateLimitTimeout limits the call of gh that asks GitHub when its rate limit is reset.
 const rateLimitTimeout = 15 * time.Second
 
-// withCallTimeout returns ctx limited to callTimeout when it has no deadline. A deadline that the caller set, such as
-// that of a merge, is kept as it is, however far away it is.
-func withCallTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
-	if _, ok := ctx.Deadline(); ok {
-		return context.WithCancel(ctx)
-	}
-
-	return context.WithTimeout(ctx, callTimeout)
-}
-
 // ExecRunner runs the gh executable. A call takes no longer than a minute unless the caller sets a deadline. The zero value runs "gh" from PATH.
 type ExecRunner struct {
 	// Path is the gh executable to run, "gh" when empty.
