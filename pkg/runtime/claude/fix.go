@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 )
 
 // PrepareFix writes the details of a fix to the notes of a finished worker and sets its result.md aside, so that the
@@ -96,7 +97,7 @@ func (r *Runtime) moveResult(dir, aside string) error {
 		return nil
 	}
 
-	if _, err := r.setAside(dest); err != nil {
+	if _, err := workfiles.SetAside(dest, r.now()); err != nil {
 		return err
 	}
 
@@ -104,7 +105,7 @@ func (r *Runtime) moveResult(dir, aside string) error {
 		return fmt.Errorf("failed to set the result aside: %w", err)
 	}
 
-	return syncDir(dir)
+	return workfiles.SyncDir(dir)
 }
 
 // writeFileAtomic writes data to the file at path through a file next to it, so that path is never half written.

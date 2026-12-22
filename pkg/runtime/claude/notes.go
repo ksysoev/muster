@@ -10,13 +10,14 @@ import (
 	"time"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 )
 
 // resultFile is the file in a worker's notes that says how it ended. A worker writes it as its very last step.
-const resultFile = "result.md"
+const resultFile = workfiles.ResultFile
 
 // skillNotes is the directory of the implement-issue skill's notes, with one directory per issue in it.
-const skillNotes = "implement-issue"
+const skillNotes = workfiles.SkillNotes
 
 // notesDir returns the directory of the notes of session id about issue, or "" when there are none yet. since is when the
 // worker was asked for. It is the first
@@ -45,7 +46,7 @@ func (r *Runtime) notesDir(issue int, id string, since time.Time) (string, error
 
 	kept := r.keptNotes(issue)
 
-	ok, err := hasFiles(kept, since.Add(-startSlack))
+	ok, err := workfiles.HasFiles(kept, since.Add(-startSlack))
 	if err != nil {
 		return "", fmt.Errorf("failed to read the kept notes of issue #%d: %w", issue, err)
 	}
@@ -64,7 +65,7 @@ func (r *Runtime) jobNotes(issue int, id string) ([]string, error) {
 	var dirs []string
 
 	for _, dir := range []string{filepath.Join(tmp, skillNotes, strconv.Itoa(issue)), filepath.Join(tmp, "notes")} {
-		ok, err := hasFiles(dir, time.Time{})
+		ok, err := workfiles.HasFiles(dir, time.Time{})
 		if err != nil {
 			return nil, fmt.Errorf("failed to read the notes of session %s: %w", id, err)
 		}
@@ -84,36 +85,7 @@ func (r *Runtime) jobDir(id string) string {
 
 // keptNotes returns the directory in the git directory that the notes about issue are kept in.
 func (r *Runtime) keptNotes(issue int) string {
-	return filepath.Join(r.gitDir, skillNotes, strconv.Itoa(issue))
-}
-
-// hasFiles reports whether dir has a file at any depth that was not written before since. A missing dir has none.
-func hasFiles(dir string, since time.Time) (bool, error) {
-	found := false
-
-	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-
-		if !d.Type().IsRegular() {
-			return nil
-		}
-
-		info, err := d.Info()
-		if err != nil || info.ModTime().Before(since) {
-			return err
-		}
-
-		found = true
-
-		return fs.SkipAll
-	})
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-
-	return found, err
+	return workfiles.KeptNotes(r.gitDir, issue)
 }
 
 // result returns the result that w reported, or nil when there is none yet. A result in the kept notes
@@ -149,7 +121,7 @@ func (r *Runtime) result(w *core.Worker) (*core.WorkerFinished, error) {
 		return nil, fmt.Errorf("failed to read the result of session %s: %w", w.ID, err)
 	}
 
-	f, ok := parseResult(string(data))
+	f, ok := workfiles.ParseResult(string(data))
 	if !ok {
 		return nil, nil
 	}

@@ -308,22 +308,6 @@ func TestRuntime_KeepNotes_EarlierWorkersNotes(t *testing.T) {
 	assert.FileExists(t, old)
 }
 
-func TestHoldsTree(t *testing.T) {
-	a, b := t.TempDir(), t.TempDir()
-	writeFile(t, "x", a, "f")
-	writeFile(t, "y", b, "f")
-
-	require.ErrorIs(t, holdsTree(a, b), ErrCopyDiffers)
-
-	writeFile(t, "x", b, "f")
-	require.NoError(t, holdsTree(a, b))
-
-	writeFile(t, "x", b, "g")
-	require.ErrorIs(t, holdsTree(a, b), ErrCopyDiffers)
-	require.NoError(t, holdsTree(b, a))
-	require.ErrorIs(t, holdsTree(a, filepath.Join(b, "none")), fs.ErrNotExist)
-}
-
 func TestRuntime_KeepNotes_WaitsForTheWorker(t *testing.T) {
 	const working = `[{"id":"aaaa0001","state":"working","pid":1}]`
 
