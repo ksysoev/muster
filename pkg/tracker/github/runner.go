@@ -3,16 +3,15 @@
 package github
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/proc"
 )
 
 // ErrGHNotFound is returned when the gh executable cannot be found.
@@ -67,10 +66,6 @@ const callTimeout = time.Minute
 
 // rateLimitTimeout limits the call of gh that asks GitHub when its rate limit is reset.
 const rateLimitTimeout = 15 * time.Second
-
-// pipeDelay is how long to wait for gh's output to be closed once gh has exited or was stopped. A program that it started
-// may inherit the pipes and keep them open.
-const pipeDelay = 5 * time.Second
 
 // withCallTimeout returns ctx limited to callTimeout when it has no deadline. A deadline that the caller set, such as
 // that of a merge, is kept as it is, however far away it is.
@@ -155,42 +150,27 @@ func (r ExecRunner) rateLimitReset(ctx context.Context) time.Time {
 	return reset
 }
 
-// run runs gh with args once and returns its standard output, as Run does but without looking at the rate limit.
+// run runs gh with args once and returns its standard output, as Run does but without looking at the rate limit. A
+// call whose context has no deadline is stopped after callTimeout, and the end of the context kills gh and what it
+// started.
 func (r ExecRunner) run(ctx context.Context, args ...string) ([]byte, error) {
 	path := r.Path
 	if path == "" {
 		path = "gh"
 	}
 
-	ctx, cancel := withCallTimeout(ctx)
-	defer cancel()
+	out, f := proc.Run(ctx, proc.Command{Path: path, Args: args, Timeout: callTimeout, Group: proc.GroupKilled})
 
-	var stderr bytes.Buffer
-
-	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Stderr = &stderr
-	cmd.WaitDelay = pipeDelay
-	setProcessGroup(cmd)
-
-	out, err := cmd.Output()
-
-	// ErrWaitDelay means gh itself exited with status 0 and only the pipes stayed open.
-	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
-		return out, nil
-	}
-
-	if errors.Is(err, exec.ErrNotFound) {
+	switch {
+	case f == nil:
+		return out.Stdout, nil
+	case f.NotFound:
 		return nil, ErrGHNotFound
+	case f.Exited && f.CtxErr == nil:
+		return nil, newCommandError(args, f.ExitCode, string(out.Stderr))
+	case f.CtxErr != nil:
+		return nil, fmt.Errorf("failed to run gh: %w", f.CtxErr)
+	default:
+		return nil, fmt.Errorf("failed to run gh: %w", f.Err)
 	}
-
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && ctx.Err() == nil {
-		return nil, newCommandError(args, exitErr.ExitCode(), stderr.String())
-	}
-
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, fmt.Errorf("failed to run gh: %w", ctxErr)
-	}
-
-	return nil, fmt.Errorf("failed to run gh: %w", err)
 }

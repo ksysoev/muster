@@ -10,7 +10,6 @@
 package kiro
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -19,6 +18,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/ksysoev/muster/pkg/proc"
 )
 
 // kiroCLI is the name of the Kiro CLI executable.
@@ -29,10 +30,6 @@ var ErrNotFound = errors.New("kiro-cli (Kiro CLI) not found in PATH: install it 
 
 // defaultCallTimeout limits a call whose context has no deadline, so that a program that hangs does not hold up a run.
 const defaultCallTimeout = 2 * time.Minute
-
-// pipeDelay is how long to wait for the output of a program to be closed once it has exited. A child it leaves behind
-// may inherit the pipes and keep them open.
-const pipeDelay = 5 * time.Second
 
 // Output is what a program wrote.
 type Output struct {
@@ -115,46 +112,29 @@ func (r ExecRunner) path(name string) string {
 // program gets a process group of its own, so that Ctrl-C in the terminal reaches muster only, and the whole group is
 // killed when the context ends, where the platform has process groups.
 func (r ExecRunner) Run(ctx context.Context, dir, name string, args []string) (Output, error) {
-	if _, ok := ctx.Deadline(); !ok {
-		var cancel context.CancelFunc
+	res, f := proc.Run(ctx, proc.Command{
+		Path:    r.path(name),
+		Args:    args,
+		Dir:     dir,
+		Timeout: cmp.Or(r.Timeout, defaultCallTimeout),
+		Group:   proc.GroupKilled,
+	})
+	out := Output{Stdout: res.Stdout, Stderr: res.Stderr}
 
-		ctx, cancel = context.WithTimeout(ctx, cmp.Or(r.Timeout, defaultCallTimeout))
-		defer cancel()
-	}
-
-	var stdout, stderr bytes.Buffer
-
-	cmd := exec.CommandContext(ctx, r.path(name), args...) //nolint:gosec // G204: the arguments are muster's own, no shell is involved
-	cmd.Dir = dir
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	cmd.WaitDelay = pipeDelay
-	setProcessGroup(cmd)
-
-	err := cmd.Run()
-	out := Output{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
-
-	// ErrWaitDelay means the program itself exited with status 0 and only the pipes stayed open.
-	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
+	switch {
+	case f == nil:
 		return out, nil
-	}
-
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return out, fmt.Errorf("failed to run %s: %w", name, ctxErr)
-	}
-
-	if errors.Is(err, exec.ErrNotFound) && name == kiroCLI {
+	case f.CtxErr != nil:
+		return out, fmt.Errorf("failed to run %s: %w", name, f.CtxErr)
+	case f.NotFound && name == kiroCLI:
 		return out, ErrNotFound
-	}
-
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		err = newCommandError(name, args, exitErr.ExitCode(), &out)
+	case f.Exited:
+		err := newCommandError(name, args, f.ExitCode, &out)
 
 		return out, err
+	default:
+		return out, fmt.Errorf("failed to run %s: %w", name, f.Err)
 	}
-
-	return out, fmt.Errorf("failed to run %s: %w", name, err)
 }
 
 // Start starts kiro-cli in a session of its own, with no input, and returns its process id. See Runner. The process is
