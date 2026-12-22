@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/ksysoev/muster/pkg/core"
@@ -59,8 +57,11 @@ func newAgent(name, dir, gitDir string, kiroOpts kiro.Options) (*workerAgent, er
 			return nil, err
 		}
 
+		rt := claude.New(claude.ExecRunner{}, dir, gitDir, configDir)
+
 		return &workerAgent{
-			runtime: claude.New(claude.ExecRunner{}, dir, gitDir, configDir), hints: claude.Hints{}, jobNotes: claudeJobNotes(configDir),
+			runtime: rt, hints: claude.Hints{},
+			jobNotes: func(w *core.Worker) string { return rt.JobNotes(w.ID, w.Issue) },
 		}, nil
 	case agentKiro:
 		rt := kiro.New(kiro.ExecRunner{}, dir, gitDir, kiroOpts)
@@ -71,14 +72,6 @@ func newAgent(name, dir, gitDir string, kiroOpts kiro.Options) (*workerAgent, er
 		}, nil
 	default:
 		return nil, invalidAgentError(name)
-	}
-}
-
-// claudeJobNotes returns where the notes of a Claude Code worker are while its session exists, in Claude Code's
-// configuration directory configDir.
-func claudeJobNotes(configDir string) func(w *core.Worker) string {
-	return func(w *core.Worker) string {
-		return filepath.Join(configDir, "jobs", w.ID, "tmp", "implement-issue", strconv.Itoa(w.Issue))
 	}
 }
 

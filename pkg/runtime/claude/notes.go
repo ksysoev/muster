@@ -60,11 +60,9 @@ func (r *Runtime) notesDir(issue int, id string, since time.Time) (string, error
 
 // jobNotes returns the places in the job directory of session id that have files, in the order notesDir prefers them.
 func (r *Runtime) jobNotes(issue int, id string) ([]string, error) {
-	tmp := filepath.Join(r.jobDir(id), "tmp")
-
 	var dirs []string
 
-	for _, dir := range []string{filepath.Join(tmp, skillNotes, strconv.Itoa(issue)), filepath.Join(tmp, "notes")} {
+	for _, dir := range []string{r.JobNotes(id, issue), filepath.Join(r.jobTmp(id), "notes")} {
 		ok, err := workfiles.HasFiles(dir, time.Time{})
 		if err != nil {
 			return nil, fmt.Errorf("failed to read the notes of session %s: %w", id, err)
@@ -76,6 +74,17 @@ func (r *Runtime) jobNotes(issue int, id string) ([]string, error) {
 	}
 
 	return dirs, nil
+}
+
+// JobNotes returns where the implement-issue skill of session id keeps its notes about issue while the session's job
+// directory exists. It reads nothing from disk: the directory may not exist.
+func (r *Runtime) JobNotes(id string, issue int) string {
+	return filepath.Join(r.jobTmp(id), skillNotes, strconv.Itoa(issue))
+}
+
+// jobTmp returns the directory in the job directory of session id that a worker may write to.
+func (r *Runtime) jobTmp(id string) string {
+	return filepath.Join(r.jobDir(id), "tmp")
 }
 
 // jobDir returns the directory Claude Code keeps for session id until the session is removed.
