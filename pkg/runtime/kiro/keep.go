@@ -29,25 +29,29 @@ var (
 const endWait = 2 * time.Minute
 
 // KeepNotes copies the notes of a worker from its job directory, which RemoveWorker deletes, to implement-issue/<issue>
-// in the git directory of the checkout. The copy is made next to its final place, compared with the notes and only then
+// in the git directory of the checkout. The job directory is found as RemoveWorker finds it: by the session id, or as
+// the one named after cmd.Worktree, so that no notes are deleted that were not kept. The copy is made next to its final place, compared with the notes and only then
 // put there, so a failure leaves nothing half done. Notes of an earlier worker that are in the way are renamed to
 // <issue>.prev-<timestamp>. Once the job directory is gone, the notes kept before are found there.
 //
 // It first waits until kiro-cli has exited. It returns errors wrapping ErrStillWorking, ErrAsksQuestion, ErrLinkOutside
 // or ErrCopyDiffers.
 func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.NotesKept, error) {
-	dir, j, found, err := r.locate(cmd.ID, "")
+	// The job directory is the one RemoveWorker deletes, see locateWorker.
+	dir, j, found, err := r.locateWorker(cmd.ID, cmd.Worktree)
 	if err != nil {
 		return core.NotesKept{}, err
 	}
 
-	if found {
-		if err := r.awaitEnd(ctx, dir, cmd.Issue, &j); err != nil {
-			return core.NotesKept{}, err
-		}
+	if !found {
+		return workfiles.Keep(r.gitDir, cmd, workfiles.Job{Gone: true}, r.now())
 	}
 
-	job, err := r.notesJob(cmd.Issue, cmd.ID, "")
+	if err := r.awaitEnd(ctx, dir, cmd.Issue, &j); err != nil {
+		return core.NotesKept{}, err
+	}
+
+	job, err := notesIn(dir, cmd.Issue, cmd.ID)
 	if err != nil {
 		return core.NotesKept{}, err
 	}

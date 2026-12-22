@@ -146,6 +146,12 @@ func (r *Runtime) notesJob(issue int, id, worktree string) (workfiles.Job, error
 		return workfiles.Job{Gone: true}, nil
 	}
 
+	return notesIn(dir, issue, id)
+}
+
+// notesIn says where the notes about issue of the worker with the session id are in its job directory dir, which
+// exists: there when it has some.
+func notesIn(dir string, issue int, id string) (workfiles.Job, error) {
 	notes := jobNotes(dir, issue)
 
 	ok, err := workfiles.HasFiles(notes, time.Time{})

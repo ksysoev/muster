@@ -27,7 +27,7 @@ func cleaningState(phase CleanupPhase) State {
 func TestReduce_Cleanup(t *testing.T) {
 	const (
 		check  = `check_pull_request/1 {"repo":"o/r","url":"https://x/1","issue":1}`
-		keep   = `keep_notes/1 {"requested_at":"2026-12-17T10:00:00Z","id":"aaaa0001","issue":1}`
+		keep   = `keep_notes/1 {"requested_at":"2026-12-17T10:00:00Z","id":"aaaa0001","worktree":"issue-1","issue":1}`
 		remove = `remove_worker/1 {"id":"aaaa0001","worktree":"issue-1","issue":1}`
 	)
 
@@ -320,7 +320,7 @@ func TestReduce_CleanupReadsMergedHead(t *testing.T) {
 	const (
 		check    = `check_pull_request/1 {"repo":"o/r","url":"https://x/1","issue":1}`
 		readHead = `check_pull_request/1 {"repo":"o/r","url":"https://x/1","issue":1,"merged":true}`
-		keep     = `keep_notes/1 {"requested_at":"2026-12-17T10:00:00Z","id":"aaaa0001","issue":1}`
+		keep     = `keep_notes/1 {"requested_at":"2026-12-17T10:00:00Z","id":"aaaa0001","worktree":"issue-1","issue":1}`
 		removeAt = `remove_worker/1 {"id":"aaaa0001","worktree":"issue-1","merged_head":"abc","issue":1}`
 		remove   = `remove_worker/1 {"id":"aaaa0001","worktree":"issue-1","issue":1}`
 	)

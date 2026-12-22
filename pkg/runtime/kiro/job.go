@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 )
 
 // Files of a job directory.
@@ -94,6 +96,23 @@ func writeJob(dir string, j *job) (err error) {
 // when that is not empty. It returns false when there is none.
 func (r *Runtime) locate(id, worktree string) (dir string, j job, found bool, err error) {
 	return locateJob(r.jobsRoot(), id, worktree)
+}
+
+// locateWorker is locate for the notes and the removal of a worker, which must agree on the job directory: what
+// RemoveWorker deletes is what KeepNotes kept the notes of. A job directory of the worktree that does not name the
+// worker's session, as when its job.json is missing or lacks the id and the stream does not give one, is the worker's
+// all the same. The job of such a directory is empty when it cannot be read: kiro-cli is still found running by the
+// directory.
+func (r *Runtime) locateWorker(id, worktree string) (dir string, j job, found bool, err error) {
+	dir, j, found, err = r.locate(id, worktree)
+	if err != nil || found || worktree == "" || workfiles.IsGone(r.jobDir(worktree)) {
+		return dir, j, found, err
+	}
+
+	dir = r.jobDir(worktree)
+	j, _ = readJob(dir)
+
+	return dir, j, true, nil
 }
 
 // locateJob is locate for the job directories in root.
