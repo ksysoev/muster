@@ -25,7 +25,7 @@ func TestAttentionText(t *testing.T) {
 	gaveUp := core.State{Workers: map[int]core.Worker{7: {Fix: core.Fix{GaveUp: core.VerdictConflict, GaveUpDetail: "main"}}}}
 	closed := core.State{Workers: map[int]core.Worker{7: {Fix: core.Fix{GaveUp: core.VerdictClosed}}}}
 	stopped := core.State{Workers: map[int]core.Worker{7: {Fix: core.Fix{GaveUp: core.GaveUpStopped, URL: "https://x/1"}}}}
-	ended := core.State{Workers: map[int]core.Worker{7: {Worktree: "/w/7", Fix: core.Fix{GaveUp: core.GaveUpEnded, URL: "https://x/1"}}}}
+	ended := core.State{Workers: map[int]core.Worker{7: {Worktree: "issue-7", Fix: core.Fix{GaveUp: core.GaveUpEnded, URL: "https://x/1"}}}}
 	milestone := core.State{Run: core.Run{Config: core.RunConfig{Milestone: "It's 1"}}}
 
 	tests := []struct {
@@ -131,7 +131,7 @@ func TestAttentionText(t *testing.T) {
 		{
 			name: "worker ended", item: itemOf(core.AttentionGaveUp, "https://x/1", ""), state: ended,
 			want: "#7: muster gave up on its pull request https://x/1 (its worker ended before it fixed it) — " +
-				"it is yours now, its worktree is kept: /w/7",
+				"it is yours now, its worktree is kept: .claude/worktrees/issue-7",
 		},
 		{
 			name: "workers unreadable", item: itemOf(core.AttentionUnreadable, "no login", ""),

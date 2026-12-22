@@ -220,7 +220,7 @@ func (r *reporter) fix(e *core.Event, s *core.State) error {
 		}
 
 		if g.Kind == core.GaveUpEnded {
-			r.line("#%d: gave up on %s (%s), worktree kept: %s", g.Issue, g.URL, gaveUpText(&w), w.Worktree)
+			r.line("#%d: gave up on %s (%s), worktree kept: %s", g.Issue, g.URL, gaveUpText(&w), r.hints.Worktree(w.Worktree))
 
 			return nil
 		}
