@@ -118,6 +118,8 @@ type KeepNotes struct {
 	RequestedAt time.Time `json:"requested_at"`
 	// ID is the short id of the worker's session.
 	ID string `json:"id"`
+	// Worktree is the name of the worker's git worktree, not its path. It is empty in a command of an older muster.
+	Worktree string `json:"worktree"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`
 }

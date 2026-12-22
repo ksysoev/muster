@@ -39,6 +39,7 @@
           "payload": {
             "requested_at": "2026-12-17T10:06:00Z",
             "id": "aaaa0007",
+            "worktree": "issue-7",
             "issue": 7
           }
         }

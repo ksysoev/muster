@@ -29,38 +29,54 @@ var (
 const endWait = 2 * time.Minute
 
 // KeepNotes copies the notes of a worker from its job directory, which RemoveWorker deletes, to implement-issue/<issue>
-// in the git directory of the checkout. The copy is made next to its final place, compared with the notes and only then
+// in the git directory of the checkout. The job directory is found as RemoveWorker finds it: by the session id, or as
+// the one named after cmd.Worktree, so that no notes are deleted that were not kept. The copy is made next to its final place, compared with the notes and only then
 // put there, so a failure leaves nothing half done. Notes of an earlier worker that are in the way are renamed to
 // <issue>.prev-<timestamp>. Once the job directory is gone, the notes kept before are found there.
 //
 // It first waits until kiro-cli has exited. It returns errors wrapping ErrStillWorking, ErrAsksQuestion, ErrLinkOutside
 // or ErrCopyDiffers.
 func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.NotesKept, error) {
-	dir, j, found, err := r.locate(cmd.ID, "")
+	// The job directory is the one RemoveWorker deletes, see locateWorker.
+	dir, j, found, err := r.locateWorker(cmd.ID, cmd.Worktree)
 	if err != nil {
 		return core.NotesKept{}, err
 	}
 
-	if found {
-		if err := r.awaitEnd(ctx, dir, cmd.Issue, &j); err != nil {
-			return core.NotesKept{}, err
+	if !found {
+		return workfiles.Keep(r.gitDir, cmd, workfiles.Job{Gone: true}, r.now())
+	}
+
+	if err := r.awaitExit(ctx, dir, &j); err != nil {
+		return core.NotesKept{}, err
+	}
+
+	job, err := notesIn(dir, cmd.Issue, cmd.ID)
+	if err != nil {
+		return core.NotesKept{}, err
+	}
+
+	// A directory that does not name the worker's session and has no notes is what a removal that was cut short
+	// leaves, maybe with the stream: when the worker's notes were kept before it, they are the worker's, as when the
+	// directory is gone, and a question at the end of the stream was answered.
+	if job.Notes == "" && j.SessionID != cmd.ID {
+		kept, err := workfiles.Keep(r.gitDir, cmd, workfiles.Job{Gone: true}, r.now())
+		if err != nil || kept.Outcome == core.NotesAlreadyKept {
+			return kept, err
 		}
 	}
 
-	job, err := r.notesJob(cmd.Issue, cmd.ID, "")
-	if err != nil {
+	if err := asksQuestion(dir, cmd.Issue); err != nil {
 		return core.NotesKept{}, err
 	}
 
 	return workfiles.Keep(r.gitDir, cmd, job, r.now())
 }
 
-// awaitEnd waits until the kiro-cli of the job j in the job directory dir has exited, for up to endWait: the process of
-// the job, or one that resumes its session, as the user does to answer it (see processes.kiro). It returns an error
-// wrapping ErrAsksQuestion when the worker's last message asks the user something, unless the worker's result about
-// issue is newer than the stream: the user answered in the resumed session, which writes no stream, and the worker
-// finished there. It returns ErrStillWorking when kiro-cli still runs after the wait.
-func (r *Runtime) awaitEnd(ctx context.Context, dir string, issue int, j *job) error {
+// awaitExit waits until the kiro-cli of the job j in the job directory dir has exited, for up to endWait: the process
+// of the job, or one that resumes its session, as the user does to answer it (see processes.kiro). It returns
+// ErrStillWorking when kiro-cli still runs after the wait.
+func (r *Runtime) awaitExit(ctx context.Context, dir string, j *job) error {
 	for until := r.now().Add(r.endWait); r.running(ctx, dir, j); {
 		if !r.now().Before(until) {
 			return ErrStillWorking
@@ -73,6 +89,13 @@ func (r *Runtime) awaitEnd(ctx context.Context, dir string, issue int, j *job) e
 		}
 	}
 
+	return nil
+}
+
+// asksQuestion returns an error wrapping ErrAsksQuestion when the last message of the worker in the job directory dir,
+// whose kiro-cli has exited, asks the user something, unless the worker's result about issue is newer than the stream:
+// the user answered in the resumed session, which writes no stream, and the worker finished there.
+func asksQuestion(dir string, issue int) error {
 	stream := filepath.Join(dir, streamFile)
 
 	end, err := readFinish(stream, tailSize)

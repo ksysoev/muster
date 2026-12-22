@@ -115,7 +115,7 @@ func (f *fixture) pullRequest(state core.PullRequestState, err error) {
 
 // keepsNotes expects the notes of the worker of issue to be kept once.
 func (f *fixture) keepsNotes(issue int, err error) {
-	f.runtime.EXPECT().KeepNotes(mock.Anything, core.KeepNotes{Issue: issue, ID: testID, RequestedAt: startTime}).
+	f.runtime.EXPECT().KeepNotes(mock.Anything, core.KeepNotes{Issue: issue, ID: testID, Worktree: fmt.Sprintf("issue-%d", issue), RequestedAt: startTime}).
 		Return(core.NotesKept{Outcome: core.NotesCopied, Dir: "/git/notes", From: "/job/notes"}, err).Once()
 }
 

@@ -47,16 +47,10 @@ func (r *Runtime) RemoveWorker(ctx context.Context, cmd core.RemoveWorker) error
 
 	path := r.worktreePath(cmd.Worktree)
 
-	dir, j, found, err := r.locate(cmd.ID, cmd.Worktree)
+	// The job directory is the one KeepNotes kept the notes of, see locateWorker.
+	dir, j, found, err := r.locateWorker(cmd.ID, cmd.Worktree)
 	if err != nil {
 		return err
-	}
-
-	// A job directory of the worktree that does not name the worker's session, as when its job.json lacks the id and
-	// the stream does not give one, is the worker's all the same: it is checked and removed with the worktree.
-	if !found && cmd.Worktree != "" && !workfiles.IsGone(r.jobDir(cmd.Worktree)) {
-		dir, found = r.jobDir(cmd.Worktree), true
-		j, _ = readJob(dir) // a job that cannot be read is still found running by its directory
 	}
 
 	if found {

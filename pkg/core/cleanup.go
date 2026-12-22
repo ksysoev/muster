@@ -329,7 +329,7 @@ func cleanUp(s *State, issue int) ([]Command, error) {
 	case w.Cleanup == CleanupCheckPR:
 		typ, payload = CommandCheckPullRequest, CheckPullRequest{Issue: issue, Repo: s.Run.Config.Repo, URL: w.Result.PRURL}
 	case w.Cleanup == CleanupKeepNotes:
-		typ, payload = CommandKeepNotes, KeepNotes{Issue: issue, ID: w.ID, RequestedAt: w.RequestedAt}
+		typ, payload = CommandKeepNotes, KeepNotes{Issue: issue, ID: w.ID, Worktree: w.Worktree, RequestedAt: w.RequestedAt}
 	case w.needsMergedHead():
 		// The commits of a merged pull request are not lost when the worker is removed, but only its head tells which.
 		typ = CommandCheckPullRequest

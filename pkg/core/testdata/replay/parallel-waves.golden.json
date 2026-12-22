@@ -54,6 +54,7 @@
           "payload": {
             "requested_at": "2026-12-17T10:03:00Z",
             "id": "aaaa0001",
+            "worktree": "issue-1",
             "issue": 1
           }
         }
@@ -128,6 +129,7 @@
           "payload": {
             "requested_at": "2026-12-17T10:06:00Z",
             "id": "aaaa0002",
+            "worktree": "issue-2",
             "issue": 2
           }
         }
