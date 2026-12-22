@@ -88,9 +88,9 @@ func (r *Runtime) awaitExit(ctx context.Context, dir string, j *job) error {
 		case err == nil && !running:
 			return nil
 		case !r.now().Before(until) && err != nil:
-			return fmt.Errorf("%w: %w", ErrStillWorking, err)
+			return fmt.Errorf("%w, or may be: the notes in %s are not kept: %w", ErrStillWorking, dir, err)
 		case !r.now().Before(until):
-			return fmt.Errorf("%w: kiro-cli (pid %d) still runs after %s", ErrStillWorking, pid, r.endWait)
+			return fmt.Errorf("%w: kiro-cli (pid %d) still runs for %s after %s", ErrStillWorking, pid, dir, r.endWait)
 		}
 
 		select {

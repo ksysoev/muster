@@ -345,6 +345,7 @@ func TestRuntime_RemoveWorker_ProcessesNotListed(t *testing.T) {
 
 			require.ErrorIs(t, err, errNotListed)
 			assert.ErrorContains(t, err, "nothing is removed")
+			assert.ErrorContains(t, err, tr.r.worktreePath("issue-7"))
 			assert.DirExists(t, tr.r.worktreePath("issue-7"))
 			assert.DirExists(t, tr.r.jobDir("issue-7"))
 		})
@@ -418,6 +419,7 @@ func TestRuntime_KeepNotes_ProcessesNotListed(t *testing.T) {
 
 			require.ErrorIs(t, err, ErrStillWorking)
 			require.ErrorIs(t, err, errNotListed)
+			assert.ErrorContains(t, err, tr.r.jobDir("issue-7"), "the error names the worker")
 			assert.Greater(t, calls.Load(), int32(1), "it looks again while it waits")
 			assert.NoDirExists(t, filepath.Join(tr.gitDir, "implement-issue", "7"), "nothing is copied")
 		})
@@ -447,4 +449,47 @@ func TestRuntime_KeepNotes_ProcessesNotListed(t *testing.T) {
 		require.ErrorIs(t, err, context.Canceled)
 		assert.NoDirExists(t, filepath.Join(tr.gitDir, "implement-issue", "7"), "nothing is copied")
 	})
+}
+
+// lonePS is a Runner whose ps lists one kiro-cli, this process, and whose lsof gives no working directory.
+type lonePS struct {
+	Runner
+}
+
+func (l lonePS) Run(ctx context.Context, dir, name string, args []string) (Output, error) {
+	switch name {
+	case "ps":
+		return Output{Stdout: []byte(strconv.Itoa(os.Getpid()) + " " + kiroCLI + " chat --resume\n")}, nil
+	case "lsof":
+		return Output{}, errors.New("lsof: timed out")
+	default:
+		return l.Runner.Run(ctx, dir, name, args)
+	}
+}
+
+// A kiro-cli of the user whose working directory cannot be read may run in the worker's worktree: the notes are not
+// kept and the worker is not removed.
+func TestRuntime_UnknownWorkingDirectory(t *testing.T) {
+	if procCwd(os.Getpid()) != "" {
+		t.Skip("the working directory of a process is read from /proc here, without lsof")
+	}
+
+	tr := newTestRepo(t)
+	tr.r.endWait = 100 * time.Millisecond
+	ref := tr.start(t, "done", "0")
+	tr.awaitExit(t)
+	writeFile(t, "x", tr.r.JobNotes("issue-7", 7), "log.md")
+
+	tr.r.runner = lonePS{Runner: tr.r.runner}
+
+	_, err := tr.r.KeepNotes(t.Context(), core.KeepNotes{Issue: 7, ID: ref.ID, Worktree: "issue-7", RequestedAt: time.Now().Add(-time.Minute)})
+	require.ErrorIs(t, err, ErrStillWorking)
+	require.ErrorIs(t, err, errNotListed)
+	assert.ErrorContains(t, err, "is not known")
+	assert.NoDirExists(t, filepath.Join(tr.gitDir, "implement-issue", "7"), "nothing is copied")
+
+	err = tr.r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"})
+	require.ErrorIs(t, err, errNotListed)
+	assert.DirExists(t, tr.r.worktreePath("issue-7"))
+	assert.DirExists(t, tr.r.jobDir("issue-7"))
 }
