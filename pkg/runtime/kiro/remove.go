@@ -44,8 +44,13 @@ const removeTimeout = 2 * time.Minute
 // When it cannot tell whether a kiro-cli runs for the worker, as when the processes cannot be listed (see
 // kiroRunsSure), it removes nothing and returns an error. The processes are looked at the same way when the job
 // directory is gone but the worktree is left, as when the job directory was deleted by hand: a kiro-cli that runs in
-// the worktree stops the removal then too.
+// the worktree stops the removal then too. A cmd.Worktree that is not the name of a worktree is refused with an error
+// wrapping ErrInvalidName before anything is touched.
 func (r *Runtime) RemoveWorker(ctx context.Context, cmd core.RemoveWorker) error {
+	if err := checkName(cmd.Worktree); err != nil {
+		return err
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, removeTimeout)
 	defer cancel()
 

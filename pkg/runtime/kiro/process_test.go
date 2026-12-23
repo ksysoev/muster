@@ -233,7 +233,7 @@ func TestRuntime_ResumedSession(t *testing.T) {
 	require.Len(t, obs, 1)
 	assert.Equal(t, core.WorkerWorking, obs[0].Observed.State, "observed working")
 
-	_, err = tr.r.KeepNotes(t.Context(), core.KeepNotes{Issue: 7, ID: ref.ID, RequestedAt: time.Now().Add(-time.Minute)})
+	_, err = tr.r.KeepNotes(t.Context(), core.KeepNotes{Issue: 7, ID: ref.ID, Worktree: "issue-7", RequestedAt: time.Now().Add(-time.Minute)})
 	require.ErrorIs(t, err, ErrStillWorking)
 	assert.NoDirExists(t, filepath.Join(tr.gitDir, "implement-issue", "7"), "nothing is copied")
 
@@ -259,7 +259,7 @@ func TestRuntime_ResumedInWorktree(t *testing.T) {
 	require.Len(t, obs, 1)
 	assert.Equal(t, core.WorkerWorking, obs[0].Observed.State, "observed working")
 
-	_, err = tr.r.KeepNotes(t.Context(), core.KeepNotes{Issue: 7, ID: ref.ID, RequestedAt: time.Now().Add(-time.Minute)})
+	_, err = tr.r.KeepNotes(t.Context(), core.KeepNotes{Issue: 7, ID: ref.ID, Worktree: "issue-7", RequestedAt: time.Now().Add(-time.Minute)})
 	require.ErrorIs(t, err, ErrStillWorking)
 
 	err = tr.r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"})

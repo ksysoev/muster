@@ -15,7 +15,7 @@ Kiro offered user skills from `~/.agents/skills/<name>/SKILL.md` (seen) and `~/.
 
 ## 2. Starting a worker
 
-Kiro CLI has no background sessions, so muster makes what Claude Code makes itself:
+Kiro CLI has no background sessions, so muster makes what Claude Code makes itself. A worktree name that is not a single path element (empty, `.`, `a/b`, `../x`, an absolute path), which only a damaged log of a run can give, is refused first (`ErrInvalidName`), before anything is made:
 
 1. The worktree `.muster/worktrees/issue-<n>` of the main checkout, detached at the default branch of origin: `git symbolic-ref --short refs/remotes/origin/HEAD`, `git fetch origin <branch>`, `git worktree add --detach <path> origin/<branch>`. The skill makes its own branch. `.muster/` is added to `<git dir>/info/exclude` once. Each git command has its own 2-minute limit; when `git worktree add` fails or runs out of time, what it left is removed (the directory, then `git worktree prune`). A worktree that is there already is reported (`WorktreeExistsError`) and never touched. So is a job directory that is left without its worktree: it is reported as a `WorktreeExistsError` naming the job directory, with the advice to remove it, so that only that issue is skipped and the run goes on.
 2. The job directory `<git common dir>/muster/kiro/issue-<n>`, with `job.json` (issue, worktree, request and start times, pid, session id, and the trust flag the worker was started with, see §5), written through a temporary file and a rename.
@@ -74,6 +74,8 @@ It runs detached in the worker's worktree, like the first turn, with `MUSTER_JOB
 `kiro-cli chat --resume-id sess_<uuid>` resumes a session from any directory, but its tools run in the current one, so the hint to open a worker yourself is `cd .muster/worktrees/issue-<n> && kiro-cli chat --resume-id <id>`.
 
 ## 6. Notes and removal
+
+A worktree name that is not a single path element is refused here too (`ErrInvalidName`, see §2), before anything is touched: no process is looked at, no git command runs, no notes are copied and nothing is removed. muster reports it like any other cleanup error, and the next `muster run` that resumes the run fails the same way, since the record in the log is damaged.
 
 Once kiro-cli has exited, also a session the user resumed (muster waits up to 2 minutes, then reports the worker as still working; while `ps` fails, or the working directory of a running kiro-cli of the user cannot be read, it cannot tell and waits the same way, and copies nothing if it still cannot tell then), and unless its last message is a question that was not answered (a `result.md` newer than the stream means the user answered it in the resumed session and the worker finished there), the notes in `<job dir>/implement-issue/<n>` are copied to `<git common dir>/implement-issue/<n>` exactly as for Claude Code workers: through a copy that is checked before it is put in place, with earlier notes renamed to `<n>.prev-<timestamp>` and never deleted. The job directory is found the same way for the notes and for the removal: by the session id, or else as the one named after the worker's worktree, also when its `job.json` is missing or has no session id. So no job directory is deleted whose notes were not looked at first. Then muster removes the worker:
 

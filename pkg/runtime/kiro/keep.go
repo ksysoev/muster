@@ -35,8 +35,13 @@ const endWait = 2 * time.Minute
 // <issue>.prev-<timestamp>. Once the job directory is gone, the notes kept before are found there.
 //
 // It first waits until kiro-cli has exited. It returns errors wrapping ErrStillWorking, also when it cannot tell
-// whether kiro-cli has exited (see awaitExit), ErrAsksQuestion, ErrLinkOutside or ErrCopyDiffers.
+// whether kiro-cli has exited (see awaitExit), ErrAsksQuestion, ErrLinkOutside or ErrCopyDiffers. A cmd.Worktree that is not
+// the name of a worktree is refused with an error wrapping ErrInvalidName before anything is touched.
 func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.NotesKept, error) {
+	if err := checkName(cmd.Worktree); err != nil {
+		return core.NotesKept{}, err
+	}
+
 	// The job directory is the one RemoveWorker deletes, see locateWorker.
 	dir, j, found, err := r.locateWorker(cmd.ID, cmd.Worktree)
 	if err != nil {

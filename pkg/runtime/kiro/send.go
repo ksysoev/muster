@@ -227,9 +227,22 @@ func samePath(a, b string) bool {
 	return errA == nil && errB == nil && ra == rb
 }
 
-// validName reports whether name is the name of a worktree: one element of a path.
+// ErrInvalidName is wrapped by the errors of StartWorker, KeepNotes and RemoveWorker for a worktree name that is not one
+// element of a path, as a damaged log of a run may give. Nothing is looked at, made or removed then.
+var ErrInvalidName = errors.New("invalid worktree name")
+
+// checkName returns an error wrapping ErrInvalidName when name is not the name of a worktree, see validName.
+func checkName(name string) error {
+	if !validName(name) {
+		return fmt.Errorf("%w %q", ErrInvalidName, name)
+	}
+
+	return nil
+}
+
+// validName reports whether name is the name of a worktree: one element of a path that is not the directory itself.
 func validName(name string) bool {
-	return name != "" && filepath.IsLocal(name) && filepath.Base(name) == name
+	return name != "" && name != "." && filepath.IsLocal(name) && filepath.Base(name) == name
 }
 
 // resume starts kiro-cli chat --resume-id with text for the job j in the job directory dir, detached in its worktree,
