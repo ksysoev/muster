@@ -44,10 +44,15 @@ var ErrJobLeft = errors.New("a job directory is left from an earlier worker")
 // then. It returns an
 // error wrapping core.ErrStartUnknown when kiro-cli was started but gave no session id in time, or when ctx was
 // canceled meanwhile: FindWorker finds it later from the job directory. Any other error means no worker runs, and what
-// was made for it is removed.
+// was made for it is removed. A cmd.Worktree that is not the name of a worktree is refused with an error wrapping
+// ErrInvalidName before anything is touched.
 //
 //nolint:gocritic // hugeParam: the signature is core.Runtime's
 func (r *Runtime) StartWorker(ctx context.Context, cmd core.StartWorker) (core.WorkerRef, error) {
+	if err := checkName(cmd.Worktree); err != nil {
+		return core.WorkerRef{}, err
+	}
+
 	path := r.worktreePath(cmd.Worktree)
 
 	if _, err := os.Lstat(path); err == nil {
