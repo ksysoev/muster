@@ -509,3 +509,71 @@ func TestRuntime_UnknownWorkingDirectory(t *testing.T) {
 	assert.DirExists(t, tr.r.worktreePath("issue-7"))
 	assert.DirExists(t, tr.r.jobDir("issue-7"))
 }
+
+// When the job directory is gone but the worktree is left, as when the job directory was deleted by hand, the
+// processes are looked at as for a job that is found: a kiro-cli in the worktree, or a look that cannot tell, stops the
+// removal, and nothing is removed.
+func TestRuntime_RemoveWorker_NoJobDirectory(t *testing.T) {
+	tests := []struct {
+		setup    func(t *testing.T, tr *testRepo, worktree string)
+		want     error
+		name     string
+		wantText string
+	}{
+		{name: "no kiro-cli in the worktree", setup: func(*testing.T, *testRepo, string) {}},
+		{
+			name: "kiro-cli in the worktree",
+			setup: func(t *testing.T, tr *testRepo, worktree string) {
+				t.Helper()
+				tr.runFake(t, worktree, "chat", "--resume")
+			},
+			want: ErrStillRunning,
+		},
+		{
+			name: "processes not listed",
+			setup: func(_ *testing.T, tr *testRepo, _ string) {
+				tr.withoutPS(-1)
+			},
+			want:     errNotListed,
+			wantText: "nothing is removed",
+		},
+		{
+			name: "working directory not known",
+			setup: func(t *testing.T, tr *testRepo, _ string) {
+				t.Helper()
+				tr.r.runner = lonePS{Runner: tr.r.runner, pid: zombie(t)}
+			},
+			want:     errNotListed,
+			wantText: "is not known",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tr := newTestRepo(t)
+			ref := tr.start(t, "done", "0")
+			tr.awaitExit(t)
+
+			worktree := tr.r.worktreePath("issue-7")
+			gitIn(t, worktree, "switch", "-q", "-c", "feat/7")
+			require.NoError(t, os.RemoveAll(tr.r.jobDir("issue-7")))
+			tt.setup(t, tr, worktree)
+
+			err := tr.r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"})
+
+			if tt.want == nil {
+				require.NoError(t, err)
+				assert.NoDirExists(t, worktree)
+				assert.Empty(t, gitIn(t, tr.dir, "branch", "--list", "feat/7"), "the branch is deleted")
+
+				return
+			}
+
+			require.ErrorIs(t, err, tt.want)
+			assert.ErrorContains(t, err, tt.wantText)
+			assert.ErrorContains(t, err, worktree)
+			assert.DirExists(t, worktree, "nothing is removed")
+			assert.NotEmpty(t, gitIn(t, tr.dir, "branch", "--list", "feat/7"), "the branch is kept")
+		})
+	}
+}

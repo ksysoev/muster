@@ -42,7 +42,9 @@ const removeTimeout = 2 * time.Minute
 // ignored. It returns an error wrapping ErrStillRunning
 // when kiro-cli still runs, also one that resumes the session of the worker (see processes.kiro), and one wrapping ErrWorktreeLeft when git left something.
 // When it cannot tell whether a kiro-cli runs for the worker, as when the processes cannot be listed (see
-// kiroRunsSure), it removes nothing and returns an error.
+// kiroRunsSure), it removes nothing and returns an error. The processes are looked at the same way when the job
+// directory is gone but the worktree is left, as when the job directory was deleted by hand: a kiro-cli that runs in
+// the worktree stops the removal then too.
 func (r *Runtime) RemoveWorker(ctx context.Context, cmd core.RemoveWorker) error {
 	ctx, cancel := context.WithTimeout(ctx, removeTimeout)
 	defer cancel()
@@ -55,18 +57,16 @@ func (r *Runtime) RemoveWorker(ctx context.Context, cmd core.RemoveWorker) error
 		return err
 	}
 
-	if found {
-		// The removal must not guess: a job whose process id is not recorded, or that has no job.json, has nothing but
-		// the list of the processes to say that its kiro-cli runs.
-		pid, running, err := r.kiroRunsSure(ctx, dir, &j)
-
-		switch {
-		case err != nil && ctx.Err() != nil:
-			return ctx.Err()
-		case err != nil:
-			return fmt.Errorf("cannot tell whether kiro-cli still runs in %s, nothing is removed: %w", path, err)
-		case running:
-			return fmt.Errorf("%w (pid %d) in %s", ErrStillRunning, pid, path)
+	switch {
+	case found:
+		if err := r.refuseWhileRunning(ctx, dir, &j, path); err != nil {
+			return err
+		}
+	case !workfiles.IsGone(path):
+		// The job directory is gone, as when it was deleted by hand, but a session the user opened in the worktree may
+		// still run there: the look at the processes is as strict as for a job that is found.
+		if err := r.refuseWhileRunning(ctx, r.jobDir(cmd.Worktree), &job{}, path); err != nil {
+			return err
 		}
 	}
 
@@ -86,6 +86,26 @@ func (r *Runtime) RemoveWorker(ctx context.Context, cmd core.RemoveWorker) error
 		if left != "" && !workfiles.IsGone(left) {
 			return fmt.Errorf("%w: %s", ErrWorktreeLeft, left)
 		}
+	}
+
+	return nil
+}
+
+// refuseWhileRunning returns an error when the kiro-cli of the job j in the job directory dir, or one in its worktree at
+// path, runs, see kiroRunsSure: one wrapping ErrStillRunning, or ctx.Err() when ctx was canceled meanwhile, or one that
+// says that nothing is removed when it cannot tell. dir need not exist. The removal must not guess: a job whose process
+// id is not recorded, that has no job.json or no job directory, has nothing but the list of the processes to say that
+// its kiro-cli runs.
+func (r *Runtime) refuseWhileRunning(ctx context.Context, dir string, j *job, path string) error {
+	pid, running, err := r.kiroRunsSure(ctx, dir, j)
+
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return ctx.Err()
+	case err != nil:
+		return fmt.Errorf("cannot tell whether kiro-cli still runs in %s, nothing is removed: %w", path, err)
+	case running:
+		return fmt.Errorf("%w (pid %d) in %s", ErrStillRunning, pid, path)
 	}
 
 	return nil
