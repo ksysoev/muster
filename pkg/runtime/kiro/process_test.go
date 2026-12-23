@@ -510,21 +510,6 @@ func TestRuntime_UnknownWorkingDirectory(t *testing.T) {
 	assert.DirExists(t, tr.r.jobDir("issue-7"))
 }
 
-// resumeIn starts the fake kiro-cli as kiro-cli chat --resume in dir, as a session the user opens there, and stops it
-// when the test ends.
-func (tr *testRepo) resumeIn(t *testing.T, dir string) {
-	t.Helper()
-
-	cmd := exec.CommandContext(t.Context(), tr.fake, "chat", "--resume") //nolint:gosec // G204: the test's own fake kiro-cli
-	cmd.Dir = dir
-
-	cmd.Env = append(os.Environ(), "FAKE_SLEEP=30")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	require.NoError(t, cmd.Start())
-	t.Cleanup(func() { _ = cmd.Wait() })
-	killAtEnd(t, cmd.Process.Pid)
-}
-
 // When the job directory is gone but the worktree is left, as when the job directory was deleted by hand, the
 // processes are looked at as for a job that is found: a kiro-cli in the worktree, or a look that cannot tell, stops the
 // removal, and nothing is removed.
@@ -540,7 +525,7 @@ func TestRuntime_RemoveWorker_NoJobDirectory(t *testing.T) {
 			name: "kiro-cli in the worktree",
 			setup: func(t *testing.T, tr *testRepo, worktree string) {
 				t.Helper()
-				tr.resumeIn(t, worktree)
+				tr.runFake(t, worktree, "chat", "--resume")
 			},
 			want: ErrStillRunning,
 		},
