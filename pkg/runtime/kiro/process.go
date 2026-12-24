@@ -135,8 +135,15 @@ func parseProcesses(out string) processes {
 	return ps
 }
 
-// interpreters run a script named by their first argument, as kiro-cli may be.
-var interpreters = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "env": true, "node": true}
+// isInterpreter reports whether program runs a script named by its first argument, as kiro-cli may be.
+func isInterpreter(program string) bool {
+	switch program {
+	case "sh", "bash", "zsh", "dash", "env", "node":
+		return true
+	default:
+		return false
+	}
+}
 
 // isKiro reports whether the program of command is kiro-cli: its first word, or its second after an interpreter such
 // as sh, is a path whose last element is kiro-cli.
@@ -149,7 +156,7 @@ func isKiro(command string) bool {
 	case filepath.Base(words[0]) == kiroCLI:
 		return true
 	default:
-		return len(words) > 1 && interpreters[filepath.Base(words[0])] && filepath.Base(words[1]) == kiroCLI
+		return len(words) > 1 && isInterpreter(filepath.Base(words[0])) && filepath.Base(words[1]) == kiroCLI
 	}
 }
 

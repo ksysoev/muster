@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -195,16 +196,15 @@ func newWorld(t *testing.T) *world {
 
 	w.write(t, "x", w.config, "skills", "implement-issue", "SKILL.md")
 
-	prev := []time.Duration{pollInterval, pullRequestInterval, backlogInterval, answerInterval, answerPoll}
-	pollInterval, pullRequestInterval, backlogInterval = 10*time.Millisecond, time.Millisecond, time.Millisecond
-	answerInterval, answerPoll = 5*time.Millisecond, 5*time.Millisecond
-
-	t.Cleanup(func() {
-		pollInterval, pullRequestInterval, backlogInterval = prev[0], prev[1], prev[2]
-		answerInterval, answerPoll = prev[3], prev[4]
-	})
-
 	return w
+}
+
+// quickCommand returns the root command with intervals short enough for a test.
+func quickCommand() *cobra.Command {
+	return initCommand(BuildInfo{Version: "dev", AppName: "app"}, intervals{
+		workers: 10 * time.Millisecond, pullRequests: time.Millisecond, backlog: time.Millisecond,
+		answers: 5 * time.Millisecond, answerPoll: 5 * time.Millisecond,
+	})
 }
 
 func (*world) write(t *testing.T, data string, elem ...string) {
@@ -313,7 +313,7 @@ func (*world) muster(ctx context.Context, w io.Writer, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	cmd := InitCommand(BuildInfo{Version: "dev", AppName: "app"}) //nolint:contextcheck // cmd.ExecuteContext below passes ctx, which the linter does not see
+	cmd := quickCommand() //nolint:contextcheck // cmd.ExecuteContext below passes ctx, which the linter does not see
 	cmd.SetOut(w)
 	cmd.SetErr(w)
 	cmd.SetArgs(append([]string{"run", "--no-merge", "--yes", "--log-level=error"}, args...))
@@ -888,7 +888,7 @@ func TestRun_APIKeyNeedsConfirmation(t *testing.T) {
 	w := newWorld(t)
 	t.Setenv("ANTHROPIC_API_KEY", "sk-secret")
 
-	cmd := InitCommand(BuildInfo{Version: "dev", AppName: "app"})
+	cmd := quickCommand()
 
 	var out bytes.Buffer
 

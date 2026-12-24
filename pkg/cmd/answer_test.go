@@ -21,7 +21,7 @@ import (
 
 // answerCmd executes "muster answer" with args and in as its standard input and returns its output and error.
 func answerCmd(ctx context.Context, in string, args ...string) (string, error) {
-	cmd := InitCommand(BuildInfo{Version: "dev", AppName: "app"}) //nolint:contextcheck // cmd.ExecuteContext below passes ctx, which the linter does not see
+	cmd := quickCommand() //nolint:contextcheck // cmd.ExecuteContext below passes ctx, which the linter does not see
 
 	var out bytes.Buffer
 
@@ -344,11 +344,6 @@ func TestAnswerText(t *testing.T) {
 func handed(t *testing.T) (*answerer, *store.Log) {
 	t.Helper()
 
-	prevPoll, prevPatience := answerPoll, answerPatience
-	answerPoll = time.Millisecond
-
-	t.Cleanup(func() { answerPoll, answerPatience = prevPoll, prevPatience })
-
 	dir := t.TempDir()
 
 	log, err := store.Open(dir, systemClock{})
@@ -358,6 +353,7 @@ func handed(t *testing.T) (*answerer, *store.Log) {
 
 	a := newAnswerer(runKey{Repo: "o/r"}, dir, io.Discard)
 	a.inUse = func(string) (bool, error) { return true, nil }
+	a.poll = time.Millisecond
 
 	return a, log
 }
@@ -441,7 +437,7 @@ func TestAnswerer_HandOver(t *testing.T) {
 			a, log := handed(t)
 
 			if tt.late {
-				answerPatience = time.Millisecond
+				a.patience = time.Millisecond
 			}
 
 			ctx, cancel := context.WithCancel(t.Context())

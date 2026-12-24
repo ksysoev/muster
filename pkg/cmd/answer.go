@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,12 +25,12 @@ import (
 // maxAnswer is the most bytes of an answer. It becomes an argument of the agent's program, which an operating system limits.
 const maxAnswer = 100_000
 
-// The times of waiting for a running muster run to send an answer. They are variables for tests only.
-var (
-	// answerPoll is the time between two looks at the log.
-	answerPoll = 250 * time.Millisecond
-	// answerPatience is how long to wait. A run that is starting a worker takes no answer for up to two minutes.
-	answerPatience = 5 * time.Minute
+// The times of waiting for a running muster run to send an answer. An answerer has its own.
+const (
+	// defaultAnswerPoll is the time between two looks at the log.
+	defaultAnswerPoll = 250 * time.Millisecond
+	// defaultAnswerPatience is how long to wait. A run that is starting a worker takes no answer for up to two minutes.
+	defaultAnswerPatience = 5 * time.Minute
 )
 
 // newAnswerCommand creates the "answer" subcommand.
@@ -64,7 +65,7 @@ func newAnswerCommand(flags *cmdFlags) *cobra.Command {
 				return err
 			}
 
-			return runAnswer(cmd, flags.ConfigPath, repo, yes, args)
+			return runAnswer(cmd, flags, repo, yes, args)
 		},
 	}
 
@@ -77,7 +78,7 @@ func newAnswerCommand(flags *cmdFlags) *cobra.Command {
 
 // runAnswer gives the answer in args, or on standard input, to the worker of the issue in args and prints how that went.
 // yes agrees to bill metered usage.
-func runAnswer(cmd *cobra.Command, configPath, repo string, yes bool, args []string) error {
+func runAnswer(cmd *cobra.Command, flags *cmdFlags, repo string, yes bool, args []string) error {
 	ctx := cmd.Context()
 
 	issue, err := strconv.Atoi(strings.TrimPrefix(args[0], "#"))
@@ -85,12 +86,13 @@ func runAnswer(cmd *cobra.Command, configPath, repo string, yes bool, args []str
 		return fmt.Errorf("invalid issue %q: must be an issue number", args[0])
 	}
 
-	a, err := openAnswerer(cmd, configPath, repo)
+	a, err := openAnswerer(cmd, flags.ConfigPath, repo)
 	if err != nil {
 		return err
 	}
 
 	a.yes = yes
+	a.poll = cmp.Or(flags.intervals.answerPoll, a.poll)
 
 	if !fromInput(args[1:]) {
 		a.in = cmd.InOrStdin()
@@ -250,13 +252,19 @@ type answerer struct {
 	// agent is the program that runs the workers, as the log records it.
 	agent string
 	key   runKey
+	// poll is the time between two looks at the log of a running muster, and patience how long to wait for it.
+	poll     time.Duration
+	patience time.Duration
 	// yes agrees to bill metered usage without asking.
 	yes bool
 }
 
 // newAnswerer returns the answerer of the run key in the run directory dir. It says on out when it has to wait.
 func newAnswerer(key runKey, dir string, out io.Writer) *answerer {
-	a := &answerer{key: key, dir: dir, out: out, box: store.NewAnswerBox(dir), inUse: store.InUse}
+	a := &answerer{
+		key: key, dir: dir, out: out, box: store.NewAnswerBox(dir), inUse: store.InUse,
+		poll: defaultAnswerPoll, patience: defaultAnswerPatience,
+	}
 	a.direct = a.send
 
 	return a
@@ -380,7 +388,7 @@ func (a *answerer) handOver(ctx context.Context, r *core.AnswerRequest) (settled
 
 	_, _ = fmt.Fprintln(a.out, "Handed the answer to the running muster, waiting until it is sent...")
 
-	timeout := time.NewTimer(answerPatience)
+	timeout := time.NewTimer(a.patience)
 	defer timeout.Stop()
 
 	for {
@@ -412,12 +420,12 @@ func (a *answerer) handOver(ctx context.Context, r *core.AnswerRequest) (settled
 		}
 
 		select {
-		case <-time.After(answerPoll):
+		case <-time.After(a.poll):
 			continue
 		case <-ctx.Done():
 			err = errors.New("interrupted")
 		case <-timeout.C:
-			err = fmt.Errorf("the running muster did not send the answer within %s", answerPatience)
+			err = fmt.Errorf("the running muster did not send the answer within %s", a.patience)
 		}
 
 		return true, a.takeBack(r, err)

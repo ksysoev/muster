@@ -46,10 +46,26 @@ const (
 	stepReviewing    = "reviewing"
 )
 
-// phaseSteps are the steps of phases 2 to 8 of the implement-issue skill.
-var phaseSteps = map[string]string{
-	"2": stepExploring, "3": stepPlanning, "4": stepImplementing, "5": stepReviewing, "6": "verifying", "7": "PR open",
-	"8": "waiting for CI",
+// phaseStep returns the step of phase, 2 to 8, of the implement-issue skill, or "" for another one.
+func phaseStep(phase string) string {
+	switch phase {
+	case "2":
+		return stepExploring
+	case "3":
+		return stepPlanning
+	case "4":
+		return stepImplementing
+	case "5":
+		return stepReviewing
+	case "6":
+		return "verifying"
+	case "7":
+		return "PR open"
+	case "8":
+		return "waiting for CI"
+	default:
+		return ""
+	}
 }
 
 // logStep returns the phase of the last entry of the log at path that names one, or "" when the log is missing or
@@ -101,7 +117,7 @@ func entryStep(line string) string {
 
 	var step string
 	if m := logPhase.FindStringSubmatch(l); m != nil {
-		step = phaseSteps[m[1]]
+		step = phaseStep(m[1])
 	}
 
 	switch m := logRound.FindStringSubmatch(l); {

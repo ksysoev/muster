@@ -16,6 +16,7 @@ linters:
     - exhaustive
     - forcetypeassert
     - funlen
+    - gochecknoglobals
     - gocognit
     - goconst
     - gocritic
@@ -237,6 +238,7 @@ linters:
     rules:
       - linters:
           - funlen
+          - gochecknoglobals
           - gocognit
           - goconst
           - gocyclo

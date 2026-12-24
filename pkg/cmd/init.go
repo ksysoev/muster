@@ -4,6 +4,7 @@ package cmd
 import (
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -17,19 +18,37 @@ type BuildInfo struct {
 	AppName string
 }
 
+// intervals are the times between two looks of the commands. A zero one stands for its default; only tests set them.
+type intervals struct {
+	// workers, pullRequests, backlog and answers are how often "muster run" looks at each of them.
+	workers      time.Duration
+	pullRequests time.Duration
+	backlog      time.Duration
+	answers      time.Duration
+	// answerPoll is how often "muster answer" looks at the log of a running muster.
+	answerPoll time.Duration
+}
+
 type cmdFlags struct {
 	version    string
 	appName    string
 	ConfigPath string `mapstructure:"config"`
 	LogLevel   string `mapstructure:"log_level"`
-	TextFormat bool   `mapstructure:"log_text"`
+	intervals  intervals
+	TextFormat bool `mapstructure:"log_text"`
 }
 
 // InitCommand initializes the root command of the CLI application with its subcommands and flags.
 func InitCommand(build BuildInfo) *cobra.Command {
+	return initCommand(build, intervals{})
+}
+
+// initCommand is InitCommand with the intervals of the commands.
+func initCommand(build BuildInfo, every intervals) *cobra.Command {
 	flags := cmdFlags{
-		version: build.Version,
-		appName: build.AppName,
+		version:   build.Version,
+		appName:   build.AppName,
+		intervals: every,
 	}
 
 	cmd := &cobra.Command{

@@ -10,10 +10,10 @@ import (
 	"github.com/ksysoev/muster/pkg/cmd"
 )
 
-var (
-	version = "dev"
-	name    = "muster"
-)
+const name = "muster"
+
+// version is a variable so that a build can set it with -ldflags "-X main.version=...".
+var version = "dev"
 
 // main executes the entry point of the application, delegating to runApp for command execution and lifecycle management.
 func main() {

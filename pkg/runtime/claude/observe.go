@@ -18,8 +18,15 @@ const (
 	stateFailed  = "failed"
 )
 
-// permissionPrompts are the values of waitingFor that ask the user to allow something.
-var permissionPrompts = []string{"permission prompt", "sandbox request", "worker request", "goal proposal"}
+// asksPermission reports whether waitingFor, of a row of claude agents, asks the user to allow something.
+func asksPermission(waitingFor string) bool {
+	switch waitingFor {
+	case "permission prompt", "sandbox request", "worker request", "goal proposal":
+		return true
+	default:
+		return false
+	}
+}
 
 // ObserveWorkers reports the result of every worker that wrote one and the state of the others. The sessions are
 // listed before the notes are read, so a result written just before a session ended is never missed. When the list
@@ -151,7 +158,7 @@ func (r *Runtime) observeWaiting(o *core.WorkerObserved, w *core.Worker, row *ag
 			slog.Debug("Time of the prompt not known", slog.Any("error", err))
 		}
 
-		if !slices.Contains(permissionPrompts, row.WaitingFor) {
+		if !asksPermission(row.WaitingFor) {
 			return ask(o, core.BlockedOnDialog, &last, r.prompt(w.ID, &last)), nil
 		}
 
