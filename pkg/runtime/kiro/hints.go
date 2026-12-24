@@ -49,9 +49,10 @@ func (h Hints) Remove(id string) string {
 // Sessions returns kiro-cli chat --list-sessions, which lists the sessions.
 func (Hints) Sessions() string { return kiroCLI + " chat --list-sessions" }
 
-// InspectSessions returns the command that shows the jobs of the workers, which muster reads.
+// InspectSessions returns the command that shows the jobs of the workers, which muster reads. The path is quoted
+// for a POSIX shell, but not the pattern, which the shell expands.
 func (h Hints) InspectSessions() string {
-	return "cat " + h.Jobs() + "/*/" + jobFile
+	return "cat " + shellWord(h.Jobs()) + "/*/" + jobFile
 }
 
 // Jobs returns the directory that holds the job directories of all workers.

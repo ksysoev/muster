@@ -114,3 +114,12 @@ func TestHints_Remove_GitDirOutside(t *testing.T) {
 	assert.Equal(t, "git worktree remove .muster/worktrees/issue-7 && rm -r '"+jobs+"/issue-7'", h.Remove("sess_1"))
 	assert.Equal(t, "git worktree remove .muster/worktrees/<name> && rm -r '"+jobs+"'/<name>", h.Remove("sess_9"))
 }
+
+func TestHints_InspectSessions_GitDirOutside(t *testing.T) {
+	gitDir := filepath.Join(t.TempDir(), "git dirs", "repo")
+	jobs := filepath.ToSlash(jobsRoot(gitDir))
+
+	h := NewHints(t.TempDir(), gitDir)
+
+	assert.Equal(t, "cat '"+jobs+"'/*/job.json", h.InspectSessions())
+}
