@@ -34,7 +34,12 @@ const billingReminder = "Reminder: Kiro workers use the credits of your Kiro pla
 
 // userHome returns the user's home directory.
 func userHome() (string, error) {
-	return os.UserHomeDir()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("failed to find the home directory: %w", err)
+	}
+
+	return home, nil
 }
 
 // CheckAgents returns an error when kiro-cli is not installed, wrapping ErrNotFound, or not logged in, wrapping

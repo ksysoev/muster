@@ -154,7 +154,11 @@ func atEOF(br *bufio.Reader) (bool, error) {
 		return true, nil
 	}
 
-	return false, err
+	if err != nil {
+		return false, fmt.Errorf("failed to look for the end of the file: %w", err)
+	}
+
+	return false, nil
 }
 
 // decodeLine decodes one line of the log and checks it is the event with sequence number wantSeq.

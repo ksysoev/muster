@@ -154,7 +154,7 @@ func (b *AnswerBox) Take(ctx context.Context) ([]core.AnswerRequest, error) {
 		}
 	}
 
-	return requests, failed
+	return requests, failed //nolint:wrapcheck // cmp.Or picked one of the errors of take, which have context
 }
 
 // take returns the request with id and removes it. It returns false when the request was withdrawn or is none.

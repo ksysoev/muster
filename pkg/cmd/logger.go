@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 )
@@ -21,7 +22,11 @@ type ContextHandler struct {
 func (h ContextHandler) Handle(ctx context.Context, r slog.Record) error {
 	r.AddAttrs(slog.String("app", h.app), slog.String("ver", h.ver))
 
-	return h.Handler.Handle(ctx, r)
+	if err := h.Handler.Handle(ctx, r); err != nil {
+		return fmt.Errorf("failed to handle the log record: %w", err)
+	}
+
+	return nil
 }
 
 // initLogger initializes the default logger for the application using slog.
@@ -29,7 +34,7 @@ func (h ContextHandler) Handle(ctx context.Context, r slog.Record) error {
 func initLogger(flags *cmdFlags) error {
 	var logLevel slog.Level
 	if err := logLevel.UnmarshalText([]byte(flags.LogLevel)); err != nil {
-		return err
+		return fmt.Errorf("invalid log level: %w", err)
 	}
 
 	options := &slog.HandlerOptions{

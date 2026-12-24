@@ -3,6 +3,7 @@ package claude
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -421,4 +422,12 @@ func TestMessage_isQuestion(t *testing.T) {
 			assert.Equal(t, tt.want, (&message{Text: tt.text}).isQuestion())
 		})
 	}
+}
+
+func TestReadLastMessage_Unreadable(t *testing.T) {
+	var pathErr *fs.PathError
+
+	_, err := readLastMessage(t.TempDir(), tailSize)
+	require.ErrorAs(t, err, &pathErr)
+	assert.ErrorContains(t, err, "failed to read the end of the transcript: ")
 }

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"io"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -72,4 +73,20 @@ func TestRootCommand_InvalidLogLevel(t *testing.T) {
 	cmd.SetArgs([]string{"--log-level=bogus"})
 
 	require.Error(t, cmd.Execute())
+}
+
+// failingWriter is an io.Writer that takes nothing.
+type failingWriter struct{}
+
+// Write fails with io.ErrClosedPipe.
+func (failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestVersionCommand_WriteFails(t *testing.T) {
+	cmd := newVersionCommand(&cmdFlags{version: "dev"})
+	cmd.SetOut(failingWriter{})
+	cmd.SetArgs(nil)
+
+	err := cmd.RunE(cmd, nil)
+	require.ErrorIs(t, err, io.ErrClosedPipe)
+	assert.ErrorContains(t, err, "failed to print the version: ")
 }

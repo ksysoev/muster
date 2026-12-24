@@ -113,7 +113,7 @@ func (r *Runtime) awaitTurnEnd(ctx context.Context, id string) error {
 		}
 
 		if !r.now().Before(until) {
-			return cmp.Or(err, ErrStillWorking)
+			return cmp.Or(err, ErrStillWorking) //nolint:wrapcheck // picks one of two errors of this package
 		}
 
 		select {

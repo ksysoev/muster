@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -752,4 +754,25 @@ func TestHelperHoldLock(t *testing.T) {
 	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 
 	require.NoError(t, l.Close())
+}
+
+func TestAtEOF(t *testing.T) {
+	tests := []struct {
+		r       io.Reader
+		wantErr error
+		name    string
+		want    bool
+	}{
+		{name: "nothing left", r: strings.NewReader(""), want: true},
+		{name: "more to read", r: strings.NewReader("x")},
+		{name: "unreadable", r: iotest.ErrReader(fs.ErrPermission), wantErr: fs.ErrPermission},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := atEOF(bufio.NewReader(tt.r))
+			require.ErrorIs(t, err, tt.wantErr)
+			assert.Equal(t, tt.want, got)
+		})
+	}
 }

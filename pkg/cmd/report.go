@@ -194,7 +194,7 @@ func (r *reporter) answer(e *core.Event, s *core.State) {
 func (r *reporter) fix(e *core.Event, s *core.State) error {
 	// The payloads of these events have fields of the same names.
 	var p core.FixFailed
-	if err := json.Unmarshal(e.Payload, &p); err != nil {
+	if err := decodeEvent(e, &p); err != nil {
 		return err
 	}
 
@@ -223,7 +223,7 @@ func (r *reporter) fix(e *core.Event, s *core.State) error {
 		r.line("#%d: the fix may not have reached worker %s (%s), paste it yourself: %s", p.Issue, p.ID, p.Reason, r.hints.Attach(p.ID))
 	default:
 		var g core.GaveUp
-		if err := json.Unmarshal(e.Payload, &g); err != nil {
+		if err := decodeEvent(e, &g); err != nil {
 			return err
 		}
 
@@ -338,7 +338,7 @@ func (r *reporter) waits(s *core.State) {
 func (r *reporter) merge(e *core.Event, s *core.State) error {
 	// The payloads of these events have fields of the same names.
 	var p core.MergeFinished
-	if err := json.Unmarshal(e.Payload, &p); err != nil {
+	if err := decodeEvent(e, &p); err != nil {
 		return err
 	}
 
@@ -600,7 +600,7 @@ func (r *reporter) cleanup(e *core.Event, s *core.State) error {
 	switch e.Type {
 	case core.EventPullRequestObserved:
 		var p core.PullRequestObserved
-		if err := json.Unmarshal(e.Payload, &p); err != nil {
+		if err := decodeEvent(e, &p); err != nil {
 			return err
 		}
 
@@ -636,7 +636,7 @@ func (r *reporter) cleanup(e *core.Event, s *core.State) error {
 		}
 	case core.EventNotesKept:
 		var p core.NotesKept
-		if err := json.Unmarshal(e.Payload, &p); err != nil {
+		if err := decodeEvent(e, &p); err != nil {
 			return err
 		}
 
@@ -650,18 +650,27 @@ func (r *reporter) cleanup(e *core.Event, s *core.State) error {
 		}
 	case core.EventWorkerRemoved:
 		var p core.WorkerRemoved
-		if err := json.Unmarshal(e.Payload, &p); err != nil {
+		if err := decodeEvent(e, &p); err != nil {
 			return err
 		}
 
 		r.line("#%d: worker %s removed", p.Issue, p.ID)
 	default:
 		var p core.WorkerRemoveFailed
-		if err := json.Unmarshal(e.Payload, &p); err != nil {
+		if err := decodeEvent(e, &p); err != nil {
 			return err
 		}
 
 		r.line("#%d: worker %s not removed (%s)", p.Issue, p.ID, p.Reason)
+	}
+
+	return nil
+}
+
+// decodeEvent decodes the payload of e into v.
+func decodeEvent(e *core.Event, v any) error {
+	if err := json.Unmarshal(e.Payload, v); err != nil {
+		return fmt.Errorf("failed to decode %s (seq %d): %w", e.Type, e.Seq, err)
 	}
 
 	return nil

@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"time"
 )
@@ -120,7 +121,12 @@ func (l *PendingTasks) Numbers() []int {
 // MarshalJSON encodes the list as the numbers of its issues, for people to read. The facts are not encoded, so a State
 // does not decode back into the same value.
 func (l *PendingTasks) MarshalJSON() ([]byte, error) {
-	return json.Marshal(l.Numbers())
+	b, err := json.Marshal(l.Numbers())
+	if err != nil {
+		return nil, fmt.Errorf("failed to encode the pending tasks: %w", err)
+	}
+
+	return b, nil
 }
 
 // Run is the lifecycle of a run.

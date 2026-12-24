@@ -113,3 +113,30 @@ func TestHasFiles(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, ok, "only older files")
 }
+
+// The errors of the file system keep their cause and say what was done.
+func TestTree_Unreadable(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+
+	tests := []struct {
+		call func() error
+		name string
+		want string
+	}{
+		{name: "sync a directory", call: func() error { return SyncDir(missing) }, want: "failed to open the directory: "},
+		{name: "sync a tree", call: func() error { return SyncDirs(missing) }, want: "failed to sync the directories in " + missing + ": "},
+		{name: "compare", call: func() error { return HoldsTree(t.TempDir(), missing) }, want: "failed to list " + missing + ": "},
+		{name: "copy a tree", call: func() error { return copyTree(missing, t.TempDir()) }, want: "failed to copy the tree: "},
+		{name: "copy a file", call: func() error { return copyFile(missing, missing) }, want: "failed to open the file to copy: "},
+		{name: "copy a link", call: func() error { return copyLink(missing, missing, "l") }, want: "failed to read a symbolic link: "},
+		{name: "make a directory", call: func() error { return makeDir(filepath.Join(missing, "d")) }, want: "failed to make a directory of the copy: "},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.call()
+			require.ErrorIs(t, err, fs.ErrNotExist)
+			require.ErrorContains(t, err, tt.want)
+		})
+	}
+}

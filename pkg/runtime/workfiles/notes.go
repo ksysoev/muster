@@ -37,7 +37,7 @@ func IsGone(path string) bool {
 func HasFiles(dir string, since time.Time) (bool, error) {
 	found := false
 
-	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -47,8 +47,12 @@ func HasFiles(dir string, since time.Time) (bool, error) {
 		}
 
 		info, err := d.Info()
-		if err != nil || info.ModTime().Before(since) {
-			return err
+		if err != nil {
+			return fmt.Errorf("failed to read the time of %s: %w", path, err)
+		}
+
+		if info.ModTime().Before(since) {
+			return nil
 		}
 
 		found = true
@@ -59,7 +63,11 @@ func HasFiles(dir string, since time.Time) (bool, error) {
 		return false, nil
 	}
 
-	return found, err
+	if err != nil {
+		return false, fmt.Errorf("failed to look for files in %s: %w", dir, err)
+	}
+
+	return found, nil
 }
 
 // CopyNotes copies the directory src to dest and checks the copy. The copy is made next to dest, compared with src and
@@ -124,20 +132,25 @@ func CopyNotes(src, dest string, now time.Time) (err error) {
 
 // SyncDirs flushes the directory dir and those in it to disk.
 func SyncDirs(dir string) error {
-	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return err
 		}
 
 		return SyncDir(path)
 	})
+	if err != nil {
+		return fmt.Errorf("failed to sync the directories in %s: %w", dir, err)
+	}
+
+	return nil
 }
 
 // SyncDir flushes the entries of the directory dir to disk.
 func SyncDir(dir string) error {
 	f, err := os.Open(dir)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to open the directory: %w", err)
 	}
 
 	return errors.Join(f.Sync(), f.Close())
@@ -174,58 +187,86 @@ func SetAside(dest string, now time.Time) (string, error) {
 // keep their modification time, which tells the result of one worker from that of the next. It returns an error wrapping
 // ErrLinkOutside for a link that would lose what it points to when src is deleted.
 func copyTree(src, dest string) error {
-	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 
 		rel, err := filepath.Rel(src, path)
-		if err != nil || rel == "." {
-			return err
+		if err != nil {
+			return fmt.Errorf("failed to find the place of %s in the copy: %w", path, err)
+		}
+
+		if rel == "." {
+			return nil
 		}
 
 		to := filepath.Join(dest, rel)
 
 		switch {
 		case d.IsDir():
-			return os.Mkdir(to, 0o750)
+			return makeDir(to)
 		case d.Type()&fs.ModeSymlink != 0:
-			target, err := os.Readlink(path)
-			if err != nil {
-				return err
-			}
-
-			inside := !filepath.IsAbs(target) && filepath.IsLocal(filepath.Join(filepath.Dir(rel), target))
-			if _, err := os.Stat(path); err == nil && !inside {
-				return fmt.Errorf("%w: %s", ErrLinkOutside, path)
-			}
-
-			return os.Symlink(target, to) //nolint:gosec // G122: the link is made in a directory of muster's own
+			return copyLink(path, to, rel)
 		case d.Type().IsRegular():
 			return copyFile(path, to)
 		default:
 			return fmt.Errorf("%s is not a file, directory or symbolic link", path)
 		}
 	})
+	if err != nil {
+		return fmt.Errorf("failed to copy the tree: %w", err)
+	}
+
+	return nil
+}
+
+// makeDir makes the directory dir, whose parent exists.
+func makeDir(dir string) error {
+	if err := os.Mkdir(dir, 0o750); err != nil {
+		return fmt.Errorf("failed to make a directory of the copy: %w", err)
+	}
+
+	return nil
+}
+
+// copyLink makes the symbolic link dest with the target of the link src, which is at rel in the tree that is copied. It
+// returns an error wrapping ErrLinkOutside for a link to something that exists outside the tree.
+func copyLink(src, dest, rel string) error {
+	target, err := os.Readlink(src)
+	if err != nil {
+		return fmt.Errorf("failed to read a symbolic link: %w", err)
+	}
+
+	inside := !filepath.IsAbs(target) && filepath.IsLocal(filepath.Join(filepath.Dir(rel), target))
+	if _, err := os.Stat(src); err == nil && !inside {
+		return fmt.Errorf("%w: %s", ErrLinkOutside, src)
+	}
+
+	if err := os.Symlink(target, dest); err != nil {
+		return fmt.Errorf("failed to make a symbolic link of the copy: %w", err)
+	}
+
+	return nil
 }
 
 // copyFile copies the file src to the new file dest and returns once the copy is on disk.
 func copyFile(src, dest string) error {
 	in, err := os.Open(src)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to open the file to copy: %w", err)
 	}
 
 	defer func() { _ = in.Close() }()
 
 	info, err := in.Stat()
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to read the mode of the file to copy: %w", err)
 	}
 
 	out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm()|0o600)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to make the copy: %w", err)
 	}
 
 	if _, err := io.Copy(out, in); err != nil {
@@ -236,7 +277,11 @@ func copyFile(src, dest string) error {
 		return err
 	}
 
-	return os.Chtimes(dest, info.ModTime(), info.ModTime())
+	if err := os.Chtimes(dest, info.ModTime(), info.ModTime()); err != nil {
+		return fmt.Errorf("failed to set the time of the copy: %w", err)
+	}
+
+	return nil
 }
 
 // HoldsTree returns nil when the directory dir has everything that is in the directory src, with the same contents, and
@@ -263,12 +308,12 @@ func HoldsTree(dir, src string) error {
 
 		wantData, err := os.ReadFile(filepath.Join(src, rel))
 		if err != nil {
-			return err
+			return fmt.Errorf("failed to read the original: %w", err)
 		}
 
 		gotData, err := os.ReadFile(filepath.Join(dir, rel))
 		if err != nil {
-			return err
+			return fmt.Errorf("failed to read the copy: %w", err)
 		}
 
 		if !bytes.Equal(wantData, gotData) {
@@ -297,14 +342,14 @@ func listTree(dir string) (map[string]treeEntry, error) {
 
 		rel, err := filepath.Rel(dir, path)
 		if err != nil {
-			return err
+			return fmt.Errorf("failed to find the place of %s in the tree: %w", path, err)
 		}
 
 		entry := treeEntry{typ: d.Type()}
 
 		if entry.typ&fs.ModeSymlink != 0 {
 			if entry.target, err = os.Readlink(path); err != nil {
-				return err
+				return fmt.Errorf("failed to read a symbolic link: %w", err)
 			}
 		}
 
@@ -312,6 +357,9 @@ func listTree(dir string) (map[string]treeEntry, error) {
 
 		return nil
 	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to list %s: %w", dir, err)
+	}
 
-	return entries, err
+	return entries, nil
 }
