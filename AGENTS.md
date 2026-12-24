@@ -47,7 +47,7 @@ Observe, decide and act are separate. Put new code where its job is:
 
 - `Reduce` is a pure function: no I/O, no clock, no randomness. The same event log gives the same commands. An adapter reports facts; core decides what they mean.
 - `pkg/core` imports only the standard library.
-- `pkg/observe` imports only core; `pkg/engine` only core and observe; an adapter only core and the helpers, never another adapter; a helper only core.
+- Of muster's own packages, `pkg/observe` imports only core; `pkg/engine` only core and observe; an adapter only core and the helpers, never another adapter; a helper only core.
 - Only `pkg/cmd` imports adapters. `cmd/muster` imports only `pkg/cmd`.
 - If you need something that an import rule forbids, define a port in core, implement it in an adapter and wire it in `pkg/cmd`.
 - A new package is unguarded until a `depguard` list names it: add it to `.golangci.yml` and to [Import rules](docs/design.md#import-rules) in the same pull request.
