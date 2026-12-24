@@ -28,6 +28,7 @@ func TestNewAgent(t *testing.T) {
 		agent       string
 		wantErr     string
 		wantNotes   string
+		wantJobs    string
 	}{
 		{
 			name: "not recorded", agent: "", wantRuntime: &claude.Runtime{}, wantHints: claude.Hints{},
@@ -40,6 +41,7 @@ func TestNewAgent(t *testing.T) {
 		{
 			name: "kiro", agent: "kiro", wantRuntime: &kiro.Runtime{}, wantHints: kiro.NewHints(dir, gitDir),
 			wantNotes: filepath.Join(gitDir, "muster", "kiro", "issue-7", "implement-issue", "7"),
+			wantJobs:  kiro.NewHints(dir, gitDir).Jobs(),
 		},
 		{name: "unknown", agent: "codex", wantErr: `invalid agent "codex": must be one of claude, kiro`},
 	}
@@ -58,6 +60,7 @@ func TestNewAgent(t *testing.T) {
 			assert.IsType(t, tt.wantRuntime, agent.runtime)
 			assert.Equal(t, tt.wantHints, agent.hints)
 			assert.Equal(t, tt.wantNotes, agent.jobNotes(w))
+			assert.Equal(t, tt.wantJobs, agent.jobsDir)
 		})
 	}
 }

@@ -31,6 +31,8 @@ type reporter struct {
 	hints core.Hints
 	// jobNotes returns where the notes of a worker are while it is not removed, for the final report.
 	jobNotes func(w *core.Worker) string
+	// jobsDir is the directory that holds the job directories of all workers, see workerAgent.
+	jobsDir string
 	// waiting are the pull requests the user was last told about waiting for.
 	waiting string
 	// state is the state after the last event.
@@ -220,7 +222,7 @@ func (r *reporter) fix(e *core.Event, s *core.State) error {
 		}
 
 		if g.Kind == core.GaveUpEnded {
-			r.line("#%d: gave up on %s (%s), worktree kept: %s", g.Issue, g.URL, gaveUpText(&w), r.hints.Worktree(w.Worktree))
+			r.line("#%d: gave up on %s (%s), worktree kept: %s", g.Issue, g.URL, gaveUpText(&w), worktreeAt(&w, r.hints))
 
 			return nil
 		}
@@ -537,7 +539,7 @@ func (r *reporter) worker(w *core.Worker) {
 		r.line("#%d starting, this can take a minute", w.Issue)
 	case core.PhaseStarted:
 		r.line("#%d started: session %s (%s) in %s, look in with: %s",
-			w.Issue, w.Name, w.ID, r.hints.Worktree(w.Worktree), r.hints.Attach(w.ID))
+			w.Issue, w.Name, w.ID, worktreeAt(w, r.hints), r.hints.Attach(w.ID))
 	case core.PhaseStartFailed:
 		if w.StartFailure == core.StartFailedWorktreeExists {
 			r.line("#%d not started: %s, left from an earlier run? muster leaves it alone", w.Issue, w.Reason)
@@ -755,6 +757,6 @@ func (r *reporter) final() {
 
 	_, _ = fmt.Fprintln(r.w)
 
-	report := finalReport{s: &r.state, hints: r.hints, jobNotes: r.jobNotes, now: r.clock()}
+	report := finalReport{s: &r.state, hints: r.hints, jobNotes: r.jobNotes, jobsDir: r.jobsDir, now: r.clock()}
 	report.print(r.w)
 }

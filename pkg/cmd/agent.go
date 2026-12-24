@@ -42,8 +42,12 @@ type workerAgent struct {
 	runtime workerRuntime
 	// hints are the commands of the program that the user is told to type.
 	hints core.Hints
-	// jobNotes returns where the notes of a worker are while it is not removed, for the final report.
+	// jobNotes returns where the notes of a worker are while it is not removed, for the final report. It returns "" when
+	// the worktree name of the worker is invalid.
 	jobNotes func(w *core.Worker) string
+	// jobsDir is the directory that holds the job directories of all workers, for a worker that jobNotes returns "" for.
+	// It is empty for an agent whose jobNotes never does.
+	jobsDir string
 }
 
 // newAgent returns the agent named name, which runs workers in the checkout dir whose git directory is gitDir, with
@@ -65,9 +69,10 @@ func newAgent(name, dir, gitDir string, kiroOpts kiro.Options) (*workerAgent, er
 		}, nil
 	case agentKiro:
 		rt := kiro.New(kiro.ExecRunner{}, dir, gitDir, kiroOpts)
+		hints := kiro.NewHints(dir, gitDir)
 
 		return &workerAgent{
-			runtime: rt, hints: kiro.NewHints(dir, gitDir),
+			runtime: rt, hints: hints, jobsDir: hints.Jobs(),
 			jobNotes: func(w *core.Worker) string { return rt.JobNotes(w.Worktree, w.Issue) },
 		}, nil
 	default:

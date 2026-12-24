@@ -69,7 +69,7 @@ func attentionText(item *core.Attention, s *core.State, hints core.Hints) string
 
 		action = "it is yours now, the worker is kept: " + attach
 		if w.Fix.GaveUp == core.GaveUpEnded {
-			action = "it is yours now, its worktree is kept: " + hints.Worktree(w.Worktree)
+			action = "it is yours now, its worktree is kept: " + worktreeAt(&w, hints)
 		}
 	default:
 		what, action = ref+" needs you ("+string(item.Kind)+")", hints.Sessions()
