@@ -139,6 +139,8 @@ mise run fields        # fix the field alignment
 
 To bump a tool, change its version in `mise.toml` and run `mise lock`, which updates the checksums in `mise.lock`.
 
+[AGENTS.md](AGENTS.md) has the rules that the lint, the tests and CI enforce, for coding agents and people alike.
+
 ## Design
 
 [docs/design.md](docs/design.md) describes the problem, principles, architecture, storage, plugins, API, frontends and the phases.
