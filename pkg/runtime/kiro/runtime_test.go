@@ -112,7 +112,7 @@ func (o ownPS) Run(ctx context.Context, dir, name string, args []string) (Output
 	var own strings.Builder
 
 	for _, proc := range parseProcesses(string(out.Stdout)).list {
-		if strings.Contains(proc.command, o.fake) || argsUnread(proc.command) {
+		if strings.Contains(proc.command, o.fake) || argsUnread(proc.command, runtime.GOOS) {
 			own.WriteString(strconv.Itoa(proc.pid) + " " + proc.command + "\n")
 		}
 	}
