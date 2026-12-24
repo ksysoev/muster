@@ -1,0 +1,40 @@
+# The one place where the versions of Go and the development tools are pinned. CI installs from here too.
+# Dependabot does not update these pins: bump them by hand.
+[tools]
+go = "1.26.1" # keep in step with go.mod
+golangci-lint = "2.16.0"
+mockery = "2.53.8" # .mockery.yaml is a v2 config
+"go:golang.org/x/tools/go/analysis/passes/fieldalignment/cmd/fieldalignment" = "0.54.0"
+
+[env]
+# A go.work in a parent directory that does not list this repo breaks `go list ./...`.
+GOWORK = "off"
+
+[vars]
+# Puts the pinned tools first. Without it a copy of a tool in a directory that the shell put before mise's, such as
+# ~/go/bin, would run instead of the pinned one.
+pinned = 'PATH="$( ({{mise_bin}} bin-paths; printenv PATH) | paste -sd : -)"'
+
+[tasks.test]
+description = "Run unit tests with race detector"
+run = "{{vars.pinned}} go test --race ./..."
+
+[tasks.lint]
+description = "Run golangci-lint"
+run = "{{vars.pinned}} golangci-lint run"
+
+[tasks.mocks]
+description = "Generate mocks using mockery"
+run = "{{vars.pinned}} mockery"
+
+[tasks.tidy]
+description = "Run go mod tidy"
+run = "{{vars.pinned}} go mod tidy"
+
+[tasks.fmt]
+description = "Format code with gofmt"
+run = "{{vars.pinned}} gofmt -w ."
+
+[tasks.fields]
+description = "Fix field alignment"
+run = "{{vars.pinned}} fieldalignment -fix ./..."
