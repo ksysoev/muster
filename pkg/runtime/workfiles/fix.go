@@ -34,7 +34,7 @@ func MoveResult(dir, aside string, now time.Time) error {
 func WriteFileAtomic(path, data string) (err error) {
 	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-")
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to make a temporary file: %w", err)
 	}
 
 	defer func() {
@@ -51,5 +51,9 @@ func WriteFileAtomic(path, data string) (err error) {
 		return err
 	}
 
-	return os.Rename(f.Name(), path)
+	if err := os.Rename(f.Name(), path); err != nil {
+		return fmt.Errorf("failed to move the temporary file into place: %w", err)
+	}
+
+	return nil
 }

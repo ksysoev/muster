@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -96,7 +97,7 @@ func readSessionID(path string) (string, error) {
 	}
 
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("failed to open the stream: %w", err)
 	}
 
 	defer func() { _ = f.Close() }()
@@ -115,7 +116,7 @@ func readSessionID(path string) (string, error) {
 
 	// A line longer than headSize says nothing about the session id either.
 	if err := sc.Err(); err != nil && !errors.Is(err, bufio.ErrTooLong) {
-		return "", err
+		return "", fmt.Errorf("failed to look for the session id: %w", err)
 	}
 
 	return "", nil
@@ -145,13 +146,13 @@ func readResumed(path string, offset int64, id string) (resumed, error) {
 	}
 
 	if err != nil {
-		return res, err
+		return res, fmt.Errorf("failed to open the stream: %w", err)
 	}
 
 	defer func() { _ = f.Close() }()
 
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		return res, err
+		return res, fmt.Errorf("failed to skip what was read before: %w", err)
 	}
 
 	sc := bufio.NewScanner(f)
@@ -186,7 +187,7 @@ func readResumed(path string, offset int64, id string) (resumed, error) {
 	if err := sc.Err(); errors.Is(err, bufio.ErrTooLong) {
 		res.sessions = true
 	} else if err != nil {
-		return res, err
+		return res, fmt.Errorf("failed to read what the run wrote: %w", err)
 	}
 
 	return res, nil
@@ -202,14 +203,14 @@ func readFinish(path string, window int64) (end finish, finished bool, err error
 	}
 
 	if err != nil {
-		return finish{}, false, err
+		return finish{}, false, fmt.Errorf("failed to open the stream: %w", err)
 	}
 
 	defer func() { _ = f.Close() }()
 
 	info, err := f.Stat()
 	if err != nil {
-		return finish{}, false, err
+		return finish{}, false, fmt.Errorf("failed to read the size of the stream: %w", err)
 	}
 
 	for size := info.Size(); ; window *= 4 {
@@ -217,7 +218,7 @@ func readFinish(path string, window int64) (end finish, finished bool, err error
 
 		tail, err := io.ReadAll(io.NewSectionReader(f, start, size-start))
 		if err != nil {
-			return finish{}, false, err
+			return finish{}, false, fmt.Errorf("failed to read the end of the stream: %w", err)
 		}
 
 		if e, ok := lastEvent(tail); ok || start == 0 {
@@ -275,19 +276,24 @@ func lastLine(path string) string {
 func readTail(path string, size int64) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to open the file: %w", err)
 	}
 
 	defer func() { _ = f.Close() }()
 
 	info, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to read the size of the file: %w", err)
 	}
 
 	start := max(0, info.Size()-size)
 
-	return io.ReadAll(io.NewSectionReader(f, start, info.Size()-start))
+	data, err := io.ReadAll(io.NewSectionReader(f, start, info.Size()-start))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the end of the file: %w", err)
+	}
+
+	return data, nil
 }
 
 // shorten returns s, cut to limit characters when it is longer.

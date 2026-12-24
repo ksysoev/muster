@@ -4,6 +4,7 @@ package proc
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"syscall"
@@ -24,6 +25,10 @@ func setGroup(cmd *exec.Cmd, g Group) {
 			return os.ErrProcessDone
 		}
 
-		return err
+		if err != nil {
+			return fmt.Errorf("failed to kill the process group %d: %w", cmd.Process.Pid, err)
+		}
+
+		return nil
 	}
 }

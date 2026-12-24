@@ -91,9 +91,11 @@ func newVersionCommand(flags *cmdFlags) *cobra.Command {
 		Short: "Print the version",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			_, err := fmt.Fprintln(cmd.OutOrStdout(), flags.version)
+			if _, err := fmt.Fprintln(cmd.OutOrStdout(), flags.version); err != nil {
+				return fmt.Errorf("failed to print the version: %w", err)
+			}
 
-			return err
+			return nil
 		},
 	}
 }

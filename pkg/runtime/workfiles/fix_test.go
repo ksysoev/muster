@@ -1,6 +1,7 @@
 package workfiles
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -76,4 +77,24 @@ func TestMoveResult(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+func TestWriteFileAtomic_Fails(t *testing.T) {
+	dir := t.TempDir()
+	taken := filepath.Join(dir, "taken")
+	require.NoError(t, os.Mkdir(taken, 0o750))
+
+	err := WriteFileAtomic(filepath.Join(dir, "missing", "f"), "x")
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	require.ErrorContains(t, err, "failed to make a temporary file: ")
+
+	var linkErr *os.LinkError
+
+	err = WriteFileAtomic(taken, "x")
+	require.ErrorAs(t, err, &linkErr)
+	require.ErrorContains(t, err, "failed to move the temporary file into place: ")
+
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "the temporary file is removed")
 }

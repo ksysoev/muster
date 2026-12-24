@@ -643,3 +643,16 @@ func TestReporter_Provider(t *testing.T) {
 		})
 	}
 }
+
+func TestDecodeEvent(t *testing.T) {
+	var p core.FixFailed
+
+	require.NoError(t, decodeEvent(&core.Event{Type: core.EventFixFailed, Payload: []byte(`{"issue":7}`)}, &p))
+	assert.Equal(t, 7, p.Issue)
+
+	var typeErr *json.UnmarshalTypeError
+
+	err := decodeEvent(&core.Event{Type: core.EventFixFailed, Seq: 3, Payload: []byte(`{"issue":"x"}`)}, &p)
+	require.ErrorAs(t, err, &typeErr)
+	assert.ErrorContains(t, err, "failed to decode fix_failed (seq 3): ")
+}

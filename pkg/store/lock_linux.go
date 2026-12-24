@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -19,7 +20,7 @@ const getLockCmd = unix.F_OFD_GETLK
 // error, so it never takes the run for unused.
 func tryLock(fd uintptr) error {
 	if err := syscall.Flock(int(fd), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return err
+		return fmt.Errorf("failed to take the flock: %w", err)
 	}
 
 	err := syscall.FcntlFlock(fd, unix.F_OFD_SETLK, &syscall.Flock_t{Type: syscall.F_WRLCK})
@@ -27,5 +28,9 @@ func tryLock(fd uintptr) error {
 		return nil
 	}
 
-	return err
+	if err != nil {
+		return fmt.Errorf("failed to take the open file description lock: %w", err)
+	}
+
+	return nil
 }

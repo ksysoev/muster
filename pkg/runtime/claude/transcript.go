@@ -85,14 +85,14 @@ func readLastMessage(path string, window int64) (message, error) {
 	}
 
 	if err != nil {
-		return message{}, err
+		return message{}, fmt.Errorf("failed to open the transcript: %w", err)
 	}
 
 	defer func() { _ = f.Close() }()
 
 	info, err := f.Stat()
 	if err != nil {
-		return message{}, err
+		return message{}, fmt.Errorf("failed to read the size of the transcript: %w", err)
 	}
 
 	for size := info.Size(); ; window *= 4 {
@@ -100,7 +100,7 @@ func readLastMessage(path string, window int64) (message, error) {
 
 		tail, err := io.ReadAll(io.NewSectionReader(f, start, size-start))
 		if err != nil {
-			return message{}, err
+			return message{}, fmt.Errorf("failed to read the end of the transcript: %w", err)
 		}
 
 		if m, ok := lastMessageIn(tail); ok || start == 0 {

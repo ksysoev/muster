@@ -46,6 +46,7 @@ linters:
     - usestdlibvars
     - usetesting
     - whitespace
+    - wrapcheck
     - wsl_v5
   settings:
     # The import rules of docs/design.md, "Import rules": keep the two in step. Test files are exempt. In the lax lists
@@ -216,6 +217,13 @@ linters:
         - name: unused-parameter
         - name: var-declaration
         - name: var-naming
+    # An error of another module or the standard library is wrapped where it enters muster, so one of muster's own
+    # packages has its context already. The error of a context says all there is to say.
+    wrapcheck:
+      extra-ignore-sigs:
+        - (context.Context).Err() error
+      ignore-package-globs:
+        - github.com/ksysoev/muster/*
     wsl_v5:
       allow-first-in-block: true
       allow-whole-block: false
@@ -233,6 +241,7 @@ linters:
           - goconst
           - gocyclo
           - nestif
+          - wrapcheck
         path: _test\.go$
     paths:
       - third_party$

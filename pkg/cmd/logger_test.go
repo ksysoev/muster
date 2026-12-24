@@ -1,9 +1,13 @@
 package cmd
 
 import (
+	"context"
+	"io"
+	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestInitLogger(t *testing.T) {
@@ -49,10 +53,29 @@ func TestInitLogger(t *testing.T) {
 			err := initLogger(&tt.flags)
 
 			if tt.wantErr {
-				assert.Error(t, err)
+				assert.ErrorContains(t, err, `invalid log level: slog: level string "invalid"`)
 			} else {
 				assert.NoError(t, err)
 			}
 		})
 	}
+}
+
+// failingHandler is a slog.Handler whose Handle fails with err.
+type failingHandler struct {
+	slog.Handler
+	err error
+}
+
+// Handle returns the error of h.
+func (h failingHandler) Handle(context.Context, slog.Record) error { return h.err }
+
+func TestContextHandler_Handle(t *testing.T) {
+	var r slog.Record
+
+	require.NoError(t, ContextHandler{Handler: failingHandler{}}.Handle(t.Context(), r))
+
+	err := ContextHandler{Handler: failingHandler{err: io.ErrShortWrite}}.Handle(t.Context(), r)
+	require.ErrorIs(t, err, io.ErrShortWrite)
+	assert.EqualError(t, err, "failed to handle the log record: short write")
 }

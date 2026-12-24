@@ -3,6 +3,7 @@ package kiro
 import (
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -185,4 +186,42 @@ func appendFixture(t *testing.T, path, head, name string) {
 
 	_, err = io.Copy(dest, src)
 	require.NoError(t, errors.Join(err, dest.Close()))
+}
+
+// A stream that cannot be read is an error that keeps its cause, unlike a missing one.
+func TestStream_Unreadable(t *testing.T) {
+	dir := t.TempDir()
+
+	tests := []struct {
+		call func() error
+		name string
+		want string
+	}{
+		{name: "session id", want: "failed to look for the session id: ", call: func() error {
+			_, err := readSessionID(dir)
+
+			return err
+		}},
+		{name: "resumed", want: "failed to read what the run wrote: ", call: func() error {
+			_, err := readResumed(dir, 0, "s")
+
+			return err
+		}},
+		{name: "finish", want: "failed to read the end of the stream: ", call: func() error {
+			_, _, err := readFinish(dir, tailSize)
+
+			return err
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.call()
+
+			var pathErr *fs.PathError
+
+			require.ErrorAs(t, err, &pathErr)
+			assert.ErrorContains(t, err, tt.want)
+		})
+	}
 }
