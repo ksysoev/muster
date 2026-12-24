@@ -190,6 +190,7 @@ The layout follows the author's Go template (`ksysoev/go-templ`, `http_api`): co
 cmd/muster/         entry point
 pkg/cmd/            cobra commands, configuration, logging
 pkg/core/           state, events, commands, Reduce and the ports
+pkg/core/mocks/     generated mocks of the ports, for tests only
 pkg/core/replaytest replays event logs against golden files in tests
 pkg/store/          JSONL event log and file lock, and an in-memory event log
 pkg/engine/         the loop of a run: records events, lets core decide, executes commands
