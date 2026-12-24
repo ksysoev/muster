@@ -532,7 +532,7 @@ func TestRuntime_SendMessage_Refused(t *testing.T) {
 			change: func(t *testing.T, tr *testRepo) {
 				t.Helper()
 
-				tr.r.runner = ExecRunner{Path: "muster-test-no-such-kiro-cli"}
+				tr.r.runner = tr.runner("muster-test-no-such-kiro-cli")
 			},
 		},
 	}

@@ -1,10 +1,12 @@
 package kiro
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -85,11 +87,43 @@ func newTestRepo(t *testing.T) *testRepo {
 	writeFile(t, fakeKiroScript, tr.fake)
 	require.NoError(t, os.Chmod(tr.fake, 0o700))
 
-	tr.r = New(ExecRunner{Path: tr.fake}, tr.dir, tr.gitDir, Options{})
+	tr.r = New(tr.runner(tr.fake), tr.dir, tr.gitDir, Options{})
 	tr.r.poll, tr.r.startWait, tr.r.endWait = 10*time.Millisecond, 5*time.Second, 5*time.Second
 	tr.r.home = func() (string, error) { return tr.home, nil }
 
 	return tr
+}
+
+// ownPS is a Runner whose ps lists only the processes that run the kiro-cli at the path fake. The real ps lists the
+// whole machine: the fake kiro-cli of another run of these tests, in another worktree for example, has the same session
+// ids and would count as one of this test.
+type ownPS struct {
+	Runner
+	fake string
+}
+
+func (o ownPS) Run(ctx context.Context, dir, name string, args []string) (Output, error) {
+	out, err := o.Runner.Run(ctx, dir, name, args)
+	if err != nil || name != "ps" {
+		return out, err
+	}
+
+	var own strings.Builder
+
+	for _, proc := range parseProcesses(string(out.Stdout)).list {
+		if strings.Contains(proc.command, o.fake) {
+			own.WriteString(strconv.Itoa(proc.pid) + " " + proc.command + "\n")
+		}
+	}
+
+	out.Stdout = []byte(own.String())
+
+	return out, nil
+}
+
+// runner returns a Runner that runs the kiro-cli at path and sees only the processes of the fake kiro-cli of tr.
+func (tr *testRepo) runner(path string) Runner {
+	return ownPS{Runner: ExecRunner{Path: path}, fake: tr.fake}
 }
 
 // resolved returns path with its symbolic links resolved, as git and pwd -P print it.
