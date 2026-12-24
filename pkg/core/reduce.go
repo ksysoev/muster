@@ -33,26 +33,14 @@ func Reduce(s State, e Event) (State, []Command, error) {
 		err = applyRunResumed(&next, &e)
 	case EventRunFinished:
 		err = applyRunFinished(&next.Run, &e)
-	case EventTaskObserved:
-		err = applyTaskObserved(&next, &e)
-	case EventBacklogObserved:
-		err = applyBacklogObserved(&next, &e)
-	case EventIssueChanged:
-		err = applyIssueChanged(&next, &e)
+	case EventTaskObserved, EventBacklogObserved, EventIssueChanged:
+		err = applyBacklogEvent(&next, &e)
 	case EventIdleStarted:
 		err = applyIdleStarted(&next, &e)
 	case EventIdleExpired:
 		err = applyIdleExpired(&next, &e)
-	case EventWorkerStarting:
-		err = applyWorkerStarting(&next, &e)
-	case EventWorkerStarted:
-		err = applyWorkerStarted(&next, &e)
-	case EventWorkerStartFailed:
-		err = applyWorkerStartFailed(&next, &e)
-	case EventWorkerObserved:
-		err = applyWorkerObserved(&next, &e)
-	case EventWorkerFinished:
-		err = applyWorkerFinished(&next, &e)
+	case EventWorkerStarting, EventWorkerStarted, EventWorkerStartFailed, EventWorkerObserved, EventWorkerFinished:
+		err = applyWorkerEvent(&next, &e)
 	case EventPullRequestObserved:
 		err = applyPullRequestObserved(&next, &e)
 	case EventGateObserved, EventMergeStarted, EventMergeFinished, EventBranchDeleted, EventBranchDeleteFailed,
@@ -64,27 +52,16 @@ func Reduce(s State, e Event) (State, []Command, error) {
 		err = applyWorkerRemoval(&next, &e, CleanupDone)
 	case EventWorkerRemoveFailed:
 		err = applyWorkerRemoval(&next, &e, CleanupFailed)
-	case EventProviderDegraded:
-		err = applyProviderDegraded(&next, &e)
-	case EventProviderRecovered:
-		err = applyProviderRecovered(&next, &e)
-	case EventWorkersUnreadable:
-		err = applyWorkersUnreadable(&next, &e)
-	case EventWorkersReadable:
-		err = applyWorkersReadable(&next, &e)
+	case EventProviderDegraded, EventProviderRecovered, EventWorkersUnreadable, EventWorkersReadable:
+		err = applyProviderEvent(&next, &e)
 	case EventAttentionOpened:
 		err = applyAttentionOpened(&next, &e)
 	case EventAttentionResolved:
 		err = applyAttentionResolved(&next, &e)
-	case EventAnswerGiven:
-		err = applyAnswerGiven(&next, &e)
-	case EventAnswerDelivered, EventAnswerFailed:
-		err = applyAnswerSettled(&next, &e)
-	case EventAnswerRefused:
-		// It is there for the one who waits for the outcome.
-		err = decodePayload(&e, &AnswerRefused{})
+	case EventAnswerGiven, EventAnswerDelivered, EventAnswerFailed, EventAnswerRefused:
+		err = applyAnswerEvent(&next, &e)
 	default:
-		err = invalidEvent(&e, fmt.Sprintf("unknown event type %q", e.Type))
+		err = unknownEvent(&e)
 	}
 
 	if err != nil {
@@ -97,6 +74,69 @@ func Reduce(s State, e Event) (State, []Command, error) {
 	}
 
 	return next, cmds, nil
+}
+
+// applyBacklogEvent records one step of a read of the backlog, or that the user was told of a change in it.
+func applyBacklogEvent(s *State, e *Event) error {
+	switch e.Type {
+	case EventTaskObserved:
+		return applyTaskObserved(s, e)
+	case EventBacklogObserved:
+		return applyBacklogObserved(s, e)
+	case EventIssueChanged:
+		return applyIssueChanged(s, e)
+	default:
+		return unknownEvent(e)
+	}
+}
+
+// applyWorkerEvent records one step in the life of a worker, from its start to its result.
+func applyWorkerEvent(s *State, e *Event) error {
+	switch e.Type {
+	case EventWorkerStarting:
+		return applyWorkerStarting(s, e)
+	case EventWorkerStarted:
+		return applyWorkerStarted(s, e)
+	case EventWorkerStartFailed:
+		return applyWorkerStartFailed(s, e)
+	case EventWorkerObserved:
+		return applyWorkerObserved(s, e)
+	case EventWorkerFinished:
+		return applyWorkerFinished(s, e)
+	default:
+		return unknownEvent(e)
+	}
+}
+
+// applyProviderEvent records that a provider, or the states of the workers, cannot be read or can be read again.
+func applyProviderEvent(s *State, e *Event) error {
+	switch e.Type {
+	case EventProviderDegraded:
+		return applyProviderDegraded(s, e)
+	case EventProviderRecovered:
+		return applyProviderRecovered(s, e)
+	case EventWorkersUnreadable:
+		return applyWorkersUnreadable(s, e)
+	case EventWorkersReadable:
+		return applyWorkersReadable(s, e)
+	default:
+		return unknownEvent(e)
+	}
+}
+
+// applyAnswerEvent records one step on the way of the user's answer to a worker.
+func applyAnswerEvent(s *State, e *Event) error {
+	switch e.Type {
+	case EventAnswerGiven:
+		return applyAnswerGiven(s, e)
+	case EventAnswerDelivered, EventAnswerFailed:
+		return applyAnswerSettled(s, e)
+	case EventAnswerRefused:
+		// It is there for the one who waits for the outcome.
+		return decodePayload(e, &AnswerRefused{})
+	default:
+		return unknownEvent(e)
+	}
 }
 
 // applyRunStarted records the start of the run and its configuration in run.
@@ -300,6 +340,11 @@ func decodePayload(e *Event, v any) error {
 	}
 
 	return nil
+}
+
+// unknownEvent returns the error for an event of a type that Reduce does not know.
+func unknownEvent(e *Event) error {
+	return invalidEvent(e, fmt.Sprintf("unknown event type %q", e.Type))
 }
 
 // invalidEvent returns an error wrapping ErrInvalidEvent that names the event's type and sequence number.

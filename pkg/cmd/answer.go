@@ -85,52 +85,15 @@ func runAnswer(cmd *cobra.Command, configPath, repo string, yes bool, args []str
 		return fmt.Errorf("invalid issue %q: must be an issue number", args[0])
 	}
 
-	v, err := loadSettings(configPath, cmd.Flags())
+	a, err := openAnswerer(cmd, configPath, repo)
 	if err != nil {
 		return err
 	}
 
-	var repoArgs []string
-	if repo != "" {
-		repoArgs = []string{repo}
-	}
-
-	tracker := github.New(github.ExecRunner{})
-
-	key, err := resolveRunKey(ctx, tracker, repoArgs, v.GetString(keyMilestone))
-	if err != nil {
-		return err
-	}
-
-	stateHome, err := store.StateHome()
-	if err != nil {
-		return err
-	}
-
-	loc, err := locateRun(ctx, tracker, stateHome, key)
-	if err != nil {
-		return err
-	}
-
-	loc.announce(cmd.ErrOrStderr(), key)
-
-	a := newAnswerer(key, loc.Dir, cmd.ErrOrStderr())
 	a.yes = yes
 
 	if !fromInput(args[1:]) {
 		a.in = cmd.InOrStdin()
-	}
-
-	// Outside a clone the answer can still be handed to a running muster, which has the checkout.
-	if dir, err := findCheckout(ctx, key.Repo); err == nil {
-		started, err := a.load()
-		if err != nil {
-			return err
-		}
-
-		if err := checkBound(ctx, dir, key.Repo, started.Run.Config.Checkout); err != nil {
-			return err
-		}
 	}
 
 	// What the user saw when they wrote the answer, so it is read before they type one.
@@ -150,24 +113,59 @@ func runAnswer(cmd *cobra.Command, configPath, repo string, yes bool, args []str
 	}
 
 	w := state.Workers[issue]
-	err = cleanError(a.give(ctx, &r))
 
-	var failed *engine.NotDeliveredError
+	return a.printOutcome(cmd.OutOrStdout(), &w, text, cleanError(a.give(ctx, &r)))
+}
 
-	switch {
-	case errors.As(err, &failed):
-		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "The answer to #%d is recorded but was not delivered. Open the worker and paste it:\n\n"+
-			"  %s\n\nOr give the worker up, with %s. Until then it keeps its place in the run.\n\n%s\n",
-			issue, a.hints.Attach(w.ID), a.hints.Remove(w.ID), text)
+// openAnswerer returns the answerer of the run that repo and the milestone setting name, once it is known that the
+// current directory is not another clone than the one the run belongs to.
+func openAnswerer(cmd *cobra.Command, configPath, repo string) (*answerer, error) {
+	ctx := cmd.Context()
 
-		return err
-	case err != nil:
-		return err
-	default:
-		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "#%d: answer sent to worker %s\n", issue, w.ID)
-
-		return nil
+	v, err := loadSettings(configPath, cmd.Flags())
+	if err != nil {
+		return nil, err
 	}
+
+	var repoArgs []string
+	if repo != "" {
+		repoArgs = []string{repo}
+	}
+
+	tracker := github.New(github.ExecRunner{})
+
+	key, err := resolveRunKey(ctx, tracker, repoArgs, v.GetString(keyMilestone))
+	if err != nil {
+		return nil, err
+	}
+
+	stateHome, err := store.StateHome()
+	if err != nil {
+		return nil, err
+	}
+
+	loc, err := locateRun(ctx, tracker, stateHome, key)
+	if err != nil {
+		return nil, err
+	}
+
+	loc.announce(cmd.ErrOrStderr(), key)
+
+	a := newAnswerer(key, loc.Dir, cmd.ErrOrStderr())
+
+	// Outside a clone the answer can still be handed to a running muster, which has the checkout.
+	if dir, err := findCheckout(ctx, key.Repo); err == nil {
+		started, err := a.load()
+		if err != nil {
+			return nil, err
+		}
+
+		if err := checkBound(ctx, dir, key.Repo, started.Run.Config.Checkout); err != nil {
+			return nil, err
+		}
+	}
+
+	return a, nil
 }
 
 // fromInput reports whether the answer in args is to be read from standard input.
@@ -178,37 +176,13 @@ func fromInput(args []string) bool { return len(args) == 0 || args[0] == "-" }
 func answerText(ctx context.Context, in io.Reader, out io.Writer, args []string) (string, error) {
 	var text string
 
-	if !fromInput(args) {
-		text = args[0]
+	if fromInput(args) {
+		var err error
+		if text, err = readAnswer(ctx, in, out); err != nil {
+			return "", err
+		}
 	} else {
-		if f, ok := in.(*os.File); ok {
-			if info, err := f.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
-				_, _ = fmt.Fprintln(out, "Type the answer and end it with Ctrl-D on a line of its own:")
-			}
-		}
-
-		type input struct {
-			err  error
-			data []byte
-		}
-
-		read := make(chan input, 1)
-
-		go func() {
-			data, err := io.ReadAll(io.LimitReader(in, maxAnswer+1))
-			read <- input{data: data, err: err}
-		}()
-
-		select {
-		case <-ctx.Done():
-			return "", errors.New("interrupted, no answer was sent")
-		case r := <-read:
-			if r.err != nil {
-				return "", fmt.Errorf("failed to read the answer: %w", r.err)
-			}
-
-			text = string(r.data)
-		}
+		text = args[0]
 	}
 
 	if len(text) > maxAnswer {
@@ -225,6 +199,39 @@ func answerText(ctx context.Context, in io.Reader, out io.Writer, args []string)
 	}
 
 	return text, nil
+}
+
+// readAnswer returns what in holds, up to one byte more than an answer may have. The user is told on out when they have
+// to type it. Canceling ctx ends the wait for in.
+func readAnswer(ctx context.Context, in io.Reader, out io.Writer) (string, error) {
+	if f, ok := in.(*os.File); ok {
+		if info, err := f.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
+			_, _ = fmt.Fprintln(out, "Type the answer and end it with Ctrl-D on a line of its own:")
+		}
+	}
+
+	type input struct {
+		err  error
+		data []byte
+	}
+
+	read := make(chan input, 1)
+
+	go func() {
+		data, err := io.ReadAll(io.LimitReader(in, maxAnswer+1))
+		read <- input{data: data, err: err}
+	}()
+
+	select {
+	case <-ctx.Done():
+		return "", errors.New("interrupted, no answer was sent")
+	case r := <-read:
+		if r.err != nil {
+			return "", fmt.Errorf("failed to read the answer: %w", r.err)
+		}
+
+		return string(r.data), nil
+	}
 }
 
 // answerer gives answers to the workers of one run.
@@ -253,6 +260,23 @@ func newAnswerer(key runKey, dir string, out io.Writer) *answerer {
 	a.direct = a.send
 
 	return a
+}
+
+// printOutcome prints on out how giving the answer text to the worker w went, where err is the error of that, and
+// returns err. An error other than a *engine.NotDeliveredError is left to the caller to print.
+func (a *answerer) printOutcome(out io.Writer, w *core.Worker, text string, err error) error {
+	var failed *engine.NotDeliveredError
+
+	switch {
+	case errors.As(err, &failed):
+		_, _ = fmt.Fprintf(out, "The answer to #%d is recorded but was not delivered. Open the worker and paste it:\n\n"+
+			"  %s\n\nOr give the worker up, with %s. Until then it keeps its place in the run.\n\n%s\n",
+			w.Issue, a.hints.Attach(w.ID), a.hints.Remove(w.ID), text)
+	case err == nil:
+		_, _ = fmt.Fprintf(out, "#%d: answer sent to worker %s\n", w.Issue, w.ID)
+	}
+
+	return err
 }
 
 // load returns the state of the run as the log has it.

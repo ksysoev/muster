@@ -46,67 +46,108 @@ var (
 // This is stricter than the work-backlog skill's backlog.sh, which reads neither the list nor the fences.
 func TextBlockers(body string) []int {
 	var (
-		out     []int
-		section bool
-		seen    bool
-		list    bool
-		fence   string
+		out  []int
+		scan blockerScanner
 	)
 
 	for line := range strings.SplitSeq(strings.ReplaceAll(body, "\r", ""), "\n") {
-		if fence != "" {
-			if closesFence(line, fence) {
-				fence = ""
-			}
-
-			continue
-		}
-
-		if m := fenceRe.FindStringSubmatch(line); len(m) > 1 && (m[1][0] != '`' || !backtickInInfo(line, m[1])) {
-			fence = m[1]
-
-			continue
-		}
-
-		switch {
-		case headingRe.MatchString(line):
-			section = blockerHeadingRe.MatchString(line)
-			seen = false
-		case section && blankLineRe.MatchString(line):
-			if seen {
-				section = false
-			}
-		case section:
-			seen = true
-		}
-
-		isBlockerLine := blockerLineRe.MatchString(line)
-
-		switch {
-		case isBlockerLine:
-			// A blocker line that is itself a list item or a quote has siblings, not children: its neighbours are
-			// not its list.
-			list = !listItemRe.MatchString(line) && !strings.HasPrefix(strings.TrimLeft(line, " "), ">")
-		case blankLineRe.MatchString(line):
-		case listItemRe.MatchString(line):
-		case line[0] == ' ' || line[0] == '\t':
-			// An indented line continues the current item.
-		default:
-			list = false
-		}
-
-		if section || list || isBlockerLine {
-			for _, m := range issueRefRe.FindAllStringSubmatch(line, -1) {
-				if n, err := strconv.Atoi(m[1]); err == nil {
-					out = append(out, n)
-				}
-			}
+		if scan.namesBlockers(line) {
+			out = append(out, issueRefs(line)...)
 		}
 	}
 
 	slices.Sort(out)
 
 	return slices.Compact(out)
+}
+
+// issueRefs returns the numbers of the "#n" references in line.
+func issueRefs(line string) []int {
+	var out []int
+
+	for _, m := range issueRefRe.FindAllStringSubmatch(line, -1) {
+		if n, err := strconv.Atoi(m[1]); err == nil {
+			out = append(out, n)
+		}
+	}
+
+	return out
+}
+
+// blockerScanner tells which lines of a body name blockers, by the rules of TextBlockers. It is given the lines in
+// order. The zero value is ready to use.
+type blockerScanner struct {
+	// fence is what opened the fenced code block the last line is in, empty outside of one.
+	fence string
+	// section is true in a section that lists blockers, and seen once it had a line that is not blank.
+	section bool
+	seen    bool
+	// list is true in the list that follows a blocker line.
+	list bool
+}
+
+// namesBlockers takes the next line and reports whether the references in it are blockers.
+func (b *blockerScanner) namesBlockers(line string) bool {
+	if b.fenced(line) {
+		return false
+	}
+
+	isBlockerLine := blockerLineRe.MatchString(line)
+
+	b.trackSection(line)
+	b.trackList(line, isBlockerLine)
+
+	return b.section || b.list || isBlockerLine
+}
+
+// fenced reports whether line belongs to a fenced code block, the lines that open and close it included.
+func (b *blockerScanner) fenced(line string) bool {
+	if b.fence != "" {
+		if closesFence(line, b.fence) {
+			b.fence = ""
+		}
+
+		return true
+	}
+
+	if m := fenceRe.FindStringSubmatch(line); len(m) > 1 && (m[1][0] != '`' || !backtickInInfo(line, m[1])) {
+		b.fence = m[1]
+
+		return true
+	}
+
+	return false
+}
+
+// trackSection records whether line is in a section that lists blockers.
+func (b *blockerScanner) trackSection(line string) {
+	switch {
+	case headingRe.MatchString(line):
+		b.section = blockerHeadingRe.MatchString(line)
+		b.seen = false
+	case b.section && blankLineRe.MatchString(line):
+		if b.seen {
+			b.section = false
+		}
+	case b.section:
+		b.seen = true
+	}
+}
+
+// trackList records whether line is in the list of a blocker line, where isBlockerLine tells whether it is one.
+func (b *blockerScanner) trackList(line string, isBlockerLine bool) {
+	switch {
+	case isBlockerLine:
+		// A blocker line that is itself a list item or a quote has siblings, not children: its neighbours are
+		// not its list.
+		b.list = !listItemRe.MatchString(line) && !strings.HasPrefix(strings.TrimLeft(line, " "), ">")
+	case blankLineRe.MatchString(line):
+	case listItemRe.MatchString(line):
+	case line[0] == ' ' || line[0] == '\t':
+		// An indented line continues the current item.
+	default:
+		b.list = false
+	}
 }
 
 // backtickInInfo reports whether the text after the opening backtick fence holds a backtick, which makes the line
