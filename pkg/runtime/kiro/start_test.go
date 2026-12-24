@@ -130,14 +130,14 @@ func TestRuntime_StartWorker_JobLeft(t *testing.T) {
 	_, err := tr.r.StartWorker(t.Context(), startCmd())
 
 	require.ErrorIs(t, err, ErrJobLeft)
-	assert.ErrorContains(t, err, "remove "+tr.r.jobDir("issue-7"))
+	require.ErrorContains(t, err, "remove "+tr.r.jobDir("issue-7"))
 
 	// Like a worktree that is left, it concerns this issue only and does not end the run.
 	var exists *core.WorktreeExistsError
 
 	require.ErrorAs(t, err, &exists)
 	assert.Equal(t, tr.r.jobDir("issue-7"), exists.Path)
-	assert.NotErrorIs(t, err, core.ErrStartUnknown)
+	require.NotErrorIs(t, err, core.ErrStartUnknown)
 	assert.NoDirExists(t, tr.r.worktreePath("issue-7"))
 }
 
@@ -149,8 +149,8 @@ func TestRuntime_StartWorker_ExitsWithoutSession(t *testing.T) {
 	_, err := tr.r.StartWorker(t.Context(), startCmd())
 
 	require.Error(t, err)
-	assert.NotErrorIs(t, err, core.ErrStartUnknown)
-	assert.EqualError(t, err, "kiro-cli exited before it started a session: error: something broke")
+	require.NotErrorIs(t, err, core.ErrStartUnknown)
+	require.EqualError(t, err, "kiro-cli exited before it started a session: error: something broke")
 	assert.NoDirExists(t, tr.r.worktreePath("issue-7"), "the worktree is removed")
 	assert.NoDirExists(t, tr.r.jobDir("issue-7"), "the job directory is removed")
 	assert.NotContains(t, gitIn(t, tr.dir, "worktree", "list"), "issue-7")
@@ -163,7 +163,7 @@ func TestRuntime_StartWorker_NoDefaultBranch(t *testing.T) {
 	_, err := tr.r.StartWorker(t.Context(), startCmd())
 
 	require.ErrorContains(t, err, "run git remote set-head origin --auto")
-	assert.NotErrorIs(t, err, core.ErrStartUnknown)
+	require.NotErrorIs(t, err, core.ErrStartUnknown)
 	assert.NoDirExists(t, tr.r.jobDir("issue-7"))
 }
 
@@ -177,7 +177,7 @@ func TestRuntime_StartWorker_WorktreeAddFails(t *testing.T) {
 	_, err := tr.r.StartWorker(t.Context(), startCmd())
 
 	require.ErrorContains(t, err, "failed to make the worktree")
-	assert.NotErrorIs(t, err, core.ErrStartUnknown)
+	require.NotErrorIs(t, err, core.ErrStartUnknown)
 	assert.NoDirExists(t, tr.r.worktreePath("issue-7"), "the directory is removed")
 	assert.NotContains(t, gitIn(t, tr.dir, "worktree", "list", "--porcelain"), "issue-7", "the worktree is pruned")
 	assert.NoDirExists(t, tr.r.jobDir("issue-7"))
@@ -241,6 +241,35 @@ func TestRuntime_StartWorker_Canceled(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, core.WorkerRef{ID: "sess_late", SessionID: "sess_late"}, ref)
+}
+
+// What a failed start left is removed also when Ctrl-C is what made it fail.
+func TestRuntime_undo_Canceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	tests := []struct {
+		undo func(r *Runtime, path, jobDir string) error
+		name string
+	}{
+		{name: "start", undo: func(r *Runtime, path, jobDir string) error { return r.undoStart(ctx, path, jobDir) }},
+		{name: "worktree", undo: func(r *Runtime, path, _ string) error { return r.undoWorktree(ctx, path) }},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tr := newTestRepo(t)
+			path := tr.r.worktreePath("issue-7")
+			require.NoError(t, tr.r.makeWorktree(t.Context(), path))
+
+			require.NoError(t, tt.undo(tr.r, path, tr.r.jobDir("issue-7")))
+			assert.NoDirExists(t, path)
+
+			list, err := tr.r.git(t.Context(), tr.r.dir, "worktree", "list")
+			require.NoError(t, err)
+			assert.NotContains(t, list, "issue-7")
+		})
+	}
 }
 
 // readOr returns the content of the file at path, or "" when it cannot be read.

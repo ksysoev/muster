@@ -269,7 +269,7 @@ func TestForge_ReadGate_Errors(t *testing.T) {
 	}{
 		{name: "not read", url: testPR, ghErr: broken, wantErr: broken},
 		{name: "rate limited", url: testPR, ghErr: limited, wantErr: limited},
-		{name: "not found", url: testPR, ghErr: errors.New("gh: Could not resolve to a PullRequest with the number of 40."), wantErr: core.ErrNoPullRequest},
+		{name: "not found", url: testPR, ghErr: errors.New("gh: Could not resolve to a PullRequest with the number of 40."), wantErr: core.ErrNoPullRequest}, //nolint:revive // error-strings: the message of gh, word for word
 		{name: "not JSON", url: testPR, out: "", wantErr: ErrBadResponse},
 		{name: "no pull request", url: testPR, out: `{"data":{}}`, wantErr: ErrBadResponse},
 		{name: "unknown state", url: testPR, out: page(`"state":"ODD"`, testHead, ""), wantErr: ErrUnexpectedState},

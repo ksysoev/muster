@@ -96,12 +96,12 @@ func (r *Runtime) keptNotes(issue int) string {
 	return workfiles.KeptNotes(r.gitDir, issue)
 }
 
-// result returns the result that w reported, or nil when there is none yet. Which result counts is for
+// result returns the result that w reported, and false when there is none yet. Which result counts is for
 // workfiles.Result to say.
-func (r *Runtime) result(w *core.Worker) (*core.WorkerFinished, error) {
+func (r *Runtime) result(w *core.Worker) (result core.WorkerFinished, found bool, err error) {
 	job, err := r.notesJob(w.Issue, w.ID)
 	if err != nil {
-		return nil, err
+		return core.WorkerFinished{}, false, err
 	}
 
 	return workfiles.Result(r.gitDir, w, job)

@@ -21,7 +21,7 @@ import (
 
 // answerCmd executes "muster answer" with args and in as its standard input and returns its output and error.
 func answerCmd(ctx context.Context, in string, args ...string) (string, error) {
-	cmd := InitCommand(BuildInfo{Version: "dev", AppName: "app"})
+	cmd := InitCommand(BuildInfo{Version: "dev", AppName: "app"}) //nolint:contextcheck // cmd.ExecuteContext below passes ctx, which the linter does not see
 
 	var out bytes.Buffer
 

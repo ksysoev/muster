@@ -326,8 +326,7 @@ func (a *answerer) give(ctx context.Context, r *core.AnswerRequest) error {
 	for {
 		err := a.direct(ctx, r)
 
-		var locked *store.LockedError
-		if !errors.As(err, &locked) {
+		if _, ok := errors.AsType[*store.LockedError](err); !ok {
 			return err
 		}
 

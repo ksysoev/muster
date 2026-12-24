@@ -128,8 +128,8 @@ func LastLine(err error) string {
 	}
 
 	lines := strings.Split(err.Error(), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		line := strings.TrimSpace(lines[i])
+	for _, line := range slices.Backward(lines) {
+		line := strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}

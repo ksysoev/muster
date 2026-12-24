@@ -2,6 +2,7 @@ package claude
 
 import (
 	"cmp"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -82,7 +83,7 @@ func TestRuntime_RemoveWorker(t *testing.T) {
 
 			err := r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: "aaaa0001", Worktree: "issue-7"})
 
-			if tt.wantErr == nil && (tt.rmErr == nil || tt.rmErr == error(unknown)) {
+			if tt.wantErr == nil && (tt.rmErr == nil || errors.Is(tt.rmErr, unknown)) {
 				require.NoError(t, err)
 
 				return

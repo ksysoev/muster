@@ -346,7 +346,7 @@ func TestLastLine(t *testing.T) {
 		want string
 	}{
 		{name: "one line", err: errors.New("  boom "), want: "boom"},
-		{name: "last line that is not blank", err: errors.New("gh failed:\nHTTP 502\n  bad gateway \n\n  \n"), want: "bad gateway"},
+		{name: "last line that is not blank", err: errors.New("gh failed:\nHTTP 502\n  bad gateway \n\n  \n"), want: "bad gateway"}, //nolint:revive // error-strings: what gh writes, with its line ends
 		{name: "wrapped", err: fmt.Errorf("read: %w", errors.New("x")), want: "read: x"},
 		{name: "blank", err: errors.New(" \n "), want: "unknown error"},
 		{name: "nil", want: "unknown error"},
@@ -376,6 +376,6 @@ func TestRateLimitError(t *testing.T) {
 	require.ErrorAs(t, err, &limited)
 	assert.Equal(t, reset, limited.Reset)
 	require.ErrorIs(t, err, cause)
-	assert.EqualError(t, limited, "GitHub rate limit exceeded until 2026-12-17T10:00:00Z: gh: API rate limit exceeded")
+	require.EqualError(t, limited, "GitHub rate limit exceeded until 2026-12-17T10:00:00Z: gh: API rate limit exceeded")
 	assert.EqualError(t, &RateLimitError{}, "GitHub rate limit exceeded")
 }

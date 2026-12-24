@@ -9,6 +9,7 @@ import (
 	"io"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -134,7 +135,7 @@ func (f *Forge) readFailedJobs(ctx context.Context, repo, sha string) ([]core.Fa
 			continue
 		}
 
-		out, err := f.gh.Run(ctx, "run", "view", "--job", fmt.Sprint(r.ID), "--repo", repo, "--log-failed")
+		out, err := f.gh.Run(ctx, "run", "view", "--job", strconv.FormatInt(r.ID, 10), "--repo", repo, "--log-failed")
 		if err != nil {
 			errs = append(errs, fmt.Errorf("the log of job %q: %w", cleanText(r.Name), err))
 

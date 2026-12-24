@@ -217,8 +217,7 @@ func resolveRepo(ctx context.Context, args []string) (string, error) {
 
 	out, err := exec.CommandContext(ctx, "git", "remote", "get-url", "origin").Output()
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			if msg := strings.TrimSpace(string(exitErr.Stderr)); msg != "" {
 				err = fmt.Errorf("%w: %s", err, msg)
 			}

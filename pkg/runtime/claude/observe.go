@@ -37,13 +37,13 @@ func (r *Runtime) ObserveWorkers(ctx context.Context, workers []core.Worker) ([]
 	for i := range workers {
 		w := &workers[i]
 
-		result, err := r.result(w)
+		result, found, err := r.result(w)
 
 		switch {
 		case err != nil:
 			errs = append(errs, err)
-		case result != nil:
-			obs = append(obs, core.Observation{Finished: result})
+		case found:
+			obs = append(obs, core.Observation{Finished: &result})
 		case listErr == nil:
 			observed, err := r.observe(w, agents)
 			if err != nil {
@@ -68,13 +68,13 @@ func (r *Runtime) ReadResults(_ context.Context, workers []core.Worker) ([]core.
 	)
 
 	for i := range workers {
-		result, err := r.result(&workers[i])
+		result, found, err := r.result(&workers[i])
 
 		switch {
 		case err != nil:
 			errs = append(errs, err)
-		case result != nil:
-			results = append(results, *result)
+		case found:
+			results = append(results, result)
 		}
 	}
 

@@ -125,7 +125,7 @@ func TestRuntime_PrepareFix_Refused(t *testing.T) {
 
 			assert.Empty(t, path)
 			require.ErrorIs(t, err, core.ErrNotSent)
-			assert.ErrorContains(t, err, tt.want)
+			require.ErrorContains(t, err, tt.want)
 			assert.Equal(t, tt.gone, errors.Is(err, core.ErrWorkerGone))
 			assertNotesUntouched(t, tr)
 		})
@@ -165,7 +165,7 @@ func TestRuntime_PrepareFix_Unsure(t *testing.T) {
 		assert.Empty(t, path)
 		require.ErrorIs(t, err, core.ErrNotSent)
 		require.ErrorIs(t, err, ErrBusy)
-		assert.ErrorContains(t, err, "cannot list the processes")
+		require.ErrorContains(t, err, "cannot list the processes")
 		assertNotesUntouched(t, tr)
 	})
 

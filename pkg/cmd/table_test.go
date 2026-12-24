@@ -274,7 +274,7 @@ func TestCell(t *testing.T) {
 	assert.Equal(t, "abc…", cell("abcdef", 4))
 	assert.Equal(t, "a b", cell("a\tb", 10))
 	assert.Equal(t, "añ…", cell("añxyz", 3))
-	assert.False(t, strings.Contains(cell("\x1b[0m", 10), "\x1b"))
+	assert.NotContains(t, cell("\x1b[0m", 10), "\x1b")
 }
 
 // feed reduces the first n events of the mix log one by one into r, as the engine reports them, and returns the events.

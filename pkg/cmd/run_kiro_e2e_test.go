@@ -180,7 +180,7 @@ func TestRun_KiroStartupChecks(t *testing.T) {
 			err := w.muster(t.Context(), &out, "--agent", "kiro")
 
 			require.ErrorContains(t, err, "startup checks failed, nothing was started:\n")
-			assert.ErrorContains(t, err, tt.wantErr)
+			require.ErrorContains(t, err, tt.wantErr)
 			assert.NotContains(t, w.kiroCalls(t), "chat")
 			assert.NoDirExists(t, filepath.Join(w.repo, ".muster"))
 		})

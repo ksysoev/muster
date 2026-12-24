@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,12 +73,12 @@ func TestDecide_Idle(t *testing.T) {
 			cmds, err := decide(&tt.in)
 			require.NoError(t, err)
 
-			got := ""
+			var got strings.Builder
 			for _, cmd := range cmds {
-				got += string(cmd.Type) + " " + string(cmd.Payload)
+				got.WriteString(string(cmd.Type) + " " + string(cmd.Payload))
 			}
 
-			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.want, got.String())
 		})
 	}
 }

@@ -1,3 +1,4 @@
+// Command muster drives a backlog of GitHub issues with coding agents.
 package main
 
 import (

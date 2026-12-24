@@ -39,19 +39,20 @@ type notifier struct {
 }
 
 // newNotifier returns a notifier that runs command, a program and its arguments separated by spaces, or nil when
-// command is empty. No shell is involved, so quotes and variables mean nothing. The caller must close it.
-func newNotifier(command string) *notifier {
+// command is empty. No shell is involved, so quotes and variables mean nothing. The notifier goes on when ctx is
+// canceled, so that it can send what is left: the caller must close it.
+func newNotifier(ctx context.Context, command string) *notifier {
 	args := strings.Fields(command)
 	if len(args) == 0 {
 		return nil
 	}
 
-	return startNotifier(args, notifyTimeout, notifyGrace)
+	return startNotifier(ctx, args, notifyTimeout, notifyGrace)
 }
 
-// startNotifier returns a notifier that runs args with these limits.
-func startNotifier(args []string, timeout, grace time.Duration) *notifier {
-	ctx, cancel := context.WithCancel(context.Background())
+// startNotifier returns a notifier that runs args with these limits. See newNotifier for ctx.
+func startNotifier(ctx context.Context, args []string, timeout, grace time.Duration) *notifier {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	n := &notifier{
 		args: args, timeout: timeout, grace: grace, cancel: cancel,
 		wake: make(chan struct{}, 1), done: make(chan struct{}),

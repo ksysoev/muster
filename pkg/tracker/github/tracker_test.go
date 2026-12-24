@@ -421,7 +421,7 @@ func TestTracker_ReadBacklog_TruncatedLists(t *testing.T) {
 			got, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", "", 0)
 
 			require.ErrorIs(t, err, ErrGraphQL)
-			assert.ErrorContains(t, err, tt.want)
+			require.ErrorContains(t, err, tt.want)
 			assert.Equal(t, core.BacklogRead{}, got)
 		})
 	}

@@ -102,9 +102,9 @@ func TestRuntime_CheckSkill(t *testing.T) {
 			}
 
 			require.ErrorIs(t, err, ErrNoSkill)
-			assert.ErrorContains(t, err, filepath.Join(tr.home, ".kiro", "skills"), "the message names where to install it")
-			assert.ErrorContains(t, err, filepath.Join(tr.home, ".agents", "skills"))
-			assert.ErrorContains(t, err, "push it to the default branch of origin")
+			require.ErrorContains(t, err, filepath.Join(tr.home, ".kiro", "skills"), "the message names where to install it")
+			require.ErrorContains(t, err, filepath.Join(tr.home, ".agents", "skills"))
+			require.ErrorContains(t, err, "push it to the default branch of origin")
 
 			if tt.checkoutOnly {
 				assert.ErrorContains(t, err, filepath.Join(tt.where(tr), "implement-issue", "SKILL.md")+" is only in the checkout")

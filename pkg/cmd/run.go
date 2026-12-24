@@ -234,7 +234,7 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 	}
 
 	// Closed after the log, so that sending what is left keeps no other muster from the run.
-	notify := newNotifier(cfg.NotifyCommand)
+	notify := newNotifier(ctx, cfg.NotifyCommand)
 	defer func() { notify.close(ctx) }()
 
 	loc, err := locateNamedRun(ctx, cmd.OutOrStdout(), tracker, stateHome, cfg)

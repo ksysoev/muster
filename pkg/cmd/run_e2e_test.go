@@ -313,7 +313,7 @@ func (*world) muster(ctx context.Context, w io.Writer, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	cmd := InitCommand(BuildInfo{Version: "dev", AppName: "app"})
+	cmd := InitCommand(BuildInfo{Version: "dev", AppName: "app"}) //nolint:contextcheck // cmd.ExecuteContext below passes ctx, which the linter does not see
 	cmd.SetOut(w)
 	cmd.SetErr(w)
 	cmd.SetArgs(append([]string{"run", "--no-merge", "--yes", "--log-level=error"}, args...))

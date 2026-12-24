@@ -49,7 +49,7 @@ func TestExecRunner_Run(t *testing.T) {
 				assert.Equal(t, tt.wantCode, cmdErr.ExitCode)
 				assert.Equal(t, "bad thing", cmdErr.Stderr)
 				assert.Equal(t, tt.args, cmdErr.Args)
-				assert.EqualError(t, err, tt.wantMsg)
+				require.EqualError(t, err, tt.wantMsg)
 			default:
 				require.NoError(t, err)
 				assert.Equal(t, tt.want, string(out))

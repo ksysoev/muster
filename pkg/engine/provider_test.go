@@ -67,7 +67,7 @@ func types(t *testing.T, s core.Store) []core.EventType {
 
 func TestEngine_Degraded(t *testing.T) {
 	base := 30 * time.Second
-	failed := errors.New("HTTP 502\n\nbad gateway  \n")
+	failed := errors.New("HTTP 502\n\nbad gateway  \n") //nolint:revive // error-strings: what gh writes, with its line ends
 
 	tests := []struct {
 		err      error
@@ -174,7 +174,7 @@ func TestEngine_Run_BacklogDegraded(t *testing.T) {
 	}{
 		{
 			name: "fails", wantErr: "no network",
-			fail: func(context.Context) error { return errors.New("gh: exit status 1\nno network\n") },
+			fail: func(context.Context) error { return errors.New("gh: exit status 1\nno network\n") }, //nolint:revive // error-strings: what gh writes, with its line ends
 		},
 		{
 			name: "hangs", wantErr: "context deadline exceeded",

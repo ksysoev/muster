@@ -256,21 +256,21 @@ func TestRuntime_result_BeforeFix(t *testing.T) {
 
 	w := core.Worker{Issue: 7, ID: "aaaa0007", Phase: core.PhaseStarted}
 
-	got, err := r.result(&w)
+	_, found, err := r.result(&w)
 	require.NoError(t, err)
-	assert.NotNil(t, got, "a worker that was not sent back")
+	assert.True(t, found, "a worker that was not sent back")
 
 	w.Fix.StartedAt = written.Add(time.Minute)
 
-	got, err = r.result(&w)
+	_, found, err = r.result(&w)
 	require.NoError(t, err)
-	assert.Nil(t, got, "written before the fix")
+	assert.False(t, found, "written before the fix")
 
 	w.Fix.StartedAt = written
 
-	got, err = r.result(&w)
+	_, found, err = r.result(&w)
 	require.NoError(t, err)
-	assert.NotNil(t, got, "written with the fix")
+	assert.True(t, found, "written with the fix")
 }
 
 // A worker is stopped to send it a fix. When that went wrong it waits for the user to paste the fix: it has not ended.

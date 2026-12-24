@@ -134,12 +134,12 @@ func (r *Runtime) turnOver(ctx context.Context, id, worktree string, busy error)
 func asking(dir string, j *job, cmd *core.SendMessage) error {
 	stream := filepath.Join(dir, streamFile)
 
-	end, err := readFinish(stream, tailSize)
+	end, finished, err := readFinish(stream, tailSize)
 	if err != nil {
 		return fmt.Errorf("failed to read %s: %w", stream, err)
 	}
 
-	if end == nil || !end.isQuestion() {
+	if !finished || !end.isQuestion() {
 		return fmt.Errorf("%w: session %s asks nothing", ErrNotAsking, cmd.ID)
 	}
 

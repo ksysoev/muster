@@ -4,7 +4,6 @@ package github
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -29,7 +28,7 @@ func TestExecRunner_run_KillsProcessGroup(t *testing.T) {
 	defer cancel()
 
 	go func() {
-		require.Eventually(t, func() bool {
+		assert.Eventually(t, func() bool {
 			data, err := os.ReadFile(childFile)
 			return err == nil && strings.HasSuffix(string(data), "\n")
 		}, 20*time.Second, time.Millisecond)
@@ -39,7 +38,7 @@ func TestExecRunner_run_KillsProcessGroup(t *testing.T) {
 	_, err := ExecRunner{Path: stub}.run(ctx, "x")
 
 	require.Error(t, err)
-	assert.True(t, errors.Is(err, context.Canceled))
+	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, "failed to run gh: context canceled", err.Error())
 
 	data, err := os.ReadFile(childFile)

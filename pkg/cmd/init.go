@@ -1,3 +1,4 @@
+// Package cmd holds the commands of muster's CLI. It reads the configuration and wires the adapters to the engine.
 package cmd
 
 import (
@@ -8,8 +9,11 @@ import (
 	"github.com/spf13/viper"
 )
 
+// BuildInfo is what the build says about the binary.
 type BuildInfo struct {
+	// Version is the version that "muster version" prints.
 	Version string
+	// AppName is the name of the application.
 	AppName string
 }
 
