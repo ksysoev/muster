@@ -79,8 +79,12 @@ func (r *Runtime) jobDir(name string) string {
 }
 
 // JobNotes returns where the worker whose worktree is called worktree keeps its notes about issue while its job
-// directory exists.
+// directory exists. It returns "" for a worktree name that is not one path element, as a damaged log of a run may give.
 func (r *Runtime) JobNotes(worktree string, issue int) string {
+	if !validName(worktree) {
+		return ""
+	}
+
 	return jobNotes(r.jobDir(worktree), issue)
 }
 

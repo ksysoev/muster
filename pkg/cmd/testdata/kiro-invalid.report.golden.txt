@@ -1,0 +1,40 @@
+
+Final report for o/repo, all open issues: not finished
+
+| # | Issue | PR or reason | CI | Merge state |
+|---|---|---|---|---|
+| #7 | ? | #107 | - | merged |
+| #8 | ? | #108 | - | merged |
+| #9 | ? | failed: no network | - | - |
+| #10 | ? | #110 | - | gave up (ended) |
+| #11 | ? | ended (stopped) | - | - |
+| #12 | ? | failed: no network | - | - |
+
+Merged:
+  #7 https://github.com/o/repo/pull/107
+  #8 https://github.com/o/repo/pull/108
+
+Given up on:
+  #10 https://github.com/o/repo/pull/110: its worker ended before it fixed it
+
+Waiting for you:
+  #10: muster gave up on its pull request https://github.com/o/repo/pull/110 (its worker ended before it fixed it) — it is yours now, its worktree is kept: invalid worktree name "."
+
+Failed or stopped:
+  #9 failed: no network — kiro-cli chat --resume-id sess_9; notes: invalid worktree name "../x", left in its job directory under .git/muster/kiro
+  #10 ended (stopped) with no result: kiro-cli chat --resume-id sess_10; notes: invalid worktree name ".", left in its job directory under .git/muster/kiro
+  #11 ended (stopped) with no result: kiro-cli chat --resume-id sess_11; notes: invalid worktree name "", left in its job directory under .git/muster/kiro
+  #12 failed: no network — kiro-cli chat --resume-id sess_12; notes: /work/repo/.git/muster/kiro/issue-12/implement-issue/12
+
+Left in place after the notes could not be kept:
+  #7 worker sess_7: invalid worktree name ""; its notes are left in its job directory under .git/muster/kiro
+  #8 worker sess_8: disk full; invalid worktree name "a/b"; its notes are left in its job directory under .git/muster/kiro
+
+Worktrees left on purpose:
+  #7 invalid worktree name "": its notes could not be kept
+  #8 invalid worktree name "a/b": its notes could not be kept
+  #9 invalid worktree name "../x": the worker did not report a pull request, look at it before you remove it
+  #10 invalid worktree name ".": muster gave up on its pull request, it is yours now
+  #11 invalid worktree name "": the worker did not report a pull request, look at it before you remove it
+  #12 .muster/worktrees/issue-12: the worker did not report a pull request, look at it before you remove it
+

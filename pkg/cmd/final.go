@@ -17,8 +17,11 @@ type finalReport struct {
 	s   *core.State
 	// hints are the commands the report tells the user to type.
 	hints core.Hints
-	// jobNotes returns where the notes of a worker that is not removed are, while it has no kept notes.
+	// jobNotes returns where the notes of a worker that is not removed are, while it has no kept notes, or
+	// "" when its worktree name is invalid.
 	jobNotes func(w *core.Worker) string
+	// jobsDir is the directory that holds the job directories of all workers, see workerAgent.
+	jobsDir string
 }
 
 // print writes the report to w. Sections that have nothing to say are left out.
@@ -225,13 +228,33 @@ func (r *finalReport) failed() []string {
 	return lines
 }
 
-// notesAt says where the notes of w are: the place they were kept in, or the directory of its job while it exists.
+// notesAt says where the notes of w are: the place they were kept in, or the directory of its job while it exists. For
+// a worker with an invalid worktree name it says so, and names no path made from that name.
 func (r *finalReport) notesAt(w *core.Worker) string {
 	if w.NotesDir != "" {
 		return w.NotesDir
 	}
 
-	return r.jobNotes(w)
+	if notes := r.jobNotes(w); notes != "" {
+		return notes
+	}
+
+	return invalidWorktree(w) + ", left in its job directory under " + r.jobsDir
+}
+
+// invalidWorktree says that the worktree name of w is invalid.
+func invalidWorktree(w *core.Worker) string {
+	return fmt.Sprintf("invalid worktree name %q", w.Worktree)
+}
+
+// worktreeAt returns where the worktree of w is, as hints names it, or says that its name is invalid when they name no
+// place for it.
+func worktreeAt(w *core.Worker, hints core.Hints) string {
+	if at := hints.Worktree(w.Worktree); at != "" {
+		return at
+	}
+
+	return invalidWorktree(w)
 }
 
 // notesFailed returns the workers that were left in place because their notes could not be kept.
@@ -242,12 +265,26 @@ func (r *finalReport) notesFailed() []string {
 
 	for _, issue := range slices.Sorted(maps.Keys(s.Workers)) {
 		if w := s.Workers[issue]; w.NotesFailed != "" && w.Cleanup != core.CleanupDone {
-			lines = append(lines, fmt.Sprintf("%s worker %s: %s; its notes are still in %s", issueRef(issue), w.ID, w.NotesFailed,
-				r.notesAt(&w)))
+			lines = append(lines, fmt.Sprintf("%s worker %s: %s", issueRef(issue), w.ID, r.notesLeft(&w)))
 		}
 	}
 
 	return lines
+}
+
+// notesLeft says why the notes of w could not be kept and where they still are. For a worker with an invalid worktree
+// name it says so, once, as that is mostly the reason too.
+func (r *finalReport) notesLeft(w *core.Worker) string {
+	if w.NotesDir != "" || r.jobNotes(w) != "" {
+		return w.NotesFailed + "; its notes are still in " + r.notesAt(w)
+	}
+
+	why := w.NotesFailed
+	if invalid := invalidWorktree(w); !strings.Contains(why, invalid) {
+		why += "; " + invalid
+	}
+
+	return why + "; its notes are left in its job directory under " + r.jobsDir
 }
 
 // worktrees returns the worktrees of workers that were not removed, with why.
@@ -258,7 +295,12 @@ func (r *finalReport) worktrees() []string {
 
 	for _, issue := range slices.Sorted(maps.Keys(s.Workers)) {
 		w := s.Workers[issue]
-		if w.Worktree == "" || w.Cleanup == core.CleanupDone || w.Active() {
+		if w.Cleanup == core.CleanupDone || w.Active() {
+			continue
+		}
+
+		// The agent has a place for any name, so an empty one tells of no worktree.
+		if w.Worktree == "" && r.hints.Worktree("") != "" {
 			continue
 		}
 
@@ -267,7 +309,7 @@ func (r *finalReport) worktrees() []string {
 			continue
 		}
 
-		lines = append(lines, fmt.Sprintf("%s %s: %s", issueRef(issue), r.hints.Worktree(w.Worktree), worktreeReason(&w)))
+		lines = append(lines, fmt.Sprintf("%s %s: %s", issueRef(issue), worktreeAt(&w, r.hints), worktreeReason(&w)))
 	}
 
 	return lines

@@ -35,6 +35,11 @@ func TestHints(t *testing.T) {
 		{name: "sessions", got: h.Sessions(), want: "kiro-cli chat --list-sessions"},
 		{name: "inspect", got: h.InspectSessions(), want: "cat .git/muster/kiro/*/job.json"},
 		{name: "worktree", got: h.Worktree("issue-7"), want: ".muster/worktrees/issue-7"},
+		{name: "worktree without a name", got: h.Worktree(""), want: ""},
+		{name: "worktree is the directory itself", got: h.Worktree("."), want: ""},
+		{name: "worktree of two elements", got: h.Worktree("a/b"), want: ""},
+		{name: "worktree outside", got: h.Worktree("../x"), want: ""},
+		{name: "jobs", got: h.Jobs(), want: ".git/muster/kiro"},
 		{name: "no git directory", got: Hints{}.Attach("sess_1"), want: "kiro-cli chat --resume-id sess_1"},
 	}
 

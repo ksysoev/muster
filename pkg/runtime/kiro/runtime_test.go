@@ -203,4 +203,8 @@ func TestRuntime_JobNotes(t *testing.T) {
 
 	assert.Equal(t, filepath.FromSlash("/work/repo/.git/muster/kiro/issue-7/implement-issue/7"), r.JobNotes("issue-7", 7))
 	assert.Equal(t, filepath.FromSlash("/work/repo/.muster/worktrees/issue-7"), r.worktreePath("issue-7"))
+
+	for _, name := range []string{"", ".", "a/b", "../x"} {
+		assert.Empty(t, r.JobNotes(name, 7), "no path from the invalid name %q", name)
+	}
 }

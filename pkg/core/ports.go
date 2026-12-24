@@ -173,7 +173,8 @@ type Hints interface {
 	Sessions() string
 	// InspectSessions returns the command that shows the sessions with the details muster reads.
 	InspectSessions() string
-	// Worktree returns the location of the worktree named name, relative to the main checkout.
+	// Worktree returns the location of the worktree named name, relative to the main checkout. It may return "" for a
+	// name that the agent never gives a worktree.
 	Worktree(name string) string
 }
 

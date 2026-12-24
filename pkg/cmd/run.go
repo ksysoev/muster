@@ -345,7 +345,7 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 	_, _ = fmt.Fprint(cmd.OutOrStdout(), trustChange)
 
 	hints := agent.hints
-	report := &reporter{w: cmd.OutOrStdout(), notifier: notify, hints: hints, jobNotes: agent.jobNotes}
+	report := &reporter{w: cmd.OutOrStdout(), notifier: notify, hints: hints, jobNotes: agent.jobNotes, jobsDir: agent.jobsDir}
 	stopTimer := report.every(ctx, time.Duration(cfg.UpdateEvery)*time.Minute)
 
 	err = engine.New(engine.Config{

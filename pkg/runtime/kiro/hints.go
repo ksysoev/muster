@@ -39,7 +39,7 @@ func (h Hints) Attach(id string) string {
 func (h Hints) Remove(id string) string {
 	j, ok := h.job(id)
 	if !ok {
-		return "git worktree remove " + worktreesDir + "/<name> && rm -r " + h.rel(jobsRoot(h.gitDir)) + "/<name>"
+		return "git worktree remove " + worktreesDir + "/<name> && rm -r " + h.Jobs() + "/<name>"
 	}
 
 	return "git worktree remove " + h.rel(j.WorktreePath) + " && rm -r " + h.rel(filepath.Join(jobsRoot(h.gitDir), j.Worktree))
@@ -50,11 +50,21 @@ func (Hints) Sessions() string { return kiroCLI + " chat --list-sessions" }
 
 // InspectSessions returns the command that shows the jobs of the workers, which muster reads.
 func (h Hints) InspectSessions() string {
-	return "cat " + h.rel(jobsRoot(h.gitDir)) + "/*/" + jobFile
+	return "cat " + h.Jobs() + "/*/" + jobFile
 }
 
-// Worktree returns where muster keeps the worktree of a Kiro worker named name, relative to the main checkout.
-func (Hints) Worktree(name string) string { return worktreesDir + "/" + name }
+// Jobs returns the directory that holds the job directories of all workers.
+func (h Hints) Jobs() string { return h.rel(jobsRoot(h.gitDir)) }
+
+// Worktree returns where muster keeps the worktree of a Kiro worker named name, relative to the main checkout. It
+// returns "" for a name that is not one path element, as a damaged log of a run may give.
+func (Hints) Worktree(name string) string {
+	if !validName(name) {
+		return ""
+	}
+
+	return worktreesDir + "/" + name
+}
 
 // job returns the job of the worker with the session id, false when it is not found.
 func (h Hints) job(id string) (job, bool) {

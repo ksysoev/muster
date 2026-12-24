@@ -5,6 +5,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/ksysoev/muster/pkg/core"
 	"github.com/ksysoev/muster/pkg/runtime/claude"
+	"github.com/ksysoev/muster/pkg/runtime/kiro"
 	"github.com/ksysoev/muster/pkg/store"
 )
 
@@ -79,6 +81,78 @@ func TestFinalReport_Golden(t *testing.T) {
 	(&finalReport{s: &s, hints: claude.Hints{}, jobNotes: claudeNotes("/home/u/.claude"), now: mixNow}).print(&out)
 
 	golden(t, "mix.report.golden.txt", out.String())
+}
+
+// invalidNames is the state of a run whose log has invalid worktree names for its Kiro workers, but for #12.
+func invalidNames() core.State {
+	const invalid = "invalid worktree name "
+
+	finished := func(issue int, name string, status core.ResultStatus) core.Worker {
+		id := "sess_" + strconv.Itoa(issue)
+		w := core.Worker{
+			Issue: issue, ID: id, Worktree: name, Phase: core.PhaseFinished,
+			Result: &core.WorkerFinished{Issue: issue, ID: id, Status: status},
+		}
+
+		if status == core.ResultPROpen {
+			w.Result.PRURL = "https://github.com/o/repo/pull/" + strconv.Itoa(100+issue)
+		} else {
+			w.Result.Reason = "no network"
+		}
+
+		return w
+	}
+
+	merged := finished(7, "", core.ResultPROpen)
+	merged.PullRequest, merged.NotesFailed = core.PullRequestMerged, invalid+`""`
+
+	diskFull := finished(8, "a/b", core.ResultPROpen)
+	diskFull.PullRequest, diskFull.NotesFailed = core.PullRequestMerged, "disk full"
+
+	gaveUp := finished(10, ".", core.ResultPROpen)
+	gaveUp.Phase, gaveUp.EndState, gaveUp.Fix.GaveUp = core.PhaseEnded, core.EndStopped, core.GaveUpEnded
+
+	return core.State{
+		Run: core.Run{Started: true, Config: core.RunConfig{Repo: "o/repo", Agent: agentKiro}},
+		Workers: map[int]core.Worker{
+			7: merged, 8: diskFull, 9: finished(9, "../x", core.ResultFailed), 10: gaveUp,
+			11: {Issue: 11, ID: "sess_11", Phase: core.PhaseEnded, EndState: core.EndStopped},
+			12: finished(12, "issue-12", core.ResultFailed),
+		},
+		Attention: []core.Attention{{AttentionOpened: core.AttentionOpened{
+			Kind: core.AttentionGaveUp, Issue: 10, Worker: "sess_10", Text: "https://github.com/o/repo/pull/110",
+		}}},
+	}
+}
+
+// The final report names no path made from an invalid worktree name of a Kiro worker, as a damaged log gives.
+func TestFinalReport_KiroInvalidWorktree(t *testing.T) {
+	agent, err := newAgent(agentKiro, "/work/repo", "/work/repo/.git", kiro.Options{})
+	require.NoError(t, err)
+
+	s := invalidNames()
+
+	var out bytes.Buffer
+
+	r := &reporter{w: &out, state: s, hints: agent.hints, jobNotes: agent.jobNotes, jobsDir: agent.jobsDir}
+	r.final()
+
+	golden(t, "kiro-invalid.report.golden.txt", out.String())
+
+	// The lines of a resumed run name no path either.
+	out.Reset()
+
+	w := s.Workers[8]
+	w.Phase = core.PhaseStarted
+	r.worker(&w)
+	assert.Contains(t, out.String(), `in invalid worktree name "a/b", look in with: `)
+}
+
+// A Claude worker without a worktree name has no line among the worktrees, as before.
+func TestFinalReport_ClaudeNoWorktree(t *testing.T) {
+	s := core.State{Workers: map[int]core.Worker{7: {Issue: 7, ID: "aaaa0007", Phase: core.PhaseEnded}}}
+
+	assert.Empty(t, (&finalReport{s: &s, hints: claude.Hints{}}).worktrees())
 }
 
 // Nothing the table or the report print holds a terminal control character, whatever GitHub and the workers wrote.
