@@ -126,7 +126,7 @@ func TestTree_Unreadable(t *testing.T) {
 		{name: "sync a directory", call: func() error { return SyncDir(missing) }, want: "failed to open the directory: "},
 		{name: "sync a tree", call: func() error { return SyncDirs(missing) }, want: "failed to sync the directories in " + missing + ": "},
 		{name: "compare", call: func() error { return HoldsTree(t.TempDir(), missing) }, want: "failed to list " + missing + ": "},
-		{name: "copy a tree", call: func() error { return copyTree(missing, t.TempDir()) }, want: "failed to copy the tree: "},
+		{name: "copy a tree", call: func() error { return copyTree(missing, t.TempDir()) }, want: "failed to copy " + missing + ": "},
 		{name: "copy a file", call: func() error { return copyFile(missing, missing) }, want: "failed to open the file to copy: "},
 		{name: "copy a link", call: func() error { return copyLink(missing, missing, "l") }, want: "failed to read a symbolic link: "},
 		{name: "make a directory", call: func() error { return makeDir(filepath.Join(missing, "d")) }, want: "failed to make a directory of the copy: "},

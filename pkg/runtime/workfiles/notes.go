@@ -91,7 +91,7 @@ func CopyNotes(src, dest string, now time.Time) (err error) {
 	}()
 
 	if err := copyTree(src, tmp); err != nil {
-		return fmt.Errorf("failed to copy %s: %w", src, err)
+		return err
 	}
 
 	if err := HoldsTree(tmp, src); err != nil {
@@ -215,7 +215,7 @@ func copyTree(src, dest string) error {
 		}
 	})
 	if err != nil {
-		return fmt.Errorf("failed to copy the tree: %w", err)
+		return fmt.Errorf("failed to copy %s: %w", src, err)
 	}
 
 	return nil
