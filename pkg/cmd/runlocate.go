@@ -88,7 +88,7 @@ func locateRun(ctx context.Context, ids runIdentifier, stateHome string, key run
 	if err != nil {
 		loc.LookupErr = err
 
-		return loc, nil
+		return loc, nil //nolint:nilerr // the error is kept in LookupErr, as above
 	}
 
 	if len(found) == 0 {

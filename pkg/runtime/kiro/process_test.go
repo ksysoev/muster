@@ -239,7 +239,7 @@ func TestRuntime_ResumedSession(t *testing.T) {
 
 	err = tr.r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"})
 	require.ErrorIs(t, err, ErrStillRunning)
-	assert.ErrorContains(t, err, "(pid "+strconv.Itoa(pid)+")")
+	require.ErrorContains(t, err, "(pid "+strconv.Itoa(pid)+")")
 	assert.DirExists(t, tr.r.worktreePath("issue-7"))
 	assert.DirExists(t, tr.r.jobDir("issue-7"))
 }
@@ -264,7 +264,7 @@ func TestRuntime_ResumedInWorktree(t *testing.T) {
 
 	err = tr.r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"})
 	require.ErrorIs(t, err, ErrStillRunning)
-	assert.ErrorContains(t, err, "(pid "+strconv.Itoa(pid)+")")
+	require.ErrorContains(t, err, "(pid "+strconv.Itoa(pid)+")")
 	assert.DirExists(t, tr.r.worktreePath("issue-7"))
 
 	// The worktree is known by the job directory, also when job.json does not name it.
@@ -344,8 +344,8 @@ func TestRuntime_RemoveWorker_ProcessesNotListed(t *testing.T) {
 			err := tr.r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"})
 
 			require.ErrorIs(t, err, errNotListed)
-			assert.ErrorContains(t, err, "nothing is removed")
-			assert.ErrorContains(t, err, tr.r.worktreePath("issue-7"))
+			require.ErrorContains(t, err, "nothing is removed")
+			require.ErrorContains(t, err, tr.r.worktreePath("issue-7"))
 			assert.DirExists(t, tr.r.worktreePath("issue-7"))
 			assert.DirExists(t, tr.r.jobDir("issue-7"))
 		})
@@ -420,7 +420,7 @@ func TestRuntime_KeepNotes_ProcessesNotListed(t *testing.T) {
 
 			require.ErrorIs(t, err, ErrStillWorking)
 			require.ErrorIs(t, err, errNotListed)
-			assert.ErrorContains(t, err, tr.r.jobDir("issue-7"), "the error names the worker")
+			require.ErrorContains(t, err, tr.r.jobDir("issue-7"), "the error names the worker")
 			assert.Greater(t, calls.Load(), int32(1), "it looks again while it waits")
 			assert.NoDirExists(t, filepath.Join(tr.gitDir, "implement-issue", "7"), "nothing is copied")
 		})
@@ -501,7 +501,7 @@ func TestRuntime_UnknownWorkingDirectory(t *testing.T) {
 	_, err := tr.r.KeepNotes(t.Context(), core.KeepNotes{Issue: 7, ID: ref.ID, Worktree: "issue-7", RequestedAt: time.Now().Add(-time.Minute)})
 	require.ErrorIs(t, err, ErrStillWorking)
 	require.ErrorIs(t, err, errNotListed)
-	assert.ErrorContains(t, err, "is not known")
+	require.ErrorContains(t, err, "is not known")
 	assert.NoDirExists(t, filepath.Join(tr.gitDir, "implement-issue", "7"), "nothing is copied")
 
 	err = tr.r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"})
@@ -570,8 +570,8 @@ func TestRuntime_RemoveWorker_NoJobDirectory(t *testing.T) {
 			}
 
 			require.ErrorIs(t, err, tt.want)
-			assert.ErrorContains(t, err, tt.wantText)
-			assert.ErrorContains(t, err, worktree)
+			require.ErrorContains(t, err, tt.wantText)
+			require.ErrorContains(t, err, worktree)
 			assert.DirExists(t, worktree, "nothing is removed")
 			assert.NotEmpty(t, gitIn(t, tr.dir, "branch", "--list", "feat/7"), "the branch is kept")
 		})

@@ -63,13 +63,13 @@ func (r *Runtime) observeOne(w *core.Worker, procs *processes) (core.Observation
 		_, running = procs.kiro(dir, r.jobWorktree(dir), &j)
 	}
 
-	result, err := r.result(w)
+	result, reported, err := r.result(w)
 	if err != nil {
 		return core.Observation{}, err
 	}
 
-	if result != nil {
-		return core.Observation{Finished: result}, nil
+	if reported {
+		return core.Observation{Finished: &result}, nil
 	}
 
 	o := core.WorkerObserved{Issue: w.Issue, ID: w.ID}
@@ -92,13 +92,13 @@ func (r *Runtime) observeOne(w *core.Worker, procs *processes) (core.Observation
 
 	stream := filepath.Join(dir, streamFile)
 
-	end, err := readFinish(stream, tailSize)
+	end, finished, err := readFinish(stream, tailSize)
 	if err != nil {
 		return core.Observation{}, fmt.Errorf("failed to read %s: %w", stream, err)
 	}
 
 	switch {
-	case end == nil:
+	case !finished:
 		// kiro-cli was killed, or crashed, in the middle of its turn.
 		o.State, o.EndState = core.WorkerEnded, core.EndFailed
 	case end.isQuestion():
@@ -121,13 +121,13 @@ func (r *Runtime) ReadResults(_ context.Context, workers []core.Worker) ([]core.
 	)
 
 	for i := range workers {
-		result, err := r.result(&workers[i])
+		result, found, err := r.result(&workers[i])
 
 		switch {
 		case err != nil:
 			errs = append(errs, err)
-		case result != nil:
-			results = append(results, *result)
+		case found:
+			results = append(results, result)
 		}
 	}
 
@@ -166,12 +166,12 @@ func notesIn(dir string, issue int, id string) (workfiles.Job, error) {
 	return workfiles.Job{Notes: notes}, nil
 }
 
-// result returns the result that w reported, or nil when there is none yet. Which result counts is for
+// result returns the result that w reported, and false when there is none yet. Which result counts is for
 // workfiles.Result to say.
-func (r *Runtime) result(w *core.Worker) (*core.WorkerFinished, error) {
+func (r *Runtime) result(w *core.Worker) (result core.WorkerFinished, found bool, err error) {
 	job, err := r.notesJob(w.Issue, w.ID, w.Worktree)
 	if err != nil {
-		return nil, err
+		return core.WorkerFinished{}, false, err
 	}
 
 	return workfiles.Result(r.gitDir, w, job)

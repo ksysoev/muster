@@ -96,8 +96,7 @@ func Run(ctx context.Context, c Command) (Output, *Failure) {
 
 	f := &Failure{Err: err, CtxErr: ctx.Err(), NotFound: errors.Is(err, exec.ErrNotFound)}
 
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		f.Exited = true
 		f.ExitCode = exitErr.ExitCode()
 	}

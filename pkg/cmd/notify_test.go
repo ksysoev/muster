@@ -47,7 +47,7 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 func TestNotifier_Arguments(t *testing.T) {
 	logs := captureLogs(t)
 	got := filepath.Join(t.TempDir(), "got")
-	n := newNotifier(" " + script(t, `printf '<%s>' "$@" >> '`+got+`'; echo >> '`+got+`'`) + "  --title $HOME ")
+	n := newNotifier(t.Context(), " "+script(t, `printf '<%s>' "$@" >> '`+got+`'; echo >> '`+got+`'`)+"  --title $HOME ")
 
 	n.notify("#7 asks: $(date) `x` \"y\" ; rm z")
 	n.notify("#8")
@@ -60,7 +60,7 @@ func TestNotifier_Arguments(t *testing.T) {
 }
 
 func TestNotifier_None(t *testing.T) {
-	n := newNotifier("  ")
+	n := newNotifier(t.Context(), "  ")
 	assert.Nil(t, n)
 
 	n.notify("x")
@@ -85,7 +85,7 @@ func TestNotifier_Fails(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			logs := captureLogs(t)
-			n := startNotifier(tt.args, 500*time.Millisecond, 10*time.Second)
+			n := startNotifier(t.Context(), tt.args, 500*time.Millisecond, 10*time.Second)
 
 			n.notify("one")
 			n.notify("two")
@@ -102,7 +102,7 @@ func TestNotifier_Fails(t *testing.T) {
 // Nothing waits for the notify command while the run goes on, however much there is to say.
 func TestNotifier_NeverBlocks(t *testing.T) {
 	logs := captureLogs(t)
-	n := startNotifier([]string{script(t, "exec sleep 60")}, time.Minute, 50*time.Millisecond)
+	n := startNotifier(t.Context(), []string{script(t, "exec sleep 60")}, time.Minute, 50*time.Millisecond)
 	start := time.Now()
 
 	for range 1000 {
@@ -117,11 +117,29 @@ func TestNotifier_NeverBlocks(t *testing.T) {
 	assert.Contains(t, logs.String(), "left=1000")
 }
 
+// An interrupt of the run does not stop the notifier: what is said after it is still sent.
+func TestNotifier_OutlivesInterrupt(t *testing.T) {
+	logs := captureLogs(t)
+	got := filepath.Join(t.TempDir(), "got")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	n := startNotifier(ctx, []string{script(t, `echo "$1" >> '`+got+`'`)}, 20*time.Second, 20*time.Second)
+
+	cancel()
+	n.notify("x")
+	n.close(ctx)
+
+	data, err := os.ReadFile(got)
+	require.NoError(t, err)
+	assert.Equal(t, "x\n", string(data))
+	assert.Empty(t, logs.String())
+}
+
 // When the run ended by itself everything that is left is sent, however long that takes together.
 func TestNotifier_SendsWhatIsLeft(t *testing.T) {
 	logs := captureLogs(t)
 	got := filepath.Join(t.TempDir(), "got")
-	n := startNotifier([]string{script(t, `sleep 0.05; echo "$1" >> '`+got+`'`)}, 20*time.Second, time.Millisecond)
+	n := startNotifier(t.Context(), []string{script(t, `sleep 0.05; echo "$1" >> '`+got+`'`)}, 20*time.Second, time.Millisecond)
 
 	for range 5 {
 		n.notify("x")
@@ -138,7 +156,7 @@ func TestNotifier_SendsWhatIsLeft(t *testing.T) {
 // One call that hangs is enough to give up at the end of a run, as the next ones would take as long.
 func TestNotifier_GivesUpOnHang(t *testing.T) {
 	logs := captureLogs(t)
-	n := startNotifier([]string{script(t, "exec sleep 60")}, 200*time.Millisecond, time.Minute)
+	n := startNotifier(t.Context(), []string{script(t, "exec sleep 60")}, 200*time.Millisecond, time.Minute)
 
 	for range 50 {
 		n.notify("x")

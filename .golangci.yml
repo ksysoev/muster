@@ -5,11 +5,16 @@ linters:
   default: none
   enable:
     - bodyclose
+    - containedctx
+    - contextcheck
     - depguard
     - dogsled
     - dupl
     - errcheck
+    - errname
+    - errorlint
     - exhaustive
+    - forcetypeassert
     - funlen
     - gocognit
     - goconst
@@ -19,17 +24,27 @@ linters:
     - govet
     - ineffassign
     - misspell
+    - modernize
     - nakedret
     - nestif
+    - nilerr
+    - nilnil
+    - noctx
     - nolintlint
+    - perfsprint
     - prealloc
     - predeclared
+    - recvcheck
+    - revive
     - staticcheck
+    - testifylint
     - thelper
     - tparallel
     - unconvert
     - unparam
     - unused
+    - usestdlibvars
+    - usetesting
     - whitespace
     - wsl_v5
   settings:
@@ -175,6 +190,32 @@ linters:
     nolintlint:
       require-explanation: true
       require-specific: true
+    # A list here replaces revive's defaults: a rule that is not in it does not run.
+    revive:
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: dot-imports
+        - name: empty-block
+        - name: error-naming
+        - name: error-return
+        - name: error-strings
+        - name: errorf
+        - name: exported
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: package-comments
+        - name: range
+        - name: receiver-naming
+        - name: redefines-builtin-id
+        - name: superfluous-else
+        - name: time-naming
+        - name: unexported-return
+        - name: unreachable-code
+        - name: unused-parameter
+        - name: var-declaration
+        - name: var-naming
     wsl_v5:
       allow-first-in-block: true
       allow-whole-block: false
@@ -182,7 +223,6 @@ linters:
   exclusions:
     generated: lax
     presets:
-      - comments
       - common-false-positives
       - legacy
       - std-error-handling

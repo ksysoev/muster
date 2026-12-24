@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ksysoev/muster/pkg/core"
@@ -117,8 +118,8 @@ func (r *Runtime) why(w *core.Worker) string {
 		}
 
 		lines := strings.Split(string(data), "\n")
-		for i := len(lines) - 1; i >= 0; i-- {
-			if line := strings.Trim(lines[i], "#-*_ \t\r"); line != "" {
+		for _, line := range slices.Backward(lines) {
+			if line := strings.Trim(line, "#-*_ \t\r"); line != "" {
 				return shorten(line, maxWhy)
 			}
 		}

@@ -304,18 +304,18 @@ func TestRuntime_result(t *testing.T) {
 				writeFile(t, data, r.configDir, "jobs", "aaaa0001", "tmp", filepath.FromSlash(name))
 			}
 
-			got, err := r.result(&core.Worker{Issue: 7, ID: "aaaa0001"})
+			got, found, err := r.result(&core.Worker{Issue: 7, ID: "aaaa0001"})
 
 			require.NoError(t, err)
 
 			if tt.want == "" {
-				assert.Nil(t, got)
+				assert.False(t, found)
 
 				return
 			}
 
-			require.NotNil(t, got)
-			assert.Equal(t, core.WorkerFinished{Issue: 7, ID: "aaaa0001", Status: core.ResultFailed, Reason: tt.want}, *got)
+			require.True(t, found)
+			assert.Equal(t, core.WorkerFinished{Issue: 7, ID: "aaaa0001", Status: core.ResultFailed, Reason: tt.want}, got)
 		})
 	}
 }
@@ -333,37 +333,37 @@ func TestRuntime_result_KeptNotes(t *testing.T) {
 	writeFile(t, "status: failed own", own)
 	require.NoError(t, os.Chtimes(own, asked, asked.Add(-time.Hour)))
 
-	got, err := r.result(w)
+	got, found, err := r.result(w)
 	require.NoError(t, err)
-	require.NotNil(t, got)
+	require.True(t, found)
 	assert.Equal(t, "own", got.Reason)
 	require.NoError(t, os.Remove(own))
 
 	writeFile(t, "status: failed kept", kept)
 	require.NoError(t, os.MkdirAll(r.jobDir("aaaa0001"), 0o750))
 
-	got, err = r.result(w)
+	got, found, err = r.result(w)
 	require.NoError(t, err)
-	assert.Nil(t, got, "the job directory is still there")
+	assert.False(t, found, "the job directory is still there")
 
 	require.NoError(t, os.RemoveAll(r.jobDir("aaaa0001")))
 
-	got, err = r.result(w)
+	got, found, err = r.result(w)
 	require.NoError(t, err)
-	require.NotNil(t, got)
+	require.True(t, found)
 	assert.Equal(t, "kept", got.Reason)
 
 	require.NoError(t, os.Chtimes(kept, asked, asked.Add(-time.Minute)))
 
-	got, err = r.result(w)
+	got, found, err = r.result(w)
 	require.NoError(t, err)
-	assert.Nil(t, got, "an earlier worker wrote it")
+	assert.False(t, found, "an earlier worker wrote it")
 
 	writeFile(t, "x", r.keptNotes(7), "brief.md")
 
-	got, err = r.result(w)
+	got, found, err = r.result(w)
 	require.NoError(t, err)
-	assert.Nil(t, got, "a newer file next to it changes nothing")
+	assert.False(t, found, "a newer file next to it changes nothing")
 }
 
 func TestReadLastMessage(t *testing.T) {

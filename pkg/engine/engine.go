@@ -421,8 +421,7 @@ func (e *Engine) startWorker(ctx context.Context, cmd *core.Command) error {
 
 	failure := core.WorkerStartFailed{Issue: p.Issue, Kind: core.StartFailedRefused, Reason: err.Error()}
 
-	var exists *core.WorktreeExistsError
-	if errors.As(err, &exists) {
+	if exists, ok := errors.AsType[*core.WorktreeExistsError](err); ok {
 		failure.Kind, failure.Reason = core.StartFailedWorktreeExists, exists.Error()
 	}
 

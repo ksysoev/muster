@@ -25,7 +25,7 @@ func TestInitCommand(t *testing.T) {
 
 	assert.Equal(t, "info", cmd.PersistentFlags().Lookup("log-level").DefValue)
 	assert.Equal(t, "true", cmd.PersistentFlags().Lookup("log-text").DefValue)
-	assert.Equal(t, "", cmd.PersistentFlags().Lookup("config").DefValue)
+	assert.Empty(t, cmd.PersistentFlags().Lookup("config").DefValue)
 }
 
 func TestVersionCommand(t *testing.T) {

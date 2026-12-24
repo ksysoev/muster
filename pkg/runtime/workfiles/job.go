@@ -23,48 +23,48 @@ type Job struct {
 	Gone bool
 }
 
-// Result returns the result that w reported, or nil when none counts: there is no ResultFile in the notes NotesDir
+// Result returns the result that w reported, and false when none counts: there is no ResultFile in the notes NotesDir
 // returns, or it is blank. A result in the kept notes that was written before w was asked for is that of an earlier
 // worker for the issue, whatever else is there, and one written before w was sent back to fix its pull request is the
 // one that the fix is for. Neither counts. Of w it reads only Issue, ID, RequestedAt and Fix.StartedAt.
-func Result(gitDir string, w *core.Worker, job Job) (*core.WorkerFinished, error) {
+func Result(gitDir string, w *core.Worker, job Job) (result core.WorkerFinished, found bool, err error) {
 	dir, err := notesDir(gitDir, w.Issue, w.RequestedAt, job)
 	if err != nil || dir == "" {
-		return nil, err
+		return core.WorkerFinished{}, false, err
 	}
 
 	path := filepath.Join(dir, ResultFile)
 
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return core.WorkerFinished{}, false, nil
 	}
 
 	if err != nil {
-		return nil, fmt.Errorf("failed to read the result of session %s: %w", w.ID, err)
+		return core.WorkerFinished{}, false, fmt.Errorf("failed to read the result of session %s: %w", w.ID, err)
 	}
 
 	if dir == KeptNotes(gitDir, w.Issue) && info.ModTime().Before(w.RequestedAt.Add(-slack)) {
-		return nil, nil
+		return core.WorkerFinished{}, false, nil
 	}
 
 	if !w.Fix.StartedAt.IsZero() && info.ModTime().Before(w.Fix.StartedAt.Add(-slack)) {
-		return nil, nil
+		return core.WorkerFinished{}, false, nil
 	}
 
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read the result of session %s: %w", w.ID, err)
+		return core.WorkerFinished{}, false, fmt.Errorf("failed to read the result of session %s: %w", w.ID, err)
 	}
 
 	f, ok := ParseResult(string(data))
 	if !ok {
-		return nil, nil
+		return core.WorkerFinished{}, false, nil
 	}
 
 	f.Issue, f.ID = w.Issue, w.ID
 
-	return &f, nil
+	return f, true, nil
 }
 
 // NotesDir returns the directory of the notes of w, the one Result reads from, or "" when there are none. It is the

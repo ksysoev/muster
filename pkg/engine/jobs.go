@@ -39,18 +39,15 @@ func (e *Engine) spawn(ctx context.Context, id string, call func(context.Context
 	}
 
 	e.inflight[id] = true
-	e.jobs.Add(1)
 
-	go func() {
-		defer e.jobs.Done()
-
+	e.jobs.Go(func() {
 		settle := call(e.jobCtx)
 
 		select {
 		case e.done <- jobDone{id: id, settle: settle}:
 		case <-e.jobCtx.Done():
 		}
-	}()
+	})
 
 	return nil
 }

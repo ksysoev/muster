@@ -281,7 +281,7 @@ func TestRuntime_SendMessage_NotSent(t *testing.T) {
 			tr.killResumedAtEnd(t, first)
 
 			require.ErrorIs(t, err, core.ErrNotSent)
-			assert.ErrorContains(t, err, tt.want)
+			require.ErrorContains(t, err, tt.want)
 
 			after, afterTime := tr.streamOf(t)
 			assert.Equal(t, before, after, "the stream is put back")
@@ -331,8 +331,8 @@ func TestRuntime_SendMessage_MaybeSent(t *testing.T) {
 			tr.killResumedAtEnd(t, first)
 
 			require.Error(t, err)
-			assert.NotErrorIs(t, err, core.ErrNotSent, "the answer may have arrived")
-			assert.ErrorContains(t, err, tt.want)
+			require.NotErrorIs(t, err, core.ErrNotSent, "the answer may have arrived")
+			require.ErrorContains(t, err, tt.want)
 
 			after, _ := tr.streamOf(t)
 			assert.Equal(t, before+strings.Join(tt.lines, "\n")+"\n", after, "the stream is left as it is")
@@ -547,7 +547,7 @@ func TestRuntime_SendMessage_Refused(t *testing.T) {
 				require.ErrorIs(t, err, tt.wantErr)
 			}
 
-			assert.ErrorContains(t, err, tt.want)
+			require.ErrorContains(t, err, tt.want)
 			assert.NoFileExists(t, log, "nothing is started")
 
 			after, afterTime := tr.streamOf(t)

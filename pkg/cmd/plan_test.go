@@ -169,7 +169,7 @@ func TestRunPlan_TrackerError(t *testing.T) {
 			err := runPlan(context.Background(), &out, tracker, &fixedClock{}, "o/r", "", 1)
 
 			require.ErrorIs(t, err, tt.err)
-			assert.EqualError(t, err, tt.want)
+			require.EqualError(t, err, tt.want)
 			assert.Empty(t, out.String())
 		})
 	}
@@ -228,7 +228,7 @@ func TestRunPlan_InvalidObservation(t *testing.T) {
 	err := runPlan(context.Background(), &out, tracker, &fixedClock{}, "o/r", "", 1)
 
 	require.ErrorIs(t, err, core.ErrInvalidEvent)
-	assert.ErrorContains(t, err, "failed to replay the observed backlog: invalid event task_observed (seq 1)")
+	require.ErrorContains(t, err, "failed to replay the observed backlog: invalid event task_observed (seq 1)")
 	assert.NotContains(t, err.Error(), "run's event log")
 }
 

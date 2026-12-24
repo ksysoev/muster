@@ -35,7 +35,7 @@ func (e *Engine) due(call string, now time.Time) bool {
 // the run is interrupted then, and the call did not fail.
 func (e *Engine) degraded(ctx context.Context, provider core.Provider, call string, started time.Time, err error, prefixes ...string) error {
 	if ctx.Err() != nil {
-		return nil
+		return nil //nolint:nilerr // an interrupt is not a failure of the call
 	}
 
 	failures := e.state.Degraded[call].Failures + 1
@@ -44,8 +44,7 @@ func (e *Engine) degraded(ctx context.Context, provider core.Provider, call stri
 		RetryAt: started.Add(core.RetryDelay(failures, e.cfg.PollInterval, core.MaxRetryDelay)),
 	}
 
-	var limited *core.RateLimitError
-	if errors.As(err, &limited) {
+	if limited, ok := errors.AsType[*core.RateLimitError](err); ok {
 		p.RateLimited, p.RetryAt = true, started.Add(core.MaxRetryDelay)
 
 		if limited.Reset.After(started) {
@@ -110,7 +109,7 @@ func listFailure(err error) error {
 	}
 
 	for _, e := range joined.Unwrap() {
-		if e == core.ErrWorkersUnreadable { //nolint:errorlint,err113 // the sentinel itself, not an error that wraps it
+		if e == core.ErrWorkersUnreadable { //nolint:errorlint // the sentinel itself, not an error that wraps it
 			return err
 		}
 

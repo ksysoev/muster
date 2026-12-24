@@ -192,24 +192,24 @@ func readResumed(path string, offset int64, id string) (resumed, error) {
 	return res, nil
 }
 
-// readFinish returns how the run of the stream at path finished, or nil when it has not: its last complete event is
-// not runFinished. It looks at the last window bytes first and at ever more of the file until it finds a complete event
-// or reaches the start. A missing stream has not finished.
-func readFinish(path string, window int64) (*finish, error) {
+// readFinish returns how the run of the stream at path finished, and false when it has not: its last complete event
+// is not runFinished. It looks at the last window bytes first and at ever more of the file until it finds a complete
+// event or reaches the start. A missing stream has not finished.
+func readFinish(path string, window int64) (end finish, finished bool, err error) {
 	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return finish{}, false, nil
 	}
 
 	if err != nil {
-		return nil, err
+		return finish{}, false, err
 	}
 
 	defer func() { _ = f.Close() }()
 
 	info, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return finish{}, false, err
 	}
 
 	for size := info.Size(); ; window *= 4 {
@@ -217,15 +217,15 @@ func readFinish(path string, window int64) (*finish, error) {
 
 		tail, err := io.ReadAll(io.NewSectionReader(f, start, size-start))
 		if err != nil {
-			return nil, err
+			return finish{}, false, err
 		}
 
 		if e, ok := lastEvent(tail); ok || start == 0 {
 			if !ok || e.Type != eventRunFinished {
-				return nil, nil
+				return finish{}, false, nil
 			}
 
-			return &finish{Status: e.Data.Status, StopReason: e.Data.StopReason, FinalText: e.Data.FinalText}, nil
+			return finish{Status: e.Data.Status, StopReason: e.Data.StopReason, FinalText: e.Data.FinalText}, true, nil
 		}
 	}
 }

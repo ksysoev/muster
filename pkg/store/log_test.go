@@ -431,7 +431,7 @@ func TestLoad_Errors(t *testing.T) {
 			_, err := Load(path)
 
 			require.ErrorIs(t, err, tt.wantIs)
-			assert.ErrorContains(t, err, tt.wantMsg)
+			require.ErrorContains(t, err, tt.wantMsg)
 
 			var lineErr *LineError
 			require.ErrorAs(t, err, &lineErr)
@@ -541,7 +541,7 @@ func TestOpen_SecondWriterFails(t *testing.T) {
 	require.ErrorAs(t, err, &locked)
 	assert.Equal(t, os.Getpid(), locked.PID)
 	assert.Equal(t, filepath.Join(dir, LockFile), locked.Path)
-	assert.EqualError(t, err, fmt.Sprintf("run is in use by another muster process (pid %d, lock %s)",
+	require.EqualError(t, err, fmt.Sprintf("run is in use by another muster process (pid %d, lock %s)",
 		os.Getpid(), filepath.Join(dir, LockFile)))
 
 	// Readers do not need the lock.
@@ -601,7 +601,7 @@ func TestLockedError(t *testing.T) {
 func TestLineError(t *testing.T) {
 	err := newLineError("/x/events.jsonl", 3, ErrSequence)
 
-	assert.EqualError(t, err, "/x/events.jsonl line 3: unexpected sequence number")
+	require.EqualError(t, err, "/x/events.jsonl line 3: unexpected sequence number")
 	assert.ErrorIs(t, err, ErrSequence)
 }
 
@@ -644,7 +644,7 @@ func TestOpen_LockedByOtherProcess(t *testing.T) {
 	var locked *LockedError
 	require.ErrorAs(t, err, &locked)
 	assert.Equal(t, cmd.Process.Pid, locked.PID)
-	assert.ErrorContains(t, err, fmt.Sprintf("pid %d", cmd.Process.Pid))
+	require.ErrorContains(t, err, fmt.Sprintf("pid %d", cmd.Process.Pid))
 
 	// When the owner exits, the kernel releases the lock.
 	require.NoError(t, stdin.Close())

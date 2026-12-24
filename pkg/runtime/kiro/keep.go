@@ -112,12 +112,12 @@ func (r *Runtime) awaitExit(ctx context.Context, dir string, j *job) error {
 func asksQuestion(dir string, issue int) error {
 	stream := filepath.Join(dir, streamFile)
 
-	end, err := readFinish(stream, tailSize)
+	end, finished, err := readFinish(stream, tailSize)
 	if err != nil {
 		return fmt.Errorf("failed to read %s: %w", stream, err)
 	}
 
-	if end == nil || !end.isQuestion() {
+	if !finished || !end.isQuestion() {
 		return nil
 	}
 

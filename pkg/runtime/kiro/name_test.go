@@ -113,7 +113,7 @@ func TestRuntime_InvalidName(t *testing.T) {
 				err := c.call(t.Context(), tr.r, ref.ID, tt.worktree)
 
 				require.ErrorIs(t, err, ErrInvalidName)
-				assert.ErrorContains(t, err, strconv.Quote(tt.worktree))
+				require.ErrorContains(t, err, strconv.Quote(tt.worktree))
 				assert.Equal(t, before, files(t, base), "nothing is touched")
 			})
 		}

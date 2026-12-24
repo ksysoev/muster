@@ -126,17 +126,17 @@ func TestRuntime_result_KeptNotes(t *testing.T) {
 	kept := filepath.Join(tr.gitDir, "implement-issue", "7", "result.md")
 	writeFile(t, "status: stopped needs a decision", kept)
 
-	got, err := tr.r.result(&core.Worker{ID: "sess_1", Issue: 7, Worktree: "issue-7", RequestedAt: requested.Add(-time.Minute)})
+	got, found, err := tr.r.result(&core.Worker{ID: "sess_1", Issue: 7, Worktree: "issue-7", RequestedAt: requested.Add(-time.Minute)})
 	require.NoError(t, err)
-	require.NotNil(t, got)
+	require.True(t, found)
 	assert.Equal(t, core.ResultStopped, got.Status)
 
 	old := requested.Add(-time.Hour)
 	require.NoError(t, os.Chtimes(kept, old, old))
 
-	got, err = tr.r.result(&core.Worker{ID: "sess_1", Issue: 7, Worktree: "issue-7", RequestedAt: requested})
+	got, found, err = tr.r.result(&core.Worker{ID: "sess_1", Issue: 7, Worktree: "issue-7", RequestedAt: requested})
 	require.NoError(t, err)
-	assert.Nil(t, got, "an earlier worker's result")
+	assert.False(t, found, "an earlier worker's result")
 }
 
 func TestRuntime_ObserveWorkers_Unreadable(t *testing.T) {

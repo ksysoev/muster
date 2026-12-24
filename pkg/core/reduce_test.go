@@ -274,7 +274,7 @@ func TestReduce(t *testing.T) {
 
 			if tt.wantErr != "" {
 				require.ErrorIs(t, err, ErrInvalidEvent)
-				assert.ErrorContains(t, err, tt.wantErr)
+				require.ErrorContains(t, err, tt.wantErr)
 				assert.Equal(t, tt.in, got, "state must be unchanged on error")
 
 				return

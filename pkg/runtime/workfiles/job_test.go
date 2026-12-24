@@ -24,12 +24,12 @@ func TestResult(t *testing.T) {
 	requested := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
 	fixed := requested.Add(time.Hour)
 	prOpen := "status: pr-open https://example.com/pr/1 ci=green\n"
-	want := &core.WorkerFinished{Issue: 7, ID: "w1", Status: core.ResultPROpen, PRURL: "https://example.com/pr/1", CI: "green"}
+	want := core.WorkerFinished{Issue: 7, ID: "w1", Status: core.ResultPROpen, PRURL: "https://example.com/pr/1", CI: "green"}
 
 	tests := []struct {
 		// write puts files in the job notes and the kept notes and returns the job.
 		write  func(t *testing.T, notes, kept string) Job
-		want   *core.WorkerFinished
+		want   core.WorkerFinished
 		name   string
 		worker core.Worker
 	}{
@@ -98,7 +98,7 @@ func TestResult(t *testing.T) {
 
 				return Job{Notes: notes}
 			},
-			want: &core.WorkerFinished{
+			want: core.WorkerFinished{
 				Issue: 7, ID: "w1", Status: core.ResultFailed, Reason: `cannot read the first line of result.md: "done"`,
 			},
 		},
@@ -195,10 +195,11 @@ func TestResult(t *testing.T) {
 			w := tt.worker
 			w.Issue, w.ID, w.RequestedAt = 7, "w1", requested
 
-			got, err := Result(git, &w, job)
+			got, found, err := Result(git, &w, job)
 
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.want != core.WorkerFinished{}, found)
 		})
 	}
 }
@@ -209,10 +210,11 @@ func TestResult_Unreadable(t *testing.T) {
 	// A directory in the place of the file can be found and not read.
 	require.NoError(t, os.Mkdir(filepath.Join(notes, ResultFile), 0o750))
 
-	got, err := Result(git, &core.Worker{Issue: 7, ID: "w1"}, Job{Notes: notes})
+	got, found, err := Result(git, &core.Worker{Issue: 7, ID: "w1"}, Job{Notes: notes})
 
 	require.ErrorContains(t, err, "failed to read the result of session w1: ")
-	assert.Nil(t, got)
+	assert.False(t, found)
+	assert.Empty(t, got)
 }
 
 func TestNotesDir(t *testing.T) {

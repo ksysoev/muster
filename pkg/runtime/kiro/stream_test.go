@@ -55,15 +55,15 @@ func TestReadFinish(t *testing.T) {
 	update := `{"type":"sessionUpdate","data":{"sessionId":"s"}}` + "\n"
 
 	tests := []struct {
-		want *finish
+		want finish
 		name string
 		data string
 	}{
 		{name: "empty"},
 		{name: "not finished", data: update + update},
-		{name: "finished", data: update + finished, want: &finish{Status: "success", StopReason: "end_turn", FinalText: strings.Repeat("y", 500)}},
-		{name: "longer than the window", data: finished, want: &finish{Status: "success", StopReason: "end_turn", FinalText: strings.Repeat("y", 500)}},
-		{name: "line being written after it", data: finished + `{"type":"sess`, want: &finish{Status: "success", StopReason: "end_turn", FinalText: strings.Repeat("y", 500)}},
+		{name: "finished", data: update + finished, want: finish{Status: "success", StopReason: "end_turn", FinalText: strings.Repeat("y", 500)}},
+		{name: "longer than the window", data: finished, want: finish{Status: "success", StopReason: "end_turn", FinalText: strings.Repeat("y", 500)}},
+		{name: "line being written after it", data: finished + `{"type":"sess`, want: finish{Status: "success", StopReason: "end_turn", FinalText: strings.Repeat("y", 500)}},
 		{name: "finished before more events", data: finished + update},
 	}
 
@@ -72,16 +72,17 @@ func TestReadFinish(t *testing.T) {
 			path := filepath.Join(t.TempDir(), streamFile)
 			writeFile(t, tt.data, path)
 
-			got, err := readFinish(path, 100)
+			got, ended, err := readFinish(path, 100)
 
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.want != finish{}, ended)
 		})
 	}
 
-	got, err := readFinish(filepath.Join(t.TempDir(), "missing"), 100)
+	_, ended, err := readFinish(filepath.Join(t.TempDir(), "missing"), 100)
 	require.NoError(t, err)
-	assert.Nil(t, got)
+	assert.False(t, ended)
 }
 
 func TestFinish_question(t *testing.T) {

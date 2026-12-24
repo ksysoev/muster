@@ -76,7 +76,7 @@ func (r *Runtime) StartWorker(ctx context.Context, cmd core.StartWorker) (core.W
 
 	pid, err := r.launch(&cmd, jobDir, &j)
 	if err != nil {
-		return core.WorkerRef{}, errors.Join(err, r.undoStart(path, jobDir))
+		return core.WorkerRef{}, errors.Join(err, r.undoStart(ctx, path, jobDir))
 	}
 
 	id, err := r.awaitSessionID(ctx, jobDir, pid, r.now().Add(r.startWait))
@@ -98,7 +98,7 @@ func (r *Runtime) StartWorker(ctx context.Context, cmd core.StartWorker) (core.W
 		why := lastLine(filepath.Join(jobDir, stderrFile))
 		err := fmt.Errorf("kiro-cli exited before it started a session: %s", orNothing(why))
 
-		return core.WorkerRef{}, errors.Join(err, r.undoStart(path, jobDir))
+		return core.WorkerRef{}, errors.Join(err, r.undoStart(ctx, path, jobDir))
 	}
 }
 
@@ -134,16 +134,16 @@ func (r *Runtime) makeWorktree(ctx context.Context, path string) error {
 	if _, err := r.gitTimed(ctx, "worktree", "add", "--detach", path, remote); err != nil {
 		err = fmt.Errorf("failed to make the worktree %s: %w", path, err)
 
-		return errors.Join(err, r.undoWorktree(path))
+		return errors.Join(err, r.undoWorktree(ctx, path))
 	}
 
 	return nil
 }
 
 // undoWorktree removes what a git worktree add that failed left at path: the directory and its record in the git
-// directory.
-func (r *Runtime) undoWorktree(path string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
+// directory. It does so also when ctx is canceled.
+func (r *Runtime) undoWorktree(ctx context.Context, path string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), startTimeout)
 	defer cancel()
 
 	if err := os.RemoveAll(path); err != nil {
@@ -292,9 +292,9 @@ func (r *Runtime) awaitSessionID(ctx context.Context, jobDir string, pid int, un
 }
 
 // undoStart removes the worktree at path and the job directory jobDir of a start that failed. Nothing ran in the
-// worktree but git, so it is removed by force.
-func (r *Runtime) undoStart(path, jobDir string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
+// worktree but git, so it is removed by force. It is removed also when ctx is canceled.
+func (r *Runtime) undoStart(ctx context.Context, path, jobDir string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), startTimeout)
 	defer cancel()
 
 	var errs []error
