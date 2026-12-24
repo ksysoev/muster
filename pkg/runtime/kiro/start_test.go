@@ -187,7 +187,7 @@ func TestRuntime_StartWorker_WorktreeAddFails(t *testing.T) {
 
 func TestRuntime_StartWorker_NotInstalled(t *testing.T) {
 	tr := newTestRepo(t)
-	tr.r.runner = ExecRunner{Path: "muster-test-no-such-kiro-cli"}
+	tr.r.runner = tr.runner("muster-test-no-such-kiro-cli")
 
 	_, err := tr.r.StartWorker(t.Context(), startCmd())
 

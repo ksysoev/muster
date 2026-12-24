@@ -247,6 +247,26 @@ func TestRuntime_ResumedSession(t *testing.T) {
 	assert.DirExists(t, tr.r.jobDir("issue-7"))
 }
 
+// The fake kiro-cli of another run of these tests, which resumes a session with the same id, does not count as one of
+// this test: the tests can run in several worktrees at the same time.
+func TestRuntime_OtherTestRun(t *testing.T) {
+	tr, other := newTestRepo(t), newTestRepo(t)
+	ref := tr.start(t, "done", "0")
+	tr.awaitExit(t)
+
+	pid := other.runFake(t, other.dir, "chat", "--resume-id", ref.ID)
+
+	require.Eventually(t, func() bool {
+		got, running := other.r.processes(t.Context()).kiro(other.r.jobDir("issue-7"), "", &job{SessionID: ref.ID})
+
+		return running && got == pid
+	}, 5*time.Second, 10*time.Millisecond, "the other run sees its own kiro-cli")
+
+	_, running, err := tr.r.kiroRunsSure(t.Context(), tr.r.jobDir("issue-7"), &job{SessionID: ref.ID})
+	require.NoError(t, err)
+	assert.False(t, running)
+}
+
 // A session that the user opened in the worktree with plain --resume names neither the session nor the job directory:
 // it counts as the worker running by its working directory.
 func TestRuntime_ResumedInWorktree(t *testing.T) {
