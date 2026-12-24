@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/core/mocks"
 	"github.com/ksysoev/muster/pkg/runtime/claude"
 	"github.com/ksysoev/muster/pkg/store"
 )
@@ -31,7 +32,7 @@ func TestEngine_Run_KeepNotesDoesNotHoldUpTheLoop(t *testing.T) {
 		read.Tasks = append(read.Tasks, core.TaskObserved{Number: n, Title: "Issue"})
 	}
 
-	tracker := core.NewMockTracker(t)
+	tracker := mocks.NewMockTracker(t)
 	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "", 0).Return(read, nil).Maybe()
 
 	var (
@@ -39,7 +40,7 @@ func TestEngine_Run_KeepNotesDoesNotHoldUpTheLoop(t *testing.T) {
 		looksWhenKept atomic.Int64
 	)
 
-	runtime := core.NewMockRuntime(t)
+	runtime := mocks.NewMockRuntime(t)
 	runtime.EXPECT().StartWorker(mock.Anything, mock.Anything).RunAndReturn(
 		func(_ context.Context, cmd core.StartWorker) (core.WorkerRef, error) {
 			return core.WorkerRef{ID: map[int]string{7: "id-7", 8: "id-8"}[cmd.Issue]}, nil
@@ -84,7 +85,7 @@ func TestEngine_Run_KeepNotesDoesNotHoldUpTheLoop(t *testing.T) {
 			return core.NotesKept{Outcome: core.NotesCopied, Dir: "/git/notes", From: "/job/notes"}, nil
 		})
 
-	forge := core.NewMockForge(t)
+	forge := mocks.NewMockForge(t)
 	forge.EXPECT().PullRequestState(mock.Anything, "o/r", "https://x/7").Return(core.PullRequestOpen, nil).Maybe()
 
 	var kept core.NotesKept
@@ -122,7 +123,7 @@ func TestEngine_Run_FindWorkerDoesNotHoldUpTheLoop(t *testing.T) {
 		looksAtOther atomic.Int64
 	)
 
-	runtime := core.NewMockRuntime(t)
+	runtime := mocks.NewMockRuntime(t)
 	runtime.EXPECT().ReadResults(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
 	runtime.EXPECT().ObserveWorkers(mock.Anything, mock.Anything).RunAndReturn(
 		func(context.Context, []core.Worker) ([]core.Observation, error) {
@@ -146,7 +147,7 @@ func TestEngine_Run_FindWorkerDoesNotHoldUpTheLoop(t *testing.T) {
 		})
 
 	e, log := engineWith(t, runtime, nil, starting, working)
-	tracker := core.NewMockTracker(t)
+	tracker := mocks.NewMockTracker(t)
 	tracker.EXPECT().ReadBacklog(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 		Return(core.BacklogRead{Backlog: core.BacklogObserved{Repo: "o/r", Viewer: "me"}}, nil).Maybe()
 
@@ -218,7 +219,7 @@ func TestEngine_KeepNotesBesideTheLoop(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			release := make(chan struct{})
 
-			runtime := core.NewMockRuntime(t)
+			runtime := mocks.NewMockRuntime(t)
 			runtime.EXPECT().KeepNotes(mock.Anything, core.KeepNotes{Issue: 7, ID: testID, RequestedAt: startTime}).
 				RunAndReturn(func(context.Context, core.KeepNotes) (core.NotesKept, error) {
 					<-release
@@ -268,7 +269,7 @@ func TestEngine_FindsOfOneRound(t *testing.T) {
 	}
 
 	round := 1
-	runtime := core.NewMockRuntime(t)
+	runtime := mocks.NewMockRuntime(t)
 	runtime.EXPECT().FindWorker(mock.Anything, mock.Anything).RunAndReturn(
 		func(_ context.Context, p core.FindWorker) (core.WorkerRef, bool, error) {
 			if round == 2 && p.Issue == 8 {

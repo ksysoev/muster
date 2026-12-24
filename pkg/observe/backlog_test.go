@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/core/mocks"
 	"github.com/ksysoev/muster/pkg/store"
 )
 
@@ -29,7 +30,7 @@ func TestBacklog(t *testing.T) {
 		Backlog: core.BacklogObserved{Repo: "o/r", Milestone: "v1", Viewer: "me", OpenIssues: []int{2, 5, 9}, Tasks: []int{2, 9}},
 	}
 
-	tracker := core.NewMockTracker(t)
+	tracker := mocks.NewMockTracker(t)
 	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "1", 0).Return(read, nil)
 
 	s := store.NewMemory(fixedClock{})
@@ -75,7 +76,7 @@ func TestBacklog_Unchanged(t *testing.T) {
 		return core.BacklogObserved{Repo: "o/r", Viewer: "me", OpenIssues: tasks, Tasks: tasks}
 	}
 
-	tracker := core.NewMockTracker(t)
+	tracker := mocks.NewMockTracker(t)
 	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "", 0).Return(core.BacklogRead{
 		Tasks: []core.TaskObserved{same, {Number: 2, Title: "Two"}, {Number: 3, Title: "Three"}}, Backlog: closing(1, 2, 3),
 	}, nil).Once()
@@ -133,7 +134,7 @@ func TestBacklog_Errors(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tracker := core.NewMockTracker(t)
+			tracker := mocks.NewMockTracker(t)
 			tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "", 0).Return(core.BacklogRead{
 				Tasks:   []core.TaskObserved{{Number: 1}},
 				Backlog: core.BacklogObserved{Repo: "o/r", Tasks: []int{1}},
@@ -182,7 +183,7 @@ func (s *failingStore) Append(ctx context.Context, typ core.EventType, payload j
 }
 
 func TestBacklog_StoreFailsPartWay(t *testing.T) {
-	tracker := core.NewMockTracker(t)
+	tracker := mocks.NewMockTracker(t)
 	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "", 0).Return(core.BacklogRead{
 		Tasks:   []core.TaskObserved{{Number: 1}, {Number: 2}},
 		Backlog: core.BacklogObserved{Repo: "o/r", Tasks: []int{1, 2}},

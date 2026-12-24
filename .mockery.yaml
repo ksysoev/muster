@@ -1,10 +1,10 @@
 disable-version-string: true
 resolve-type-alias: false
 with-expecter: true
-mock-build-tags: "!compile"
-inpackage: true
 issue-845-fix: true
-filename: "{{.InterfaceName | snakecase }}_mock.go"
+# A mock that only its own package's tests use goes into a _test.go file of that package.
+inpackage: true
+filename: "{{.InterfaceName | snakecase }}_mock_test.go"
 dir: "{{.InterfaceDir}}"
 mockname: "Mock{{.InterfaceName}}"
 # Add packages and interfaces here as they appear, e.g.:
@@ -14,6 +14,13 @@ mockname: "Mock{{.InterfaceName}}"
 #       someRepo:
 packages:
   github.com/ksysoev/muster/pkg/core:
+    config:
+      # Other packages' tests use these, so they need a package to import. Only tests may import it. CI leaves
+      # files named *_mock.go out of the coverage report.
+      inpackage: false
+      filename: "{{.InterfaceName | snakecase }}_mock.go"
+      dir: "{{.InterfaceDir}}/mocks"
+      outpkg: mocks
     interfaces:
       Forge:
       Runtime:

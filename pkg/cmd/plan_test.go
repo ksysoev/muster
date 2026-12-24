@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/core/mocks"
 	"github.com/ksysoev/muster/pkg/tracker/github"
 )
 
@@ -127,7 +128,7 @@ Waiting for you (never started):
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tracker := core.NewMockTracker(t)
+			tracker := mocks.NewMockTracker(t)
 			tracker.EXPECT().ReadBacklog(mock.Anything, "ksysoev/muster", tt.milestone, 0).Return(tt.read, nil)
 
 			var out bytes.Buffer
@@ -160,7 +161,7 @@ func TestRunPlan_TrackerError(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tracker := core.NewMockTracker(t)
+			tracker := mocks.NewMockTracker(t)
 			tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "", 0).Return(core.BacklogRead{}, tt.err)
 
 			var out bytes.Buffer
@@ -196,7 +197,7 @@ func TestCleanText(t *testing.T) {
 }
 
 func TestRunPlan_CleansGitHubText(t *testing.T) {
-	tracker := core.NewMockTracker(t)
+	tracker := mocks.NewMockTracker(t)
 	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "", 0).Return(core.BacklogRead{
 		Tasks: []core.TaskObserved{
 			{Number: 1, Title: "Evil\x1b]0;pwned\x07\ttitle\nsecond line"},
@@ -216,7 +217,7 @@ func TestRunPlan_CleansGitHubText(t *testing.T) {
 }
 
 func TestRunPlan_InvalidObservation(t *testing.T) {
-	tracker := core.NewMockTracker(t)
+	tracker := mocks.NewMockTracker(t)
 	tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "", 0).Return(core.BacklogRead{
 		Tasks:   []core.TaskObserved{{Number: 0, Title: "no number"}},
 		Backlog: core.BacklogObserved{Repo: "o/r"},

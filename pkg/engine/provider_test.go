@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/core/mocks"
 	"github.com/ksysoev/muster/pkg/runtime/claude"
 	"github.com/ksysoev/muster/pkg/store"
 )
@@ -632,31 +633,31 @@ func TestEngine_StreakWithoutCall(t *testing.T) {
 
 	tests := []struct {
 		look     func(e *Engine, ctx context.Context) error
-		setup    func(r *core.MockRuntime)
+		setup    func(r *mocks.MockRuntime)
 		name     string
 		call     string
 		provider core.Provider
 	}{
 		{
 			name: "claude agents", provider: core.ProviderAgent, call: core.CallAgents,
-			setup: func(r *core.MockRuntime) {
+			setup: func(r *mocks.MockRuntime) {
 				r.EXPECT().ObserveWorkers(mock.Anything, []core.Worker(nil)).Return(nil, nil).Once()
 			},
 			look: (*Engine).observeAgents,
 		},
 		{
 			name: "gh pull requests", provider: core.ProviderGitHub, call: core.CallPullRequests,
-			setup: func(*core.MockRuntime) {},
+			setup: func(*mocks.MockRuntime) {},
 			look:  (*Engine).observePullRequests,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			runtime := core.NewMockRuntime(t)
+			runtime := mocks.NewMockRuntime(t)
 			tt.setup(runtime)
 
-			e, log := engineWith(t, runtime, core.NewMockForge(t), done)
+			e, log := engineWith(t, runtime, mocks.NewMockForge(t), done)
 			require.NoError(t, e.degraded(t.Context(), tt.provider, tt.call, startTime.Add(-time.Hour), errors.New("no network")))
 
 			require.NoError(t, tt.look(e, t.Context()))
@@ -671,7 +672,7 @@ func TestEngine_ResultsWhileAgentsDegraded(t *testing.T) {
 	working := core.Worker{Issue: 7, ID: testID, Name: "issue-7", Worktree: "issue-7", Phase: core.PhaseWorking, RequestedAt: startTime}
 	result := core.WorkerFinished{Issue: 7, ID: testID, Status: core.ResultStopped, Reason: "enough"}
 
-	runtime := core.NewMockRuntime(t)
+	runtime := mocks.NewMockRuntime(t)
 	runtime.EXPECT().ReadResults(mock.Anything, []core.Worker{working}).Return([]core.WorkerFinished{result}, nil).Once()
 
 	e, log := engineWith(t, runtime, nil, working)
@@ -696,7 +697,7 @@ func TestEngine_StartLookFailsWhileListWorks(t *testing.T) {
 	starting := core.Worker{Issue: 7, Name: "issue-7", Worktree: "issue-7", Phase: core.PhaseStarting, RequestedAt: startTime}
 	working := core.Worker{Issue: 8, ID: testID, Name: "issue-8", Worktree: "issue-8", Phase: core.PhaseWorking, RequestedAt: startTime}
 
-	runtime := core.NewMockRuntime(t)
+	runtime := mocks.NewMockRuntime(t)
 	runtime.EXPECT().FindWorker(mock.Anything, mock.Anything).Return(core.WorkerRef{}, false, errors.New("no transcript")).Times(2)
 	runtime.EXPECT().ObserveWorkers(mock.Anything, []core.Worker{working}).Return(nil, nil).Times(2)
 

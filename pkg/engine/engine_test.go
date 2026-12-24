@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/core/mocks"
 	"github.com/ksysoev/muster/pkg/runtime/claude"
 	"github.com/ksysoev/muster/pkg/store"
 )
@@ -45,9 +46,9 @@ func testConfig() core.RunConfig {
 // fixture is an engine on mocks and the events it reported.
 type fixture struct {
 	store   core.Store
-	tracker *core.MockTracker
-	runtime *core.MockRuntime
-	forge   *core.MockForge
+	tracker *mocks.MockTracker
+	runtime *mocks.MockRuntime
+	forge   *mocks.MockForge
 	events  []core.Event
 	// batches holds the state after each batch of events that OnBatch was told of.
 	batches []core.State
@@ -58,7 +59,7 @@ type fixture struct {
 func newFixture(t *testing.T, s core.Store) *fixture {
 	t.Helper()
 
-	return &fixture{store: s, tracker: core.NewMockTracker(t), runtime: core.NewMockRuntime(t), forge: core.NewMockForge(t)}
+	return &fixture{store: s, tracker: mocks.NewMockTracker(t), runtime: mocks.NewMockRuntime(t), forge: mocks.NewMockForge(t)}
 }
 
 // backlog makes the tracker report ready issues with these numbers, for one read.
