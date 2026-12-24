@@ -1,11 +1,6 @@
 package core
 
-import (
-	"encoding/json"
-	"fmt"
-	"slices"
-	"time"
-)
+import "time"
 
 // State is everything muster knows about a run, built by reducing its events in order.
 // The zero State is a run that has not started yet.
@@ -71,7 +66,7 @@ type Backlog struct {
 
 // PendingTasks is the facts of the issues a read of the backlog observed so far, newest first. It is an immutable list:
 // adding an issue returns a new list that shares the older ones, so a state never sees a task that a later event
-// added, and an event costs no copy of what is there. The nil list is empty.
+// added, and an event costs no copy of what is there. The nil list is empty. The JSON of a list is {}, without the issues.
 type PendingTasks struct {
 	prev *PendingTasks
 	task TaskObserved
@@ -93,40 +88,6 @@ func (l *PendingTasks) latest() map[int]TaskObserved {
 	}
 
 	return out
-}
-
-// Numbers returns the numbers of the issues in the list, in the order they were first observed.
-func (l *PendingTasks) Numbers() []int {
-	var all []int
-
-	for n := l; n != nil; n = n.prev {
-		all = append(all, n.task.Number)
-	}
-
-	slices.Reverse(all)
-
-	seen := make(map[int]struct{}, len(all))
-	out := make([]int, 0, len(all))
-
-	for _, n := range all {
-		if _, ok := seen[n]; !ok {
-			seen[n] = struct{}{}
-			out = append(out, n)
-		}
-	}
-
-	return out
-}
-
-// MarshalJSON encodes the list as the numbers of its issues, for people to read. The facts are not encoded, so a State
-// does not decode back into the same value.
-func (l *PendingTasks) MarshalJSON() ([]byte, error) {
-	b, err := json.Marshal(l.Numbers())
-	if err != nil {
-		return nil, fmt.Errorf("failed to encode the pending tasks: %w", err)
-	}
-
-	return b, nil
 }
 
 // Run is the lifecycle of a run.

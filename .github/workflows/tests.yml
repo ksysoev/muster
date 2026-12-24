@@ -22,6 +22,12 @@ jobs:
         run: go version
       - name: Code Lint
         run: mise run lint
+      - name: Dead code
+        run: mise run deadcode
+      - name: Tidy go.mod
+        run: mise run tidy:check
+      - name: Mocks up to date
+        run: mise run mocks:check
       - name: Build
         run: go build -v ./...
         env:
@@ -36,3 +42,6 @@ jobs:
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5
         env:
           CODECOV_TOKEN: ${{secrets.CODECOV_TOKEN}}
+      # Last, because a new advisory can fail it without a change in the code.
+      - name: Vulnerabilities
+        run: mise run vuln

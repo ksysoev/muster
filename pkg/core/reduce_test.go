@@ -5,8 +5,10 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -45,6 +47,11 @@ func pendingOf(tasks map[int]TaskObserved, nums ...int) *PendingTasks {
 	}
 
 	return l
+}
+
+// pendingNumbers returns the numbers of the issues in the pending list of s, in ascending order.
+func pendingNumbers(s State) []int { //nolint:gocritic // hugeParam: tests pass states by value
+	return slices.Sorted(maps.Keys(s.Backlog.Pending.latest()))
 }
 
 // observedState is a backlog of o/r with issues 1 and 2 in scope, observed at startTime.

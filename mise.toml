@@ -1,10 +1,12 @@
 # The one place where the versions of Go and the development tools are pinned. CI installs from here too.
 # Dependabot does not update these pins: bump them by hand.
 [tools]
-go = "1.26.1" # keep in step with go.mod
+go = "1.26.12" # keep in step with go.mod
 golangci-lint = "2.16.0"
 mockery = "2.53.8" # .mockery.yaml is a v2 config
 "go:golang.org/x/tools/go/analysis/passes/fieldalignment/cmd/fieldalignment" = "0.54.0"
+"go:golang.org/x/tools/cmd/deadcode" = "0.54.0"
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
 
 [env]
 # A go.work in a parent directory that does not list this repo breaks `go list ./...`.
@@ -23,13 +25,53 @@ run = "{{vars.pinned}} go test --race ./..."
 description = "Run golangci-lint"
 run = "{{vars.pinned}} golangci-lint run"
 
+[tasks.vuln]
+description = "Fail if the code calls a known vulnerable symbol"
+run = "{{vars.pinned}} govulncheck ./..."
+
+# deadcode exits with 0 whatever it finds, so any output is a failure. With -test, use by a test counts as use.
+[tasks.deadcode]
+description = "Fail on functions that neither main nor a test reaches"
+run = """
+found="$({{vars.pinned}} deadcode -test ./...)" || exit 1
+[ -z "$found" ] || {
+  echo "$found"
+  echo "Nothing reaches these functions, delete them" >&2
+  exit 1
+}
+"""
+
 [tasks.mocks]
 description = "Generate mocks using mockery"
 run = "{{vars.pinned}} mockery"
 
+# Generates in a copy, so the check changes nothing in the working tree. The copy has no mise.toml, so the pinned tools
+# are looked up before the cd.
+[tasks."mocks:check"]
+description = "Fail if generating the mocks would change them"
+run = """
+dir="$(mktemp -d)" || exit 1
+trap 'rm -rf "$dir"' EXIT
+cp -R go.mod go.sum .mockery.yaml pkg "$dir" || exit 1
+{{vars.pinned}} sh -c 'cd "$1" && mockery --log-level=warn' sh "$dir" || exit 1
+diff -ru pkg "$dir/pkg" || {
+  echo "The mocks are not up to date, run: mise run mocks" >&2
+  exit 1
+}
+"""
+
 [tasks.tidy]
 description = "Run go mod tidy"
 run = "{{vars.pinned}} go mod tidy"
+
+[tasks."tidy:check"]
+description = "Fail if go mod tidy would change go.mod or go.sum"
+run = """
+{{vars.pinned}} go mod tidy -diff || {
+  echo "go.mod or go.sum is not up to date, run: mise run tidy" >&2
+  exit 1
+}
+"""
 
 [tasks.fmt]
 description = "Format code with gofmt"

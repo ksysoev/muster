@@ -19,10 +19,10 @@ func TestReduce_ReadIsNotSharedBetweenResults(t *testing.T) {
 	second, _, err := Reduce(in, event(5, EventTaskObserved, finishTime, `{"number":4,"title":"Four"}`))
 	require.NoError(t, err)
 
-	assert.Equal(t, []int{1, 2}, in.Backlog.Pending.Numbers(), "the input state must not change")
+	assert.Equal(t, []int{1, 2}, pendingNumbers(in), "the input state must not change")
 	assert.Equal(t, readingState(), in)
-	assert.Equal(t, []int{1, 2, 3}, first.Backlog.Pending.Numbers())
-	assert.Equal(t, []int{1, 2, 4}, second.Backlog.Pending.Numbers())
+	assert.Equal(t, []int{1, 2, 3}, pendingNumbers(first))
+	assert.Equal(t, []int{1, 2, 4}, pendingNumbers(second))
 	assert.Equal(t, observedState().Backlog.Tasks, first.Backlog.Tasks, "tasks wait for the end of the read")
 	assert.Equal(t, observedState().Backlog.Tasks, second.Backlog.Tasks)
 }
@@ -79,15 +79,6 @@ func TestReduce_UnchangedBeatsCutOffRead(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, "One", got.Backlog.Tasks[1].Title)
-}
-
-func TestPendingTasks_MarshalJSON(t *testing.T) {
-	l := pendingOf(nil, 3, 1, 3)
-
-	got, err := json.Marshal(l)
-
-	require.NoError(t, err)
-	assert.JSONEq(t, `[3,1]`, string(got))
 }
 
 // readEvents is the events of one read of n new issues.
