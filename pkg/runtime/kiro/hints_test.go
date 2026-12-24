@@ -49,3 +49,68 @@ func TestHints(t *testing.T) {
 		})
 	}
 }
+
+func TestHints_JobNotTrusted(t *testing.T) {
+	const (
+		attach = "cd .muster/worktrees/issue-7 && kiro-cli chat --resume-id sess_1"
+		remove = "git worktree remove .muster/worktrees/issue-7 && rm -r .git/muster/kiro/issue-7"
+	)
+
+	tests := []struct {
+		name       string
+		jobDir     string
+		id         string
+		wantAttach string
+		wantRemove string
+		job        job
+	}{
+		{
+			name: "another worktree", jobDir: "issue-7", id: "sess_1", job: job{Worktree: "issue-8", WorktreePath: "/work/other"},
+			wantAttach: attach, wantRemove: remove,
+		},
+		{
+			name: "shell syntax", jobDir: "issue-7", id: "sess_1", job: job{Worktree: "../../x; true", WorktreePath: "/tmp; true"},
+			wantAttach: attach, wantRemove: remove,
+		},
+		{name: "no worktree", jobDir: "issue-7", id: "sess_1", wantAttach: attach, wantRemove: remove},
+		{
+			name: "job directory with a space and a quote", jobDir: "it's 7", id: "sess_1",
+			wantAttach: `cd '.muster/worktrees/it'\''s 7' && kiro-cli chat --resume-id sess_1`,
+			wantRemove: `git worktree remove '.muster/worktrees/it'\''s 7' && rm -r '.git/muster/kiro/it'\''s 7'`,
+		},
+		{
+			name: "session id with shell syntax", jobDir: "issue-7", id: "sess_1; true",
+			wantAttach: "cd .muster/worktrees/issue-7 && kiro-cli chat --resume-id 'sess_1; true'", wantRemove: remove,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			gitDir := filepath.Join(dir, ".git")
+			jobDir := filepath.Join(jobsRoot(gitDir), tt.jobDir)
+			require.NoError(t, os.MkdirAll(jobDir, 0o750))
+
+			tt.job.SessionID = tt.id
+			require.NoError(t, writeJob(jobDir, &tt.job))
+
+			h := NewHints(dir, gitDir)
+
+			assert.Equal(t, tt.wantAttach, h.Attach(tt.id))
+			assert.Equal(t, tt.wantRemove, h.Remove(tt.id))
+		})
+	}
+}
+
+func TestHints_Remove_GitDirOutside(t *testing.T) {
+	gitDir := filepath.Join(t.TempDir(), "git dirs", "repo")
+	jobs := filepath.ToSlash(jobsRoot(gitDir))
+	jobDir := filepath.Join(jobsRoot(gitDir), "issue-7")
+	require.NoError(t, os.MkdirAll(jobDir, 0o750))
+	require.NoError(t, writeJob(jobDir, &job{SessionID: "sess_1"}))
+
+	h := NewHints(t.TempDir(), gitDir)
+
+	assert.Equal(t, "git worktree remove .muster/worktrees/issue-7 && rm -r '"+jobs+"/issue-7'", h.Remove("sess_1"))
+	assert.Equal(t, "git worktree remove .muster/worktrees/<name> && rm -r '"+jobs+"'/<name>", h.Remove("sess_9"))
+}
