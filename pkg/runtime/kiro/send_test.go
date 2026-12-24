@@ -310,11 +310,12 @@ func TestRuntime_SendMessage_MaybeSent(t *testing.T) {
 	loaded := `{"type":"sandboxStatus","data":{"sessionId":"` + questionID + `","status":"disabled"}}`
 
 	tests := []struct {
-		name  string
-		sleep string
-		exit  string
-		want  string
-		lines []string
+		name   string
+		sleep  string
+		exit   string
+		want   string
+		lines  []string
+		unread bool
 	}{
 		{
 			name: "it exits after it loaded the session", sleep: "0", exit: "1",
@@ -323,6 +324,11 @@ func TestRuntime_SendMessage_MaybeSent(t *testing.T) {
 		},
 		{
 			name: "it says nothing in time", sleep: "30", exit: "0",
+			lines: []string{`{"type":"runStarted","data":{}}`},
+			want:  "did not say within 300ms that it took the message",
+		},
+		{
+			name: "ps cannot read its arguments", sleep: "30", exit: "0", unread: true,
 			lines: []string{`{"type":"runStarted","data":{}}`},
 			want:  "did not say within 300ms that it took the message",
 		},
@@ -335,6 +341,10 @@ func TestRuntime_SendMessage_MaybeSent(t *testing.T) {
 			tr.askingWorker(t)
 			before, _ := tr.streamOf(t)
 			resumeWith(t, streamFor(t, tt.lines...), tt.sleep, tt.exit)
+
+			if tt.unread {
+				tr.r.runner = unreadPS{Runner: tr.r.runner}
+			}
 
 			first := tr.pid(t)
 			err := tr.r.SendMessage(t.Context(), core.SendMessage{ID: questionID, Worktree: "issue-7", Issue: 7, Text: "blue"})

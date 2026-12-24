@@ -281,6 +281,26 @@ func readOr(path string) string {
 	return string(data)
 }
 
+// A kiro-cli that has just started may be in an exec, when ps cannot read its arguments: it still counts as running, and
+// its worktree and job directory are not removed.
+func TestRuntime_StartWorker_ArgumentsNotRead(t *testing.T) {
+	tr := newTestRepo(t)
+	tr.r.startWait = 200 * time.Millisecond
+	tr.r.runner = unreadPS{Runner: tr.r.runner}
+
+	t.Setenv("FAKE_SLEEP", "30")
+
+	_, err := tr.r.StartWorker(t.Context(), startCmd())
+
+	j, jobErr := readJob(tr.r.jobDir("issue-7"))
+	require.NoError(t, jobErr, "the job directory is left")
+	killAtEnd(t, j.PID)
+
+	require.ErrorIs(t, err, core.ErrStartUnknown)
+	assert.True(t, processExists(j.PID), "the worker is left running")
+	assert.DirExists(t, tr.r.worktreePath("issue-7"))
+}
+
 func TestRuntime_FindWorker(t *testing.T) {
 	requested := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
 	stream := `{"type":"runStarted","data":{}}` + "\n" + `{"type":"sandboxStatus","data":{"sessionId":"sess_1"}}` + "\n"

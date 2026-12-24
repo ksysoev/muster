@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -108,6 +109,76 @@ func TestProcesses_kiro(t *testing.T) {
 			assert.Equal(t, tt.wantPID, pid)
 		})
 	}
+}
+
+func TestArgsUnread(t *testing.T) {
+	tests := []struct {
+		command string
+		goos    string
+		want    bool
+	}{
+		{command: "(sh)", goos: "darwin", want: true},
+		{command: "(Some Program)", goos: "darwin", want: true},
+		{command: "[sh]", goos: "linux", want: true},
+		{command: "(sd-pam)", goos: "linux"},
+		{command: "<defunct>", goos: "darwin"},
+		{command: "[sh] <defunct>", goos: "linux"},
+		{command: "sh", goos: "darwin"},
+		{command: "/bin/sh -c (true)", goos: "darwin"},
+		{command: "", goos: "linux"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.goos+" "+tt.command, func(t *testing.T) {
+			assert.Equal(t, tt.want, argsUnread(tt.command, tt.goos))
+		})
+	}
+}
+
+func TestProcesses_unread(t *testing.T) {
+	self := os.Getpid()
+
+	tests := []struct {
+		name string
+		list []process
+		pid  int
+		want bool
+	}{
+		{name: "not read", list: []process{{pid: self, command: "[sh]"}}, pid: self, want: true},
+		{name: "read", list: []process{{pid: self, command: "vim notes.txt"}}, pid: self},
+		{name: "of another process", list: []process{{pid: self, command: "[sh]"}}, pid: 1 << 30},
+		{name: "no pid recorded", list: []process{{pid: self, command: "[sh]"}}},
+		{name: "gone meanwhile", list: []process{{pid: 1 << 30, command: "[sh]"}}, pid: 1 << 30},
+		{name: "exited, not waited for", list: []process{{pid: self, command: "[sh] <defunct>"}}, pid: self},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, processes{list: tt.list, listed: true}.unread(tt.pid))
+		})
+	}
+}
+
+// A recorded process id may be that of another process long after the start: a worker that ended does not count as
+// working because the arguments of the process with its id cannot be read.
+func TestRuntime_ObserveWorkers_PIDReusedArgumentsNotRead(t *testing.T) {
+	tr := newTestRepo(t)
+	tr.askingWorker(t)
+
+	dir := tr.r.jobDir("issue-7")
+	j, err := readJob(dir)
+	require.NoError(t, err)
+
+	j.PID = tr.runFake(t, tr.dir, "chat")
+	require.NoError(t, writeJob(dir, &j))
+
+	tr.r.runner = unreadPS{Runner: tr.r.runner}
+
+	obs, err := tr.r.ObserveWorkers(t.Context(), []core.Worker{worker(questionID, time.Now())})
+
+	require.NoError(t, err)
+	require.Len(t, obs, 1)
+	assert.Equal(t, core.WorkerBlocked, obs[0].Observed.State)
 }
 
 func TestIsKiro(t *testing.T) {
@@ -325,6 +396,28 @@ func (tr *testRepo) withoutPS(fails int32) *atomic.Int32 {
 	tr.r.runner = noPS{Runner: tr.r.runner, calls: calls, fails: fails}
 
 	return calls
+}
+
+// unreadPS is a Runner whose ps cannot read the arguments of any process, as those of one that is in an exec.
+type unreadPS struct {
+	Runner
+}
+
+func (u unreadPS) Run(ctx context.Context, dir, name string, args []string) (Output, error) {
+	out, err := u.Runner.Run(ctx, dir, name, args)
+	if err != nil || name != "ps" {
+		return out, err
+	}
+
+	var list strings.Builder
+
+	for _, proc := range parseProcesses(string(out.Stdout)).list {
+		list.WriteString(strconv.Itoa(proc.pid) + " [sh]\n")
+	}
+
+	out.Stdout = []byte(list.String())
+
+	return out, nil
 }
 
 // When ps cannot list the processes, nothing says whether a kiro-cli runs for a worker whose job has no recorded
