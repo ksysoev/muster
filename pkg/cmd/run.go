@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -107,6 +106,65 @@ type runConfig struct {
 	KiroTrustToolsSet bool
 }
 
+// runLong is the help text of the "run" subcommand.
+const runLong = "Work through a repository's backlog: start a Claude Code worker on every ready issue, up to --parallel at\n" +
+	"once, each as a background session in its own git worktree, watch them and merge the pull requests they open.\n" +
+	"A worker whose pull request is open makes room for the next issue.\n\n" +
+	"muster looks at the pull requests every minute and merges one when its checks passed (the required ones, or all\n" +
+	"of them when none is required), no reviewer requests changes and GitHub does not block it: squashed, else with\n" +
+	"a merge commit, else rebased, as the repository allows, at the commit that passed. Then it deletes the branch\n" +
+	"on GitHub and starts the issues that the merge unblocks. A repository with a merge queue gets the request\n" +
+	"once. A merge that fails is tried again every 10 minutes. A pull request that fails its checks, has conflicts,\n" +
+	"is behind its base branch or has changes requested is reported and left to you; once it passes it is merged.\n" +
+	"When no check is required, none is merged within 2 minutes of its last change, as more checks may come. One\n" +
+	"that cannot be the worker's own, such as one that someone else opened, is reported and never merged.\n" +
+	"With --no-merge muster merges nothing and waits for you to do it.\n\n" +
+	"The backlog is read every 5 minutes and after each merge. The run ends when no worker is active, no issue is\n" +
+	"ready and no pull request of the run waits to be merged or closed.\n" +
+	"Its last line says why it ended and which issues are left.\n\n" +
+	"With --idle-exit the run does not end then but watches for new issues for that many minutes. One that can\n" +
+	"start ends the wait, and the full time counts again once its work is done. An issue that waits for you does\n" +
+	"not. Running the same command again goes on with the same wait.\n\n" +
+	"After each read of the backlog muster prints what changed in it: \"new #n <status>\", \"changed #n <status>\",\n" +
+	"\"gone #n\" for an issue that was closed or left the milestone, and \"gone #n <session>\" when a worker is still\n" +
+	"on it. That worker keeps running. Other issues that had a worker are not mentioned.\n\n" +
+	"When the worker's pull request is merged, or open with --no-merge, muster copies the worker's notes to\n" +
+	"implement-issue/<n> in the git directory and removes the worker, session and worktree. A worker whose notes\n" +
+	"cannot be kept, and one without such a pull request, is left in place.\n\n" +
+	"Run it in a local clone of the repository. gh must be logged in, and Claude Code must have the\n" +
+	"implement-issue skill. The workers use your Claude subscription; when an API key, an auth token, Bedrock,\n" +
+	"Vertex or a Console login is configured, which they would bill instead, muster asks first (--yes answers for you).\n\n" +
+	"--agent names the program that runs the workers: claude, which is Claude Code, or kiro, which is Kiro CLI.\n" +
+	"It is also set by MUSTER_AGENT or the agent key of the config file. A resumed run keeps the agent it was\n" +
+	"started with and refuses another one; \"muster answer\" and \"muster status\" read it from the run's log.\n" +
+	"A Kiro worker is a kiro-cli chat in non-interactive mode, detached, in a worktree at .muster/worktrees/<name>\n" +
+	"from the default branch of origin, with its job directory in muster/kiro of the git directory. kiro-cli must be\n" +
+	"logged in and Kiro must have the implement-issue skill, in ~/.kiro/skills or ~/.agents/skills, or pushed in\n" +
+	".kiro/skills or .agents/skills of the default branch of origin. It trusts every tool, or only those of\n" +
+	"--kiro-trust-tools (a list in the config file, else separated by commas; set to nothing, it trusts none),\n" +
+	"and a tool that is not trusted is denied. The run's log records the setting: a resumed run keeps it, and\n" +
+	"one given on resume replaces it, which the run says. The value all, alone, trusts every tool: it is how\n" +
+	"a resumed run goes back to all tools, and a tool named all is listed on its own as \"all,\". \"muster status\"\n" +
+	"shows the setting. Answers and fixes are sent by resuming the worker's session for another turn\n" +
+	"(kiro-cli chat --resume-id <id>), trusting the tools of this run's settings (muster answer: those the\n" +
+	"worker was started with).\n\n" +
+	"Ctrl-C stops muster only, the workers keep going. Running the same command again picks them up from the\n" +
+	"run's event log. An issue that had a worker is never started again. A worktree left from an earlier run is\n" +
+	"reported and not touched.\n\n" +
+	"What needs you is printed once, and \"muster status\" lists it until it is settled: a worker that waits for a\n" +
+	"permission, asks a question, waits in a dialog or is idle with no result, an issue labelled needs-triage or\n" +
+	"needs-review, an issue that its merged pull request did not close, a pull request that GitHub dropped from its\n" +
+	"merge queue, and claude agents failing for 5 minutes. Answer a question with \"muster answer <issue> <text>\".\n" +
+	"muster never answers a permission prompt: claude attach <id>.\n\n" +
+	"The repository is given as owner/repo or a GitHub URL. Without one, the origin remote of the current\n" +
+	"directory is used. A run is identified by its repository and milestone; a milestone given by number is looked\n" +
+	"up on GitHub through gh, so its number and its title name the same run.\n\n" +
+	"Every option can also be set in the config file (--config, keys in snake_case such as update_every)\n" +
+	"and in the environment (MUSTER_ plus the upper-cased key, such as MUSTER_UPDATE_EVERY).\n" +
+	"Precedence: flag, environment, config file, default. The config file also holds notify_command, a program\n" +
+	"and its arguments separated by spaces. It is run once, without a shell, for everything that needs you, with\n" +
+	"the message as its last argument."
+
 // newRunCommand creates the "run" subcommand.
 func newRunCommand(flags *cmdFlags) *cobra.Command {
 	var yes bool
@@ -114,64 +172,8 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "run [owner/repo|URL]",
 		Short: "Work through a repository's backlog",
-		Long: "Work through a repository's backlog: start a Claude Code worker on every ready issue, up to --parallel at\n" +
-			"once, each as a background session in its own git worktree, watch them and merge the pull requests they open.\n" +
-			"A worker whose pull request is open makes room for the next issue.\n\n" +
-			"muster looks at the pull requests every minute and merges one when its checks passed (the required ones, or all\n" +
-			"of them when none is required), no reviewer requests changes and GitHub does not block it: squashed, else with\n" +
-			"a merge commit, else rebased, as the repository allows, at the commit that passed. Then it deletes the branch\n" +
-			"on GitHub and starts the issues that the merge unblocks. A repository with a merge queue gets the request\n" +
-			"once. A merge that fails is tried again every 10 minutes. A pull request that fails its checks, has conflicts,\n" +
-			"is behind its base branch or has changes requested is reported and left to you; once it passes it is merged.\n" +
-			"When no check is required, none is merged within 2 minutes of its last change, as more checks may come. One\n" +
-			"that cannot be the worker's own, such as one that someone else opened, is reported and never merged.\n" +
-			"With --no-merge muster merges nothing and waits for you to do it.\n\n" +
-			"The backlog is read every 5 minutes and after each merge. The run ends when no worker is active, no issue is\n" +
-			"ready and no pull request of the run waits to be merged or closed.\n" +
-			"Its last line says why it ended and which issues are left.\n\n" +
-			"With --idle-exit the run does not end then but watches for new issues for that many minutes. One that can\n" +
-			"start ends the wait, and the full time counts again once its work is done. An issue that waits for you does\n" +
-			"not. Running the same command again goes on with the same wait.\n\n" +
-			"After each read of the backlog muster prints what changed in it: \"new #n <status>\", \"changed #n <status>\",\n" +
-			"\"gone #n\" for an issue that was closed or left the milestone, and \"gone #n <session>\" when a worker is still\n" +
-			"on it. That worker keeps running. Other issues that had a worker are not mentioned.\n\n" +
-			"When the worker's pull request is merged, or open with --no-merge, muster copies the worker's notes to\n" +
-			"implement-issue/<n> in the git directory and removes the worker, session and worktree. A worker whose notes\n" +
-			"cannot be kept, and one without such a pull request, is left in place.\n\n" +
-			"Run it in a local clone of the repository. gh must be logged in, and Claude Code must have the\n" +
-			"implement-issue skill. The workers use your Claude subscription; when an API key, an auth token, Bedrock,\n" +
-			"Vertex or a Console login is configured, which they would bill instead, muster asks first (--yes answers for you).\n\n" +
-			"--agent names the program that runs the workers: claude, which is Claude Code, or kiro, which is Kiro CLI.\n" +
-			"It is also set by MUSTER_AGENT or the agent key of the config file. A resumed run keeps the agent it was\n" +
-			"started with and refuses another one; \"muster answer\" and \"muster status\" read it from the run's log.\n" +
-			"A Kiro worker is a kiro-cli chat in non-interactive mode, detached, in a worktree at .muster/worktrees/<name>\n" +
-			"from the default branch of origin, with its job directory in muster/kiro of the git directory. kiro-cli must be\n" +
-			"logged in and Kiro must have the implement-issue skill, in ~/.kiro/skills or ~/.agents/skills, or pushed in\n" +
-			".kiro/skills or .agents/skills of the default branch of origin. It trusts every tool, or only those of\n" +
-			"--kiro-trust-tools (a list in the config file, else separated by commas; set to nothing, it trusts none),\n" +
-			"and a tool that is not trusted is denied. The run's log records the setting: a resumed run keeps it, and\n" +
-			"one given on resume replaces it, which the run says. The value all, alone, trusts every tool: it is how\n" +
-			"a resumed run goes back to all tools, and a tool named all is listed on its own as \"all,\". \"muster status\"\n" +
-			"shows the setting. Answers and fixes are sent by resuming the worker's session for another turn\n" +
-			"(kiro-cli chat --resume-id <id>), trusting the tools of this run's settings (muster answer: those the\n" +
-			"worker was started with).\n\n" +
-			"Ctrl-C stops muster only, the workers keep going. Running the same command again picks them up from the\n" +
-			"run's event log. An issue that had a worker is never started again. A worktree left from an earlier run is\n" +
-			"reported and not touched.\n\n" +
-			"What needs you is printed once, and \"muster status\" lists it until it is settled: a worker that waits for a\n" +
-			"permission, asks a question, waits in a dialog or is idle with no result, an issue labelled needs-triage or\n" +
-			"needs-review, an issue that its merged pull request did not close, a pull request that GitHub dropped from its\n" +
-			"merge queue, and claude agents failing for 5 minutes. Answer a question with \"muster answer <issue> <text>\".\n" +
-			"muster never answers a permission prompt: claude attach <id>.\n\n" +
-			"The repository is given as owner/repo or a GitHub URL. Without one, the origin remote of the current\n" +
-			"directory is used. A run is identified by its repository and milestone; a milestone given by number is looked\n" +
-			"up on GitHub through gh, so its number and its title name the same run.\n\n" +
-			"Every option can also be set in the config file (--config, keys in snake_case such as update_every)\n" +
-			"and in the environment (MUSTER_ plus the upper-cased key, such as MUSTER_UPDATE_EVERY).\n" +
-			"Precedence: flag, environment, config file, default. The config file also holds notify_command, a program\n" +
-			"and its arguments separated by spaces. It is run once, without a shell, for everything that needs you, with\n" +
-			"the message as its last argument.",
-		Args: cobra.MaximumNArgs(1),
+		Long:  runLong,
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true
 
@@ -235,27 +237,10 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 	notify := newNotifier(cfg.NotifyCommand)
 	defer func() { notify.close(ctx) }()
 
-	// A run that was renamed on GitHub is found under its old name and goes on there.
-	key := runKey{Repo: cfg.Repo, Milestone: cfg.Milestone}
-
-	loc, err := locateRun(ctx, tracker, stateHome, key)
+	loc, err := locateNamedRun(ctx, cmd.OutOrStdout(), tracker, stateHome, cfg)
 	if err != nil {
 		return err
 	}
-
-	loc.announce(cmd.OutOrStdout(), key)
-
-	// What a rename keeps is recorded, so that the run is found, and its backlog read, after one.
-	if loc.RepoID == "" && loc.LookupErr == nil {
-		_ = loc.identify(ctx, tracker, key)
-	}
-
-	if loc.LookupErr != nil {
-		slog.Warn("Could not read the repository or milestone ID, a renamed run is not found and the log does not record them",
-			slog.Any("error", loc.LookupErr))
-	}
-
-	cfg.RepoID, cfg.MilestoneNumber = loc.RepoID, loc.MilestoneNumber
 
 	// Another clone is refused before the log is opened, which takes its lock and may repair its end.
 	runDir := loc.Dir
@@ -273,68 +258,23 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 
 	defer func() { err = errors.Join(err, log.Close()) }()
 
-	events, err := log.ReadFrom(ctx, 0)
-	if err != nil {
-		return fmt.Errorf("failed to read the run's event log: %w", err)
-	}
-
-	state, err := replay(events)
-	if err != nil {
-		return fmt.Errorf("failed to replay the run's event log: %w", err)
-	}
-
-	// A lookup that failed keeps what the log recorded before.
-	if cfg.RepoID == "" {
-		cfg.RepoID = state.Run.Config.RepoID
-	}
-
-	if cfg.MilestoneNumber == 0 && cfg.Milestone != "" {
-		cfg.MilestoneNumber = state.Run.Config.MilestoneNumber
-	}
-
-	// A recorded milestone number wins over the title: when another milestone has the run's title now, the run keeps
-	// following the one it recorded.
-	keepRecordedMilestone(ctx, cmd.OutOrStdout(), tracker, cfg, state.Run.Config.MilestoneNumber)
-
-	// A run belongs to the checkout it was started in. Nothing is recorded before this is settled.
-	var movedFrom string
-
-	cfg.Checkout, movedFrom, err = bindCheckout(ctx, dir, cfg.Repo, state.Run.Config.Checkout)
+	state, err := loggedState(ctx, log)
 	if err != nil {
 		return err
 	}
 
-	// A run keeps the agent it was started with, which the log records.
-	if cfg.Agent, err = resumedAgent(cmd.OutOrStdout(), cfg, &state.Run); err != nil {
+	movedFrom, trustChange, err := settleWithLog(ctx, cmd.OutOrStdout(), tracker, cfg, dir, &state.Run)
+	if err != nil {
 		return err
 	}
-
-	// It keeps the tools its Kiro workers may use too, unless others are given now. That they change is said below,
-	// once the checks have passed: until then nothing changes.
-	var trustChange string
-
-	cfg.KiroTrustTools, trustChange = resumedTrust(cfg, &state.Run)
-
-	// The configuration is printed once the log has had its say, so that it shows what the run goes on with.
-	printRunConfig(cmd.OutOrStdout(), cfg)
 
 	agent, err := newAgent(cfg.Agent, dir, gitDir, kiro.Options{TrustTools: cfg.KiroTrustTools})
 	if err != nil {
 		return err
 	}
 
-	runtime := agent.runtime
-
-	if err := preflight(ctx, tracker, runtime); err != nil {
-		return notStarted(ctx, err)
-	}
-
-	billing := billingCheck{
-		source: runtime, in: cmd.InOrStdin(), out: cmd.ErrOrStderr(), now: systemClock{}.Now(),
-		yes: yes, newRun: !state.Run.Started,
-	}
-	if err := billing.run(ctx); err != nil {
-		return notStarted(ctx, err)
+	if err := checkStart(cmd, tracker, agent.runtime, yes, !state.Run.Started); err != nil {
+		return err
 	}
 
 	if movedFrom != "" {
@@ -346,19 +286,121 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 
 	hints := agent.hints
 	report := &reporter{w: cmd.OutOrStdout(), notifier: notify, hints: hints, jobNotes: agent.jobNotes, jobsDir: agent.jobsDir}
-	stopTimer := report.every(ctx, time.Duration(cfg.UpdateEvery)*time.Minute)
 
-	err = engine.New(engine.Config{
-		Store: log, Tracker: tracker, Forge: forge.New(github.ExecRunner{}), Runtime: runtime, Hints: hints, OnEvent: report.event,
+	return report.follow(ctx, cfg, engine.New(engine.Config{
+		Store: log, Tracker: tracker, Forge: forge.New(github.ExecRunner{}), Runtime: agent.runtime, Hints: hints, OnEvent: report.event,
 		OnBatch: report.batch,
 		Answers: store.NewAnswerBox(runDir), AnswerInterval: answerInterval,
 		PollInterval: pollInterval, PullRequestInterval: pullRequestInterval, BacklogInterval: backlogInterval,
-	}).Run(ctx, cfg.core())
+	}))
+}
 
-	stopTimer()
-	report.final()
+// locateNamedRun returns where the run that cfg names is recorded under stateHome and fills in what a rename keeps in
+// cfg. It says on out when the run goes on under an earlier name.
+func locateNamedRun(ctx context.Context, out io.Writer, tracker *github.Tracker, stateHome string, cfg *runConfig) (runLocation, error) {
+	// A run that was renamed on GitHub is found under its old name and goes on there.
+	key := runKey{Repo: cfg.Repo, Milestone: cfg.Milestone}
 
-	return err
+	loc, err := locateRun(ctx, tracker, stateHome, key)
+	if err != nil {
+		return runLocation{}, err
+	}
+
+	loc.announce(out, key)
+
+	// What a rename keeps is recorded, so that the run is found, and its backlog read, after one.
+	if loc.RepoID == "" && loc.LookupErr == nil {
+		_ = loc.identify(ctx, tracker, key)
+	}
+
+	if loc.LookupErr != nil {
+		slog.Warn("Could not read the repository or milestone ID, a renamed run is not found and the log does not record them",
+			slog.Any("error", loc.LookupErr))
+	}
+
+	cfg.RepoID, cfg.MilestoneNumber = loc.RepoID, loc.MilestoneNumber
+
+	return loc, nil
+}
+
+// settleWithLog settles cfg with run, what the log of the run recorded before, for a run in the checkout dir, and
+// prints it on out. movedFrom is the checkout that the run was moved from, empty when it was not, and trustChange what
+// to tell the user about the tools of the Kiro workers once the run goes on.
+func settleWithLog(
+	ctx context.Context, out io.Writer, tracker *github.Tracker, cfg *runConfig, dir string, run *core.Run,
+) (movedFrom, trustChange string, err error) {
+	cfg.keepRecordedIDs(&run.Config)
+
+	// A recorded milestone number wins over the title: when another milestone has the run's title now, the run keeps
+	// following the one it recorded.
+	keepRecordedMilestone(ctx, out, tracker, cfg, run.Config.MilestoneNumber)
+
+	// A run belongs to the checkout it was started in. Nothing is recorded before this is settled.
+	cfg.Checkout, movedFrom, err = bindCheckout(ctx, dir, cfg.Repo, run.Config.Checkout)
+	if err != nil {
+		return "", "", err
+	}
+
+	// A run keeps the agent it was started with, which the log records.
+	if cfg.Agent, err = resumedAgent(out, cfg, run); err != nil {
+		return "", "", err
+	}
+
+	// It keeps the tools its Kiro workers may use too, unless others are given now. The caller says that they
+	// change once the checks have passed: until then nothing changes.
+	cfg.KiroTrustTools, trustChange = resumedTrust(cfg, run)
+
+	// The configuration is printed once the log has had its say, so that it shows what the run goes on with.
+	printRunConfig(out, cfg)
+
+	return movedFrom, trustChange, nil
+}
+
+// checkStart makes the checks that a run needs before anything is started, and asks about metered usage unless yes
+// agrees to it. newRun tells whether the run is a new one.
+func checkStart(cmd *cobra.Command, tracker *github.Tracker, runtime workerRuntime, yes, newRun bool) error {
+	ctx := cmd.Context()
+
+	if err := preflight(ctx, tracker, runtime); err != nil {
+		return notStarted(ctx, err)
+	}
+
+	billing := billingCheck{
+		source: runtime, in: cmd.InOrStdin(), out: cmd.ErrOrStderr(), now: systemClock{}.Now(),
+		yes: yes, newRun: newRun,
+	}
+	if err := billing.run(ctx); err != nil {
+		return notStarted(ctx, err)
+	}
+
+	return nil
+}
+
+// loggedState returns the state of the run as log has it.
+func loggedState(ctx context.Context, log *store.Log) (core.State, error) {
+	events, err := log.ReadFrom(ctx, 0)
+	if err != nil {
+		return core.State{}, fmt.Errorf("failed to read the run's event log: %w", err)
+	}
+
+	state, err := replay(events)
+	if err != nil {
+		return core.State{}, fmt.Errorf("failed to replay the run's event log: %w", err)
+	}
+
+	return state, nil
+}
+
+// keepRecordedIDs fills in what a rename keeps from recorded, the configuration in the run's log, where the lookup on
+// GitHub failed.
+func (c *runConfig) keepRecordedIDs(recorded *core.RunConfig) {
+	if c.RepoID == "" {
+		c.RepoID = recorded.RepoID
+	}
+
+	if c.MilestoneNumber == 0 && c.Milestone != "" {
+		c.MilestoneNumber = recorded.MilestoneNumber
+	}
 }
 
 // errInterrupted is returned when the user interrupts the checks before a run.

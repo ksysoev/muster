@@ -163,20 +163,8 @@ func applyPullRequestObserved(s *State, e *Event) error {
 	}
 
 	switch p.State {
-	case PullRequestOpen:
-		if w.Cleanup == CleanupCheckPR || (w.Cleanup == CleanupFailed && w.PullRequest == PullRequestUnknown) {
-			w.Cleanup = CleanupKeepNotes
-		}
+	case PullRequestOpen, PullRequestUnknown:
 	case PullRequestMerged:
-		switch {
-		case w.Cleanup == CleanupCheckPR && w.PullRequest == "":
-			w.Cleanup = CleanupSkipped
-		case w.Cleanup.unfinished():
-			// The cleanup had begun before and failed or was cut short, also in an earlier process.
-			w.Cleanup = CleanupKeepNotes
-		default:
-		}
-
 		// A head that is known is kept when this check does not tell one.
 		if p.Head != "" {
 			w.MergedHead = p.Head
@@ -185,23 +173,49 @@ func applyPullRequestObserved(s *State, e *Event) error {
 		w.MergedAt = e.Time
 		s.Backlog.Stale = true
 	case PullRequestClosed, PullRequestNone:
-		if w.Cleanup.unfinished() {
-			w.Cleanup = CleanupSkipped
-		}
-
 		s.Backlog.Stale = true
-	case PullRequestUnknown:
-		if w.Cleanup == CleanupCheckPR {
-			w.Cleanup = CleanupFailed
-		}
 	default:
 		return invalidEvent(e, fmt.Sprintf("unknown state %q", p.State))
 	}
 
+	w.Cleanup = w.cleanupAfter(p.State)
 	w.PullRequest = p.State
 	s.setWorker(&w)
 
 	return nil
+}
+
+// cleanupAfter returns the next step of the cleanup of w once its pull request was seen in state, where w still has
+// the state it was seen in before.
+func (w *Worker) cleanupAfter(state PullRequestState) CleanupPhase {
+	checking := w.Cleanup == CleanupCheckPR
+
+	switch state {
+	case PullRequestOpen:
+		if checking || (w.Cleanup == CleanupFailed && w.PullRequest == PullRequestUnknown) {
+			return CleanupKeepNotes
+		}
+	case PullRequestMerged:
+		if checking && w.PullRequest == "" {
+			return CleanupSkipped
+		}
+
+		// The cleanup had begun before and failed or was cut short, also in an earlier process.
+		if w.Cleanup.unfinished() {
+			return CleanupKeepNotes
+		}
+	case PullRequestClosed, PullRequestNone:
+		if w.Cleanup.unfinished() {
+			return CleanupSkipped
+		}
+	case PullRequestUnknown:
+		if checking {
+			return CleanupFailed
+		}
+	default:
+	}
+
+	return w.Cleanup
 }
 
 // applyNotesKept records what became of the notes of a worker.

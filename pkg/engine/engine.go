@@ -841,41 +841,52 @@ func (e *Engine) observeBacklog(ctx context.Context) error {
 	cfg := &e.state.Run.Config
 
 	err := observe.Backlog(ctx, e.cfg.Tracker, e.cfg.Store, &e.state.Backlog, cfg.Repo, cfg.Milestone, cfg.MilestoneNumber)
-	if err == nil {
-		if err := e.sync(ctx); err != nil {
-			return err
-		}
-
-		if err := e.recovered(ctx, core.CallBacklog); err != nil {
-			return err
-		}
-
-		for _, change := range core.BacklogChanges(&e.state) {
-			// The last look did not find the worker, and the next one tells whether it ended.
-			if change.Worker != "" && e.ended[change.Issue] {
-				continue
-			}
-
-			if err := e.record(ctx, core.EventIssueChanged, change); err != nil {
-				return err
-			}
-		}
-
-		interval := e.cfg.BacklogInterval
-		if core.Closing(&e.state) || core.IdleWithoutPR(&e.state) {
-			interval = min(interval, e.cfg.PullRequestInterval)
-		}
-
-		e.backlogFailures, e.nextBacklog = 0, time.Now().Add(interval)
-
-		return nil
+	if err != nil {
+		return e.backlogFailed(ctx, started, err)
 	}
 
+	return e.backlogRead(ctx)
+}
+
+// backlogRead records what changed in the backlog, which was just read, and sets when it is read next.
+func (e *Engine) backlogRead(ctx context.Context) error {
+	if err := e.sync(ctx); err != nil {
+		return err
+	}
+
+	if err := e.recovered(ctx, core.CallBacklog); err != nil {
+		return err
+	}
+
+	for _, change := range core.BacklogChanges(&e.state) {
+		// The last look did not find the worker, and the next one tells whether it ended.
+		if change.Worker != "" && e.ended[change.Issue] {
+			continue
+		}
+
+		if err := e.record(ctx, core.EventIssueChanged, change); err != nil {
+			return err
+		}
+	}
+
+	interval := e.cfg.BacklogInterval
+	if core.Closing(&e.state) || core.IdleWithoutPR(&e.state) {
+		interval = min(interval, e.cfg.PullRequestInterval)
+	}
+
+	e.backlogFailures, e.nextBacklog = 0, time.Now().Add(interval)
+
+	return nil
+}
+
+// backlogFailed records that the read of the backlog that began at the time started failed with err. It returns err when
+// the run gives up, see observeBacklog.
+func (e *Engine) backlogFailed(ctx context.Context, started time.Time, err error) error {
 	if ctx.Err() != nil || !errors.Is(err, observe.ErrUnreadable) {
 		return err
 	}
 
-	prefix := fmt.Sprintf("%s of %s: ", observe.ErrUnreadable, cfg.Repo)
+	prefix := fmt.Sprintf("%s of %s: ", observe.ErrUnreadable, e.state.Run.Config.Repo)
 	if err := e.degraded(ctx, core.ProviderGitHub, core.CallBacklog, started, err, prefix); err != nil {
 		return err
 	}
@@ -921,6 +932,17 @@ func (e *Engine) observePullRequests(ctx context.Context) error {
 		return nil
 	}
 
+	look := e.lookAtPullRequest
+	if merges {
+		look = e.lookAtGate
+	}
+
+	return e.lookThroughPullRequests(ctx, started, look)
+}
+
+// lookThroughPullRequests calls look for every worker whose pull request waits to be merged and records how that went,
+// where started is the time it began. See observePullRequests for when it ends early and where the next one begins.
+func (e *Engine) lookThroughPullRequests(ctx context.Context, started time.Time, look func(context.Context, *core.Worker) error) error {
 	var (
 		unreadable error
 		read       bool
@@ -932,11 +954,6 @@ func (e *Engine) observePullRequests(ctx context.Context) error {
 	issues := slices.Sorted(maps.Keys(e.state.Workers))
 	first, _ := slices.BinarySearch(issues, e.firstPullRequest)
 	e.firstPullRequest = 0
-
-	look := e.lookAtPullRequest
-	if merges {
-		look = e.lookAtGate
-	}
 
 pullRequests:
 	for _, issue := range slices.Concat(issues[first:], issues[:first]) {

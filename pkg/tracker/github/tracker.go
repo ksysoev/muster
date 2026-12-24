@@ -313,46 +313,11 @@ func paginate[T any](ctx context.Context, r *repoQuery, query string, vars ...st
 	)
 
 	for {
-		args := []string{
-			"api", "graphql", fieldFlag, "query=" + query, fieldFlag, "owner=" + r.owner, fieldFlag, "name=" + r.name,
-		}
-
-		for _, v := range vars {
-			args = append(args, fieldFlag, v)
-		}
-
-		if cursor != "" {
-			args = append(args, fieldFlag, "cursor="+cursor)
-		}
-
-		out, err := r.gh.Run(ctx, args...)
+		page, err := queryPage[T](ctx, r, query, cursor, vars)
 		if err != nil {
-			return nil, r.queryError(err)
+			return nil, err
 		}
 
-		var resp graphQLResponse[repositoryData[T]]
-		if err := json.Unmarshal(out, &resp); err != nil {
-			return nil, fmt.Errorf("%w: bad response: %w", ErrGraphQL, err)
-		}
-
-		if len(resp.Errors) > 0 {
-			msgs := make([]string, 0, len(resp.Errors))
-			for _, e := range resp.Errors {
-				msgs = append(msgs, e.Message)
-			}
-
-			return nil, fmt.Errorf("%w: %s", ErrGraphQL, strings.Join(msgs, "; "))
-		}
-
-		if resp.Data.Repository == nil {
-			return nil, fmt.Errorf("%w: repository %s/%s not found", ErrGraphQL, r.owner, r.name)
-		}
-
-		if name := resp.Data.Repository.NameWithOwner; name != "" {
-			r.nameWithOwner = name
-		}
-
-		page := resp.Data.Repository.Page
 		nodes = append(nodes, page.Nodes...)
 
 		if !page.PageInfo.HasNextPage {
@@ -365,6 +330,51 @@ func paginate[T any](ctx context.Context, r *repoQuery, query string, vars ...st
 
 		cursor = page.PageInfo.EndCursor
 	}
+}
+
+// queryPage runs query, as paginate describes it, for the page after cursor, the first one when that is empty. It
+// records the repository's canonical name in r.
+func queryPage[T any](ctx context.Context, r *repoQuery, query, cursor string, vars []string) (*connection[T], error) {
+	args := []string{
+		"api", "graphql", fieldFlag, "query=" + query, fieldFlag, "owner=" + r.owner, fieldFlag, "name=" + r.name,
+	}
+
+	for _, v := range vars {
+		args = append(args, fieldFlag, v)
+	}
+
+	if cursor != "" {
+		args = append(args, fieldFlag, "cursor="+cursor)
+	}
+
+	out, err := r.gh.Run(ctx, args...)
+	if err != nil {
+		return nil, r.queryError(err)
+	}
+
+	var resp graphQLResponse[repositoryData[T]]
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return nil, fmt.Errorf("%w: bad response: %w", ErrGraphQL, err)
+	}
+
+	if len(resp.Errors) > 0 {
+		msgs := make([]string, 0, len(resp.Errors))
+		for _, e := range resp.Errors {
+			msgs = append(msgs, e.Message)
+		}
+
+		return nil, fmt.Errorf("%w: %s", ErrGraphQL, strings.Join(msgs, "; "))
+	}
+
+	if resp.Data.Repository == nil {
+		return nil, fmt.Errorf("%w: repository %s/%s not found", ErrGraphQL, r.owner, r.name)
+	}
+
+	if name := resp.Data.Repository.NameWithOwner; name != "" {
+		r.nameWithOwner = name
+	}
+
+	return &resp.Data.Repository.Page, nil
 }
 
 // repoNotFoundMessage is what GitHub answers when a query names a repository that does not exist or is not visible.

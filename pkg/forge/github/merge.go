@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -174,19 +175,26 @@ func (f *Forge) mergeMethods(ctx context.Context, repo, number string) (methods 
 }
 
 // ruledMethods returns the methods that the rules on the base branch of a pull request allow, or nil when they do not
-// restrict them or cannot be read. In the second case the error names the cause. Every page of the rules is read.
+// restrict them or cannot be read. In the second case the error names the cause.
 func (f *Forge) ruledMethods(ctx context.Context, repo, number string) (map[string]bool, error) {
-	unreadable := func(base string, cause error) error {
-		if base == "" {
-			return fmt.Errorf("the rules of the base branch could not be read: %w", cause)
-		}
-
-		return fmt.Errorf("the rules of base branch %s could not be read: %w", base, cause)
+	base, err := f.baseBranch(ctx, repo, number)
+	if err != nil {
+		return nil, fmt.Errorf("the rules of the base branch could not be read: %w", err)
 	}
 
+	rules, err := f.branchRules(ctx, repo, base)
+	if err != nil {
+		return nil, fmt.Errorf("the rules of base branch %s could not be read: %w", base, err)
+	}
+
+	return methodsAllowedBy(rules), nil
+}
+
+// baseBranch returns the name of the branch that a pull request is to be merged into.
+func (f *Forge) baseBranch(ctx context.Context, repo, number string) (string, error) {
 	out, err := f.gh.Run(ctx, "pr", "view", number, "--repo", repo, "--json", "baseRefName")
 	if err != nil {
-		return nil, unreadable("", err)
+		return "", err
 	}
 
 	var pr struct {
@@ -194,36 +202,42 @@ func (f *Forge) ruledMethods(ctx context.Context, repo, number string) (map[stri
 	}
 
 	if err := json.Unmarshal(out, &pr); err != nil {
-		return nil, unreadable("", fmt.Errorf("%w: %w", ErrBadResponse, err))
+		return "", fmt.Errorf("%w: %w", ErrBadResponse, err)
 	}
 
 	if pr.Base == "" {
-		return nil, unreadable("", fmt.Errorf("%w: no base branch", ErrBadResponse))
+		return "", fmt.Errorf("%w: no base branch", ErrBadResponse)
 	}
 
-	out, err = f.gh.Run(ctx, "api", "--paginate", "--slurp", "repos/"+repo+"/rules/branches/"+url.PathEscape(pr.Base))
+	return pr.Base, nil
+}
+
+// branchRule is a rule on a branch as GitHub returns it.
+type branchRule struct {
+	Type       string `json:"type"`
+	Parameters struct {
+		Methods []string `json:"allowed_merge_methods"`
+	} `json:"parameters"`
+}
+
+// branchRules returns the rules on the branch base. Every page of them is read.
+func (f *Forge) branchRules(ctx context.Context, repo, base string) ([]branchRule, error) {
+	out, err := f.gh.Run(ctx, "api", "--paginate", "--slurp", "repos/"+repo+"/rules/branches/"+url.PathEscape(base))
 	if err != nil {
-		return nil, unreadable(pr.Base, err)
+		return nil, err
 	}
 
-	type rule struct {
-		Type       string `json:"type"`
-		Parameters struct {
-			Methods []string `json:"allowed_merge_methods"`
-		} `json:"parameters"`
-	}
-
-	var pages [][]rule
+	var pages [][]branchRule
 
 	if err := json.Unmarshal(out, &pages); err != nil {
-		return nil, unreadable(pr.Base, fmt.Errorf("%w: %w", ErrBadResponse, err))
+		return nil, fmt.Errorf("%w: %w", ErrBadResponse, err)
 	}
 
-	var rules []rule
-	for _, page := range pages {
-		rules = append(rules, page...)
-	}
+	return slices.Concat(pages...), nil
+}
 
+// methodsAllowedBy returns the merge methods that every one of rules allows, or nil when none restricts them.
+func methodsAllowedBy(rules []branchRule) map[string]bool {
 	var methods map[string]bool
 
 	restrict := func(allowed map[string]bool) {
@@ -254,7 +268,7 @@ func (f *Forge) ruledMethods(ctx context.Context, repo, number string) (map[stri
 		}
 	}
 
-	return methods, nil
+	return methods
 }
 
 // DeleteBranch deletes the branch of a merged pull request on GitHub, never a local one. A branch that is gone already,

@@ -27,10 +27,7 @@ func attentionText(item *core.Attention, s *core.State, hints core.Hints) string
 	case core.AttentionPermission:
 		what, action = ref+" needs permission"+detail(item.Text)+within(item.Why), attach
 	case core.AttentionQuestion:
-		what, action = ref+" asks"+detail(item.Text), answerCommand(item.Issue, s)+", or "+attach
-		if w := s.Workers[item.Issue]; w.Answer.Undelivered() {
-			action = attach + " and paste your answer, or " + hints.Remove(item.Worker) + " to give the worker up. Your answer: " + w.Answer.Text
-		}
+		what, action = questionText(item, s, hints)
 	case core.AttentionDialog:
 		what, action = ref+" waits in a dialog"+detail(item.Text), attach
 	case core.AttentionStillBlocked:
@@ -64,18 +61,38 @@ func attentionText(item *core.Attention, s *core.State, hints core.Hints) string
 	case core.AttentionFixUndelivered:
 		what, action = fixText(item, s, hints)
 	case core.AttentionGaveUp:
-		w := s.Workers[item.Issue]
-		what = ref + ": muster gave up on its pull request " + item.Text + " (" + gaveUpText(&w) + ")"
-
-		action = "it is yours now, the worker is kept: " + attach
-		if w.Fix.GaveUp == core.GaveUpEnded {
-			action = "it is yours now, its worktree is kept: " + worktreeAt(&w, hints)
-		}
+		what, action = gaveUpItemText(item, s, hints)
 	default:
 		what, action = ref+" needs you ("+string(item.Kind)+")", hints.Sessions()
 	}
 
 	return cleanText(what + " — " + action)
+}
+
+// questionText returns what attentionText says about item, of the kind core.AttentionQuestion, where s is the state it
+// is open in, naming the commands of hints.
+func questionText(item *core.Attention, s *core.State, hints core.Hints) (what, action string) {
+	what = issueRef(item.Issue) + " asks" + detail(item.Text)
+	attach := hints.Attach(item.Worker)
+
+	if w := s.Workers[item.Issue]; w.Answer.Undelivered() {
+		return what, attach + " and paste your answer, or " + hints.Remove(item.Worker) + " to give the worker up. Your answer: " + w.Answer.Text
+	}
+
+	return what, answerCommand(item.Issue, s) + ", or " + attach
+}
+
+// gaveUpItemText returns what attentionText says about item, of the kind core.AttentionGaveUp, where s is the state it
+// is open in, naming the commands of hints.
+func gaveUpItemText(item *core.Attention, s *core.State, hints core.Hints) (what, action string) {
+	w := s.Workers[item.Issue]
+	what = issueRef(item.Issue) + ": muster gave up on its pull request " + item.Text + " (" + gaveUpText(&w) + ")"
+
+	if w.Fix.GaveUp == core.GaveUpEnded {
+		return what, "it is yours now, its worktree is kept: " + worktreeAt(&w, hints)
+	}
+
+	return what, "it is yours now, the worker is kept: " + hints.Attach(item.Worker)
 }
 
 // fixText returns what attentionText says about item, of the kind core.AttentionFixUndelivered, where s is the state it

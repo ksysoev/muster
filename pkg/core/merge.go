@@ -95,8 +95,7 @@ type BranchDeleteFailed struct {
 func (w *Worker) gated(o *GateObserved, noMerge bool, now time.Time) Worker {
 	next := *w
 	next.Gate = Gate(o, now)
-	m := &next.Merge
-	m.Wanted = false
+	next.Merge.Wanted = false
 	next.Fix.Wanted, next.Fix.GiveUp = false, false
 
 	if reason := w.notOwn(o); reason != "" {
@@ -116,13 +115,26 @@ func (w *Worker) gated(o *GateObserved, noMerge bool, now time.Time) Worker {
 	default:
 	}
 
+	next.Merge.observe(o.Queued, now)
+
+	if !noMerge {
+		next.wantMerge(&w.Gate, o.Queued, now)
+		next.wantFix(&w.Gate, o.Queued, now)
+	}
+
+	return next
+}
+
+// observe takes the state of m further after its pull request was seen at the time now, where queued tells whether it
+// is in GitHub's merge queue.
+func (m *Merge) observe(queued bool, now time.Time) {
 	switch {
 	case m.State == "" || m.State == MergeDone:
-	case m.State == MergeAsking && !o.Queued && now.Sub(m.AskedAt) >= askLimit:
+	case m.State == MergeAsking && !queued && now.Sub(m.AskedAt) >= askLimit:
 		// The process that asked died, and GitHub did not take the request. Its gh may still be at it for a while.
 		*m = Merge{}
-	case m.State == MergeAsking && !o.Queued:
-	case o.Queued:
+	case m.State == MergeAsking && !queued:
+	case queued:
 		// Also a request that seemed to fail, or whose outcome nobody saw.
 		m.State, m.Reason, m.UnqueuedAt = MergeQueued, "", time.Time{}
 	case m.State != MergeQueued:
@@ -131,22 +143,23 @@ func (w *Worker) gated(o *GateObserved, noMerge bool, now time.Time) Worker {
 	case now.Sub(m.UnqueuedAt) >= queueGrace:
 		m.State, m.UnqueuedAt = MergeDropped, time.Time{}
 	}
+}
+
+// wantMerge sets Merge.Wanted of w, whose pull request was just judged at the time now, when it passed and GitHub was
+// not asked to merge it yet. A request that failed is made again when the verdict is not the one before, or after
+// mergeRetry.
+func (w *Worker) wantMerge(before *Verdict, queued bool, now time.Time) {
+	m := &w.Merge
 
 	switch {
-	case noMerge || o.Queued || next.Gate.Kind != VerdictPass:
+	case queued || w.Gate.Kind != VerdictPass:
 	case m.State == MergeQueued || m.State == MergeDropped:
 	case m.State == MergeAsking:
-	case m.State == MergeFailed && (w.Gate.Kind == "" || next.Gate.same(&w.Gate)) && now.Sub(m.AskedAt) < mergeRetry:
+	case m.State == MergeFailed && (before.Kind == "" || w.Gate.same(before)) && now.Sub(m.AskedAt) < mergeRetry:
 		// A verdict that is the same, also the first one of a run that was resumed, waits.
 	default:
 		m.Wanted = true
 	}
-
-	if !noMerge {
-		next.wantFix(&w.Gate, o.Queued, now)
-	}
-
-	return next
 }
 
 // passesAlone reports whether the pull request of w, which muster merges, may pass or be merged without the user doing

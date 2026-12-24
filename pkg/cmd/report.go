@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/engine"
 )
 
 // reporter tells the user what happens in a run, one line per event, and notifies them of what needs them.
@@ -70,33 +71,7 @@ func (r *reporter) event(e core.Event, s *core.State) { //nolint:gocritic // hug
 	case core.EventIdleStarted:
 		r.line("queue empty, watching for new issues (%d min left)", minutesLeft(s.Idle, e.Time))
 	case core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerStartFailed, core.EventWorkerObserved, core.EventWorkerFinished:
-		var p struct {
-			Kind   core.StartFailure `json:"kind"`
-			Reason string            `json:"reason"`
-			Issue  int               `json:"issue"`
-		}
-
-		if err := json.Unmarshal(e.Payload, &p); err != nil {
-			slog.Warn("Event not shown", slog.String("type", string(e.Type)), slog.Any("error", err))
-
-			return
-		}
-
-		// The state has no worker any more then.
-		if p.Kind == core.StartFailedNoSession {
-			r.line("#%d not started by the earlier run: %s", p.Issue, p.Reason)
-
-			return
-		}
-
-		w := s.Workers[p.Issue]
-
-		// An event that only tells how far the worker is does not move the time it was seen so.
-		if e.Type == core.EventWorkerObserved && w.Since != e.Time {
-			return
-		}
-
-		r.worker(&w)
+		r.workerEvent(&e, s)
 	case core.EventPullRequestObserved, core.EventNotesKept, core.EventWorkerRemoved, core.EventWorkerRemoveFailed:
 		if err := r.cleanup(&e, s); err != nil {
 			slog.Warn("Event not shown", slog.String("type", string(e.Type)), slog.Any("error", err))
@@ -123,6 +98,37 @@ func (r *reporter) event(e core.Event, s *core.State) { //nolint:gocritic // hug
 		r.provider(&e, s)
 	default:
 	}
+}
+
+// workerEvent prints the step in the life of a worker that e records, where s is the state after e.
+func (r *reporter) workerEvent(e *core.Event, s *core.State) {
+	var p struct {
+		Kind   core.StartFailure `json:"kind"`
+		Reason string            `json:"reason"`
+		Issue  int               `json:"issue"`
+	}
+
+	if err := json.Unmarshal(e.Payload, &p); err != nil {
+		slog.Warn("Event not shown", slog.String("type", string(e.Type)), slog.Any("error", err))
+
+		return
+	}
+
+	// The state has no worker any more then.
+	if p.Kind == core.StartFailedNoSession {
+		r.line("#%d not started by the earlier run: %s", p.Issue, p.Reason)
+
+		return
+	}
+
+	w := s.Workers[p.Issue]
+
+	// An event that only tells how far the worker is does not move the time it was seen so.
+	if e.Type == core.EventWorkerObserved && w.Since != e.Time {
+		return
+	}
+
+	r.worker(&w)
 }
 
 // provider prints that a call of a provider began to fail, or works again, where s is the state after e. A failure in
@@ -418,21 +424,7 @@ func gateText(w *core.Worker) string {
 
 	switch w.Gate.Kind {
 	case core.VerdictPending:
-		switch {
-		case queued:
-			return ""
-		case w.Gate.Wait == core.WaitChecks:
-			return "waits for its checks" + detail(names)
-		case w.Gate.Wait == core.WaitApproval:
-			return "waits for a person to approve its checks" + detail(names)
-		case w.Gate.Wait == core.WaitReview:
-			return "waits for a review"
-		case w.Gate.Wait == core.WaitBlocked:
-			return "is blocked by a rule of the repository"
-		default:
-			// GitHub knows in a moment.
-			return ""
-		}
+		return pendingText(w.Gate.Wait, names, queued)
 	case core.VerdictRed:
 		return "failed its checks" + detail(names) + left
 	case core.VerdictConflict:
@@ -456,6 +448,26 @@ func gateText(w *core.Worker) string {
 			return "passed, GitHub merges it by itself"
 		}
 
+		return ""
+	}
+}
+
+// pendingText says what a pull request waits for, or is empty when that is not worth a line: names are its checks and
+// queued tells whether GitHub was asked to merge it.
+func pendingText(wait core.Wait, names string, queued bool) string {
+	switch {
+	case queued:
+		return ""
+	case wait == core.WaitChecks:
+		return "waits for its checks" + detail(names)
+	case wait == core.WaitApproval:
+		return "waits for a person to approve its checks" + detail(names)
+	case wait == core.WaitReview:
+		return "waits for a review"
+	case wait == core.WaitBlocked:
+		return "is blocked by a rule of the repository"
+	default:
+		// GitHub knows in a moment.
 		return ""
 	}
 }
@@ -717,6 +729,19 @@ func (r *reporter) tick() {
 	}
 
 	r.table()
+}
+
+// follow runs eng with cfg and prints the progress of the run every cfg.UpdateEvery minutes and the final report at its
+// end. It returns the error of the run.
+func (r *reporter) follow(ctx context.Context, cfg *runConfig, eng *engine.Engine) error {
+	stopTimer := r.every(ctx, time.Duration(cfg.UpdateEvery)*time.Minute)
+
+	err := eng.Run(ctx, cfg.core())
+
+	stopTimer()
+	r.final()
+
+	return err
 }
 
 // every calls tick every d until ctx is canceled or the returned function is called, which waits for the last call.

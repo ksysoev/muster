@@ -96,41 +96,52 @@ func (r *Runtime) observe(w *core.Worker, agents []agent) (core.WorkerObserved, 
 
 	switch row.State {
 	case stateStopped:
-		// A worker is stopped to send it an answer. When that went wrong, it still has its question and goes on
-		// once the user attaches to it. An end is final, so a question that cannot be read right now is not taken for one.
-		if w.Answer.Undelivered() || w.NotSent != "" {
-			last, err := r.lastMessage(row.SessionID)
-			if err != nil {
-				return o, err
-			}
-
-			if last.isQuestion() {
-				return ask(&o, core.BlockedOnQuestion, &last, last.question()), nil
-			}
-		}
-
-		// Likewise a worker that muster may have stopped for a fix that did not reach it waits for the user to paste it.
-		// One that muster did not stop was stopped by the user.
-		if w.Fix.Failure != "" && !w.Fix.NotSent {
-			o.State = core.WorkerIdle
-
-			return o, nil
-		}
-
-		o.State, o.EndState = core.WorkerEnded, core.EndStopped
-
-		return o, nil
+		return r.observeStopped(&o, w, row)
 	case stateFailed:
 		o.State, o.EndState = core.WorkerEnded, core.EndFailed
 
 		return o, nil
 	case stateBlocked, stateDone:
+		return r.observeWaiting(&o, w, row)
 	default:
 		o.State = core.WorkerWorking
 
 		return o, nil
 	}
+}
 
+// observeStopped returns the state of w, whose session was stopped, by the user or by muster to send it something. o
+// names the worker and row is its row in the list of agents.
+func (r *Runtime) observeStopped(o *core.WorkerObserved, w *core.Worker, row *agent) (core.WorkerObserved, error) {
+	// A worker is stopped to send it an answer. When that went wrong, it still has its question and goes on
+	// once the user attaches to it. An end is final, so a question that cannot be read right now is not taken for one.
+	if w.Answer.Undelivered() || w.NotSent != "" {
+		last, err := r.lastMessage(row.SessionID)
+		if err != nil {
+			return *o, err
+		}
+
+		if last.isQuestion() {
+			return ask(o, core.BlockedOnQuestion, &last, last.question()), nil
+		}
+	}
+
+	// Likewise a worker that muster may have stopped for a fix that did not reach it waits for the user to paste it.
+	// One that muster did not stop was stopped by the user.
+	if w.Fix.Failure != "" && !w.Fix.NotSent {
+		o.State = core.WorkerIdle
+
+		return *o, nil
+	}
+
+	o.State, o.EndState = core.WorkerEnded, core.EndStopped
+
+	return *o, nil
+}
+
+// observeWaiting returns the state of w, whose session is blocked or done, so that it waits for something or ended. o
+// names the worker and row is its row in the list of agents.
+func (r *Runtime) observeWaiting(o *core.WorkerObserved, w *core.Worker, row *agent) (core.WorkerObserved, error) {
 	last, err := r.lastMessage(row.SessionID)
 
 	switch {
@@ -141,31 +152,31 @@ func (r *Runtime) observe(w *core.Worker, agents []agent) (core.WorkerObserved, 
 		}
 
 		if !slices.Contains(permissionPrompts, row.WaitingFor) {
-			return ask(&o, core.BlockedOnDialog, &last, r.prompt(w.ID, &last)), nil
+			return ask(o, core.BlockedOnDialog, &last, r.prompt(w.ID, &last)), nil
 		}
 
 		o.Why = r.why(w)
 
-		return ask(&o, core.BlockedOnPermission, &last, r.prompt(w.ID, &last)), nil
+		return ask(o, core.BlockedOnPermission, &last, r.prompt(w.ID, &last)), nil
 	case err != nil:
-		return o, err
+		return *o, err
 	case w.Fix.Failure != "" && last.Time.Before(w.Fix.StartedAt) && (row.PID != 0 || !w.Fix.NotSent):
 		// The fix did not reach the worker, and what it said last is from before: it waits for the user to paste it.
 		// Without its process and with nothing sent, the user stopped it.
 		o.State = core.WorkerIdle
 
-		return o, nil
+		return *o, nil
 	case last.isQuestion():
-		return ask(&o, core.BlockedOnQuestion, &last, last.question()), nil
+		return ask(o, core.BlockedOnQuestion, &last, last.question()), nil
 	case row.State == stateDone && row.PID == 0 && (w.Fix.Failure == "" || w.Fix.NotSent):
 		// An idle session that is stopped stays done and only loses its process.
 		o.State, o.EndState = core.WorkerEnded, core.EndStopped
 
-		return o, nil
+		return *o, nil
 	default:
 		o.State = core.WorkerIdle
 
-		return o, nil
+		return *o, nil
 	}
 }
 
