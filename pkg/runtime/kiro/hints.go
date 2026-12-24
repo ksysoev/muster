@@ -23,26 +23,27 @@ func NewHints(dir, gitDir string) Hints {
 }
 
 // Attach returns kiro-cli chat --resume-id with the id of the worker, run in its worktree, since the tools of a resumed
-// session work in the current directory. It is the command alone when the worker's job is not found.
+// session work in the current directory. It is the command alone when the worker's job is not found. What it names is
+// quoted for a POSIX shell.
 func (h Hints) Attach(id string) string {
-	resume := kiroCLI + " chat --resume-id " + id
+	resume := kiroCLI + " chat --resume-id " + shellWord(id)
 
-	if j, ok := h.job(id); ok && j.WorktreePath != "" {
-		return "cd " + h.rel(j.WorktreePath) + " && " + resume
+	if name, ok := h.worktreeName(id); ok {
+		return "cd " + shellWord(h.Worktree(name)) + " && " + resume
 	}
 
 	return resume
 }
 
-// Remove returns the commands that remove what muster removes of the worker: its worktree and its job directory. When
-// the worker's job is not found, it names the directory that holds every job.
+// Remove returns the commands that remove what muster removes of the worker: its worktree and its job directory, quoted
+// for a POSIX shell. When the worker's job is not found, it names the directory that holds every job.
 func (h Hints) Remove(id string) string {
-	j, ok := h.job(id)
+	name, ok := h.worktreeName(id)
 	if !ok {
-		return "git worktree remove " + worktreesDir + "/<name> && rm -r " + h.Jobs() + "/<name>"
+		return "git worktree remove " + worktreesDir + "/<name> && rm -r " + shellWord(h.Jobs()) + "/<name>"
 	}
 
-	return "git worktree remove " + h.rel(j.WorktreePath) + " && rm -r " + h.rel(filepath.Join(jobsRoot(h.gitDir), j.Worktree))
+	return "git worktree remove " + shellWord(h.Worktree(name)) + " && rm -r " + shellWord(h.Jobs()+"/"+name)
 }
 
 // Sessions returns kiro-cli chat --list-sessions, which lists the sessions.
@@ -66,15 +67,21 @@ func (Hints) Worktree(name string) string {
 	return worktreesDir + "/" + name
 }
 
-// job returns the job of the worker with the session id, false when it is not found.
-func (h Hints) job(id string) (job, bool) {
+// worktreeName returns the name of the worktree of the worker with the session id, false when its job is not found. It
+// is the name of the job directory: the worker can write job.json, so the worktree that it names is not trusted.
+func (h Hints) worktreeName(id string) (string, bool) {
 	if h.gitDir == "" {
-		return job{}, false
+		return "", false
 	}
 
-	_, j, found, err := locateJob(jobsRoot(h.gitDir), id, "")
+	dir, _, found, err := locateJob(jobsRoot(h.gitDir), id, "")
+	if err != nil || !found {
+		return "", false
+	}
 
-	return j, found && err == nil
+	name := filepath.Base(dir)
+
+	return name, validName(name)
 }
 
 // rel returns path relative to the main checkout when it is in it, else path itself, with "/".
