@@ -200,10 +200,28 @@ pkg/forge/github/   Forge on top of gh
 pkg/runtime/claude/ Runtime for Claude Code background sessions
 pkg/runtime/kiro/   Runtime for Kiro CLI non-interactive chats, detached, with a job directory each
 pkg/runtime/workfiles/ the files a worker leaves, shared by the runtimes: result.md, the log's step, keeping notes
+pkg/proc/           runs one external program and waits for it, shared by the adapters
 pkg/api/            (planned, phase 2) HTTP handlers, OpenAPI spec and client
 pkg/plugin/         (planned, phase 3) plugin host and Go SDK
 docs/               this document
 ```
+
+### Import rules
+
+The lint fails on an import that breaks one of these rules. Each is a `depguard` list in [.golangci.yml](../.golangci.yml), named in parentheses; change both together. "Imports only" is about the packages of this module, unless a rule says otherwise.
+
+- `pkg/core` imports no other package of this module and no third-party module (`core`).
+- `pkg/observe` imports only `pkg/core` (`observe`).
+- `pkg/engine` imports only `pkg/core` and `pkg/observe` (`engine`).
+- The adapters (`pkg/tracker/github`, `pkg/forge/github`, `pkg/runtime/claude`, `pkg/runtime/kiro` and `pkg/store`) import only `pkg/core` and the helpers, never each other (`adapters`).
+- The helpers (`pkg/proc` and `pkg/runtime/workfiles`) import only `pkg/core`, not each other (`helpers`).
+- `cmd/muster` imports only `pkg/cmd` (`main`).
+- Only `pkg/cmd` imports adapters, and wires them (`wiring`).
+- Only test files import `pkg/core/mocks`, `pkg/core/replaytest` and testify (`test-only`).
+
+The rules are for production code. Test files are exempt, and so is `pkg/core/replaytest`, a test helper that uses `pkg/store`. An import that also closes a cycle, such as `pkg/store` from `pkg/core`, fails the lint as a type-checking error, before `depguard` runs.
+
+The lists deny imports per file pattern, so **a new package is unguarded until a rule names it**. Only `wiring` and `test-only` cover every package, and they too deny only the adapters and mocks packages they name. A pull request that adds a package adds it to the rules and to this list.
 
 ## Phases
 
