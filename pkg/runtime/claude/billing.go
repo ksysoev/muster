@@ -39,7 +39,8 @@ func billing(auth Auth, authErr error, keys []string, now time.Time) (core.Billi
 	case authErr != nil:
 		b.Warnings = append(b.Warnings, fmt.Sprintf("cannot check the Claude Code login: %v", authErr))
 	case !auth.LoggedIn && len(keys) == 0:
-		return core.Billing{}, errors.New("Claude Code is not logged in: run `claude auth login`") //nolint:staticcheck // ST1005: Claude Code is a name
+		//nolint:staticcheck // ST1005: Claude Code is a name
+		return core.Billing{}, errors.New("Claude Code is not logged in: run `claude auth login`")
 	case !auth.LoggedIn || auth.LoginExpiresAt.IsZero():
 	case !auth.LoginExpiresAt.After(now) && len(keys) == 0:
 		return core.Billing{}, fmt.Errorf("the Claude Code login expired at %s: run `claude auth login`", formatTime(auth.LoginExpiresAt))

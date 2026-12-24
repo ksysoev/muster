@@ -54,8 +54,10 @@ func kiroWorld(t *testing.T, w *world) string {
 	require.NoError(t, err)
 
 	gitWrapper := "#!/bin/sh\nif [ \"$1\" = fetch ]; then exit 0; fi\nexec '" + realGit + "' \"$@\"\n"
-	require.NoError(t, os.WriteFile(filepath.Join(w.bin, "git"), []byte(gitWrapper), 0o700))          //nolint:gosec // G306: the fake git must be executable
-	require.NoError(t, os.WriteFile(filepath.Join(w.bin, "kiro-cli"), []byte(fakeKiroScript), 0o700)) //nolint:gosec // G306: the fake kiro-cli must be executable
+	//nolint:gosec // G306: the fake git must be executable
+	require.NoError(t, os.WriteFile(filepath.Join(w.bin, "git"), []byte(gitWrapper), 0o700))
+	//nolint:gosec // G306: the fake kiro-cli must be executable
+	require.NoError(t, os.WriteFile(filepath.Join(w.bin, "kiro-cli"), []byte(fakeKiroScript), 0o700))
 
 	// A kiro-cli that is installed is not found: only the fake one.
 	var path []string
@@ -299,7 +301,8 @@ func TestRun_KiroMergedAndPruned(t *testing.T) {
 		defer func() { _ = os.WriteFile(filepath.Join(w.bin, "release-7"), nil, 0o600) }()
 
 		git := func(args ...string) (string, error) {
-			out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", worktree}, args...)...).Output() //nolint:gosec // G204: the test's own git commands
+			//nolint:gosec // G204: the test's own git commands
+			out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", worktree}, args...)...).Output()
 
 			return strings.TrimSpace(string(out)), err
 		}
@@ -347,7 +350,8 @@ func TestRun_KiroMergedAndPruned(t *testing.T) {
 
 	assert.NoDirExists(t, worktree)
 	assert.NoDirExists(t, jobDir)
-	branches, err := exec.CommandContext(t.Context(), "git", "-C", w.repo, "branch", "--list", "feat/40").Output() //nolint:gosec // G204: the test's own git command
+	//nolint:gosec // G204: the test's own git command
+	branches, err := exec.CommandContext(t.Context(), "git", "-C", w.repo, "branch", "--list", "feat/40").Output()
 	require.NoError(t, err)
 	assert.Empty(t, string(branches), "the branch is deleted")
 
@@ -435,10 +439,12 @@ func TestRun_KiroTrustToolsOnResume(t *testing.T) {
 			wantOut: "agent: kiro\nkiro_trust_tools: (all)\n",
 		},
 		{
-			name: "a flag replaces it", startArgs: []string{"--kiro-trust-tools", "fs_read"}, resumeArgs: []string{"--kiro-trust-tools", "fs_read,fs_write"},
-			wantFlags: []string{"--trust-tools=fs_read", "--trust-tools=fs_read,fs_write"}, wantRecorded: []string{`["fs_read"]`, `["fs_read","fs_write"]`},
-			wantChange: "kiro_trust_tools changes from fs_read to fs_read,fs_write.\n",
-			wantOut:    "agent: kiro\nkiro_trust_tools: fs_read,fs_write\n",
+			name: "a flag replaces it", startArgs: []string{"--kiro-trust-tools", "fs_read"},
+			resumeArgs:   []string{"--kiro-trust-tools", "fs_read,fs_write"},
+			wantFlags:    []string{"--trust-tools=fs_read", "--trust-tools=fs_read,fs_write"},
+			wantRecorded: []string{`["fs_read"]`, `["fs_read","fs_write"]`},
+			wantChange:   "kiro_trust_tools changes from fs_read to fs_read,fs_write.\n",
+			wantOut:      "agent: kiro\nkiro_trust_tools: fs_read,fs_write\n",
 		},
 		{
 			name: "the environment replaces it", startArgs: []string{"--kiro-trust-tools", "fs_read"}, resumeEnv: new(string),
@@ -465,13 +471,15 @@ func TestRun_KiroTrustToolsOnResume(t *testing.T) {
 			wantOut:    "agent: kiro\nkiro_trust_tools: (all)\n",
 		},
 		{
-			name: "all on a run that trusts all says nothing", startArgs: []string{"--kiro-trust-tools", "all"}, resumeArgs: []string{"--kiro-trust-tools", "all"},
-			wantFlags: []string{"--trust-all-tools", "--trust-all-tools"}, wantRecorded: []string{"", ""},
+			name: "all on a run that trusts all says nothing", startArgs: []string{"--kiro-trust-tools", "all"},
+			resumeArgs: []string{"--kiro-trust-tools", "all"},
+			wantFlags:  []string{"--trust-all-tools", "--trust-all-tools"}, wantRecorded: []string{"", ""},
 			wantOut: "agent: kiro\nkiro_trust_tools: (all)\n",
 		},
 		{
-			name: "the same value says nothing", startArgs: []string{"--kiro-trust-tools", "fs_read"}, resumeArgs: []string{"--kiro-trust-tools", "fs_read"},
-			wantFlags: []string{"--trust-tools=fs_read", "--trust-tools=fs_read"}, wantRecorded: []string{`["fs_read"]`, `["fs_read"]`},
+			name: "the same value says nothing", startArgs: []string{"--kiro-trust-tools", "fs_read"},
+			resumeArgs: []string{"--kiro-trust-tools", "fs_read"},
+			wantFlags:  []string{"--trust-tools=fs_read", "--trust-tools=fs_read"}, wantRecorded: []string{`["fs_read"]`, `["fs_read"]`},
 			wantOut: "agent: kiro\nkiro_trust_tools: fs_read\n",
 		},
 	}
@@ -523,7 +531,8 @@ func TestRun_KiroTrustToolsOnResume(t *testing.T) {
 			// The agent line, the configuration and then, once the checks passed and right before the run goes on, the change.
 			assert.Contains(t, second.messages(), "The run goes on with agent kiro, which it was started with.\nrepo: o/repo\n")
 			assert.Contains(t, second.messages(), tt.wantOut)
-			assert.Regexp(t, `(?s)\nagent: kiro\nkiro_trust_tools: [^\n]*\n(?:[a-z_]+: [^\n]*\n)*`+regexp.QuoteMeta(tt.wantChange)+`Resuming the run started at `,
+			assert.Regexp(t,
+				`(?s)\nagent: kiro\nkiro_trust_tools: [^\n]*\n(?:[a-z_]+: [^\n]*\n)*`+regexp.QuoteMeta(tt.wantChange)+`Resuming the run started at `,
 				second.messages())
 
 			if tt.wantChange == "" {

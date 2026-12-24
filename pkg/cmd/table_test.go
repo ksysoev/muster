@@ -231,7 +231,10 @@ func TestMergeText(t *testing.T) {
 			w: core.Worker{Phase: core.PhaseWorking, Fix: core.Fix{StartedAt: mixNow, Attempt: 1, Kind: core.VerdictBehind}},
 		},
 		{name: "passes", want: "merging", w: core.Worker{Gate: core.Verdict{Kind: core.VerdictPass}}},
-		{name: "passes, not merged", want: "passed, left to you", w: core.Worker{Gate: core.Verdict{Kind: core.VerdictPass}}, cfg: &core.RunConfig{NoMerge: true}},
+		{
+			name: "passes, not merged", want: "passed, left to you", w: core.Worker{Gate: core.Verdict{Kind: core.VerdictPass}},
+			cfg: &core.RunConfig{NoMerge: true},
+		},
 		{name: "not looked at", want: "waiting", w: core.Worker{}},
 		{name: "not looked at, not merged", want: "left to you", w: core.Worker{}, cfg: &core.RunConfig{NoMerge: true}},
 	}
@@ -378,7 +381,8 @@ func TestReporter_Every(t *testing.T) {
 
 	stop := r.every(t.Context(), time.Millisecond)
 
-	require.Eventually(t, func() bool { return strings.Contains(out.String(), "| 13 | Document the design |") }, 10*time.Second, time.Millisecond)
+	require.Eventually(t,
+		func() bool { return strings.Contains(out.String(), "| 13 | Document the design |") }, 10*time.Second, time.Millisecond)
 
 	stop()
 

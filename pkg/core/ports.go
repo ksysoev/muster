@@ -58,7 +58,8 @@ type Runtime interface {
 	ReadResults(ctx context.Context, workers []Worker) ([]WorkerFinished, error)
 	// KeepNotes copies the notes of a finished worker to a place that outlives the worker and reports what became of
 	// them. It returns an error when the notes are not safe there, also because the worker still works and may write
-	// more; the worker must not be removed then. Canceling ctx ends the wait for the worker. It is safe to repeat, also once the worker is gone, and never deletes notes of an earlier worker for the same issue.
+	// more; the worker must not be removed then. Canceling ctx ends the wait for the worker. It is safe to repeat, also
+	// once the worker is gone, and never deletes notes of an earlier worker for the same issue.
 	KeepNotes(ctx context.Context, cmd KeepNotes) (NotesKept, error)
 	// RemoveWorker removes the session and the worktree of a finished worker. It returns nil when both are gone, also
 	// when they were before, and an error when either is left. It never discards work that exists only in the worktree.

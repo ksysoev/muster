@@ -36,7 +36,9 @@ func TestBilling(t *testing.T) {
 		},
 		{
 			name: "login expires soon", auth: Auth{LoggedIn: true, LoginExpiresAt: now.Add(48 * time.Hour)},
-			want: []string{"the Claude Code login expires at 2026-12-19T10:00:00Z, run `claude auth login` to renew it: workers that use it stop then"},
+			want: []string{
+				"the Claude Code login expires at 2026-12-19T10:00:00Z, run `claude auth login` to renew it: workers that use it stop then",
+			},
 		},
 		{
 			name: "login expired", auth: Auth{LoggedIn: true, LoginExpiresAt: now},
@@ -56,7 +58,9 @@ func TestBilling(t *testing.T) {
 		{
 			name: "login time in another zone",
 			auth: Auth{LoggedIn: true, LoginExpiresAt: now.Add(time.Hour).In(time.FixedZone("x", 3600))},
-			want: []string{"the Claude Code login expires at 2026-12-17T11:00:00Z, run `claude auth login` to renew it: workers that use it stop then"},
+			want: []string{
+				"the Claude Code login expires at 2026-12-17T11:00:00Z, run `claude auth login` to renew it: workers that use it stop then",
+			},
 		},
 		{name: "expiry not known", auth: Auth{LoggedIn: true}},
 		{name: "logged out", wantErr: "Claude Code is not logged in: run `claude auth login`"},

@@ -189,7 +189,8 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 	f.String(flagName(keyMilestone), "", "only work on issues of this milestone, title or number (default: no milestone filter)")
 	f.Var(newIntText(defaultParallel), flagName(keyParallel),
 		fmt.Sprintf("number of workers running at once (%d to %d)", minParallel, maxParallel))
-	f.Var(newIntText(0), flagName(keyRounds), "review rounds per issue, a positive integer (default: the worker chooses by the size of the change)")
+	f.Var(newIntText(0), flagName(keyRounds),
+		"review rounds per issue, a positive integer (default: the worker chooses by the size of the change)")
 	f.Var(newIntText(defaultUpdateEvery), flagName(keyUpdateEvery),
 		fmt.Sprintf("minutes between progress updates (%d to %d)", minUpdateEvery, maxUpdateEvery))
 	f.Var(newIntText(defaultIdleExit), flagName(keyIdleExit),
@@ -199,7 +200,8 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 	f.String(flagName(keyAgent), defaultAgent,
 		fmt.Sprintf("program that runs the workers (%s); a resumed run keeps the one it was started with", strings.Join(agentNames, ", ")))
 	f.String(flagName(keyKiroTrustTools), "",
-		"tools that kiro workers may use, separated by commas, empty for none (default: all tools), or all for every tool; a resumed run keeps its own unless one is given")
+		"tools that kiro workers may use, separated by commas, empty for none (default: all tools), or all for every tool; "+
+			"a resumed run keeps its own unless one is given")
 	f.Bool(flagName(keyNoMerge), false, "do not merge pull requests that pass (default: off, passing pull requests are merged)")
 	f.BoolVarP(&yes, "yes", "y", false, "start without asking when the workers would bill metered usage")
 
@@ -446,9 +448,9 @@ func (c *runConfig) core() core.RunConfig {
 	}
 
 	return core.RunConfig{
-		Rounds: c.Rounds, Repo: c.Repo, Milestone: c.Milestone, RepoID: c.RepoID, MilestoneNumber: c.MilestoneNumber, PermissionMode: c.PermissionMode,
-		Checkout: c.Checkout, Agent: c.Agent, KiroTrustTools: trust, Parallel: c.Parallel, UpdateEvery: c.UpdateEvery, IdleExit: c.IdleExit,
-		NoMerge: c.NoMerge,
+		Rounds: c.Rounds, Repo: c.Repo, Milestone: c.Milestone, RepoID: c.RepoID, MilestoneNumber: c.MilestoneNumber,
+		PermissionMode: c.PermissionMode, Checkout: c.Checkout, Agent: c.Agent, KiroTrustTools: trust,
+		Parallel: c.Parallel, UpdateEvery: c.UpdateEvery, IdleExit: c.IdleExit, NoMerge: c.NoMerge,
 	}
 }
 
@@ -825,6 +827,7 @@ func keepRecordedMilestone(ctx context.Context, w io.Writer, finder milestoneByN
 		return
 	}
 
-	_, _ = fmt.Fprintf(w, "Warning: the run follows milestone #%d, now titled %q. Another milestone, #%d, now has the title %q and is not used.\n",
+	_, _ = fmt.Fprintf(w,
+		"Warning: the run follows milestone #%d, now titled %q. Another milestone, #%d, now has the title %q and is not used.\n",
 		recorded, cleanText(title), titled, cleanText(cfg.Milestone))
 }

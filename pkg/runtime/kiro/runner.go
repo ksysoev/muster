@@ -140,7 +140,8 @@ func (r ExecRunner) Run(ctx context.Context, dir, name string, args []string) (O
 // Start starts kiro-cli in a session of its own, with no input, and returns its process id. See Runner. The process is
 // waited for in the background, so that it does not stay behind as a zombie that looks alive while muster runs.
 func (r ExecRunner) Start(dir string, args, env []string, stdout, stderr *os.File) (int, error) {
-	cmd := exec.Command(r.path(kiroCLI), args...) //nolint:gosec,noctx // G204: the arguments are muster's own, no shell is involved; the worker outlives muster, so no context may end it
+	//nolint:gosec,noctx // G204: the arguments are muster's own, no shell is involved; the worker outlives muster, so no context may end it
+	cmd := exec.Command(r.path(kiroCLI), args...)
 	cmd.Dir = dir
 	cmd.Env = env
 	cmd.Stdout = stdout

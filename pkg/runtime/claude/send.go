@@ -56,7 +56,9 @@ const answerIntro = "The user's answer to your question:\n\n"
 // Up to the resume nothing is sent, and the errors wrap core.ErrNotSent. Such an error also wraps ErrNotAsking when the
 // worker does anything but wait for this answer, and ErrOtherCheckout when it belongs to another checkout than the one
 // of r; nothing was done then. After any other error the session may be stopped; claude attach wakes it.
-func (r *Runtime) SendMessage(ctx context.Context, cmd core.SendMessage) error { //nolint:gocritic // hugeParam: the signature is core.Runtime's
+//
+//nolint:gocritic // hugeParam: the signature is core.Runtime's
+func (r *Runtime) SendMessage(ctx context.Context, cmd core.SendMessage) error {
 	row, err := r.asking(ctx, &cmd)
 	if err != nil {
 		return fmt.Errorf("%w: %w", core.ErrNotSent, err)

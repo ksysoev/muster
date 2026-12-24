@@ -194,7 +194,8 @@ func (e *Engine) lookAt(ctx context.Context, issue int) error {
 
 	// A session can be missing from the list for a moment, so that is not called an end.
 	if obs[0].Finished == nil && obs[0].Observed.EndState == core.EndGone {
-		return core.NewAnswerRefusedError(fmt.Sprintf("the answer was not sent, as the session of the worker of #%d is not listed right now, try again", issue))
+		return core.NewAnswerRefusedError(fmt.Sprintf(
+			"the answer was not sent, as the session of the worker of #%d is not listed right now, try again", issue))
 	}
 
 	if obs[0].Finished != nil || obs[0].Observed.State == core.WorkerEnded {
@@ -252,8 +253,8 @@ func (e *Engine) sendMessage(ctx context.Context, cmd *core.Command) error {
 // at and nothing is started. The Engine needs a Store and a Runtime only, and is used for this single call.
 //
 // It returns a *core.AnswerRefusedError when the worker does not wait for this answer, a *NotDeliveredError when the
-// answer was recorded but may not have reached the worker, a *NotSentError when it was not sent at all, and another error when the worker's state or the log cannot
-// be read.
+// answer was recorded but may not have reached the worker, a *NotSentError when it was not sent at all, and another
+// error when the worker's state or the log cannot be read.
 func (e *Engine) Answer(ctx context.Context, r core.AnswerRequest) error {
 	if err := e.replay(ctx); err != nil {
 		return err

@@ -140,7 +140,8 @@ func (r *finalReport) issues(w io.Writer) {
 			continue
 		}
 
-		_, _ = fmt.Fprintf(w, "| %s | %s | %s | - | - |\n", issueRef(item.Number), cell(item.Title, titleWidth), cell(leftReason(item), phaseWidth))
+		_, _ = fmt.Fprintf(w, "| %s | %s | %s | - | - |\n",
+			issueRef(item.Number), cell(item.Title, titleWidth), cell(leftReason(item), phaseWidth))
 		rows++
 	}
 

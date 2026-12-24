@@ -40,12 +40,12 @@ const removeTimeout = 2 * time.Minute
 // that cmd.MergedHead holds, the head of the worker's merged pull request, are merged and do not count as not pushed,
 // also when the branch is gone from the remote. A head that is empty, not a commit id or not in the repository is
 // ignored. It returns an error wrapping ErrStillRunning
-// when kiro-cli still runs, also one that resumes the session of the worker (see processes.kiro), and one wrapping ErrWorktreeLeft when git left something.
-// When it cannot tell whether a kiro-cli runs for the worker, as when the processes cannot be listed (see
-// kiroRunsSure), it removes nothing and returns an error. The processes are looked at the same way when the job
-// directory is gone but the worktree is left, as when the job directory was deleted by hand: a kiro-cli that runs in
-// the worktree stops the removal then too. A cmd.Worktree that is not the name of a worktree is refused with an error
-// wrapping ErrInvalidName before anything is touched.
+// when kiro-cli still runs, also one that resumes the session of the worker (see processes.kiro), and one wrapping
+// ErrWorktreeLeft when git left something. When it cannot tell whether a kiro-cli runs for the worker, as when the
+// processes cannot be listed (see kiroRunsSure), it removes nothing and returns an error. The processes are looked at
+// the same way when the job directory is gone but the worktree is left, as when the job directory was deleted by hand:
+// a kiro-cli that runs in the worktree stops the removal then too. A cmd.Worktree that is not the name of a worktree is
+// refused with an error wrapping ErrInvalidName before anything is touched.
 func (r *Runtime) RemoveWorker(ctx context.Context, cmd core.RemoveWorker) error {
 	if err := checkName(cmd.Worktree); err != nil {
 		return err
@@ -157,7 +157,8 @@ func (r *Runtime) removeWorktree(ctx context.Context, path, dir, mergedHead stri
 		return fmt.Errorf("failed to remove the worktree %s: %w", path, err)
 	}
 
-	// Every commit of the branch is on a remote or in the merged pull request, so deleting it loses nothing. A branch that is left is only clutter.
+	// Every commit of the branch is on a remote or in the merged pull request, so deleting it loses nothing. A branch that
+	// is left is only clutter.
 	if branch != "" {
 		if _, err := r.git(ctx, r.dir, "branch", "-D", branch); err != nil {
 			slog.Warn("Branch of a removed worker not deleted", slog.String("branch", branch), slog.Any("error", err))

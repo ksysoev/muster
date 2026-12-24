@@ -26,7 +26,10 @@ func TestRuntime_ObserveWorkers_Fixtures(t *testing.T) {
 			want: core.WorkerObserved{State: core.WorkerWorking, Step: "implementing"},
 		},
 		{name: "died", stream: "died", sleep: "0", want: core.WorkerObserved{State: core.WorkerEnded, EndState: core.EndFailed}},
-		{name: "done without a result", stream: "done", sleep: "0", want: core.WorkerObserved{State: core.WorkerEnded, EndState: core.EndStopped}},
+		{
+			name: "done without a result", stream: "done", sleep: "0",
+			want: core.WorkerObserved{State: core.WorkerEnded, EndState: core.EndStopped},
+		},
 		{
 			name: "permission denied", stream: "permission-denied", sleep: "0",
 			want: core.WorkerObserved{State: core.WorkerEnded, EndState: core.EndStopped},
@@ -73,7 +76,9 @@ func TestRuntime_ObserveWorkers_Gone(t *testing.T) {
 	obs, err := tr.r.ObserveWorkers(t.Context(), []core.Worker{worker("sess_x", time.Now())})
 
 	require.NoError(t, err)
-	assert.Equal(t, []core.Observation{{Observed: core.WorkerObserved{Issue: 7, ID: "sess_x", State: core.WorkerEnded, EndState: core.EndGone}}}, obs)
+	assert.Equal(t, []core.Observation{
+		{Observed: core.WorkerObserved{Issue: 7, ID: "sess_x", State: core.WorkerEnded, EndState: core.EndGone}},
+	}, obs)
 }
 
 // A process that got the id of a kiro-cli that is gone is not taken for it.
@@ -182,7 +187,8 @@ func TestRuntime_ObserveWorkers_FailedTurn(t *testing.T) {
 	dir := tr.r.jobDir("issue-7")
 	require.NoError(t, os.MkdirAll(dir, 0o750))
 	require.NoError(t, writeJob(dir, &job{Issue: 7, Worktree: "issue-7", SessionID: "sess_1", PID: 1 << 30}))
-	writeFile(t, `{"type":"runFinished","data":{"sessionId":"sess_1","status":"error","stopReason":"max_tokens","finalText":"QUESTION: x"}}`+"\n",
+	writeFile(t, `{"type":"runFinished","data":{"sessionId":"sess_1",`+
+		`"status":"error","stopReason":"max_tokens","finalText":"QUESTION: x"}}`+"\n",
 		dir, streamFile)
 
 	obs, err := tr.r.ObserveWorkers(t.Context(), []core.Worker{worker("sess_1", time.Now())})

@@ -145,7 +145,8 @@ func TestAnswer_NotDelivered(t *testing.T) {
 
 	status, err := statusCmd(t)
 	require.NoError(t, err)
-	assert.Contains(t, status, "#7 asks: A or B? — claude attach aaaa0007 and paste your answer, or claude rm aaaa0007 to give the worker up. Your answer: Use A\n")
+	assert.Contains(t, status,
+		"#7 asks: A or B? — claude attach aaaa0007 and paste your answer, or claude rm aaaa0007 to give the worker up. Your answer: Use A\n")
 
 	_, err = answerCmd(t.Context(), "", "7", "Use B")
 	require.ErrorContains(t, err, "and paste it: Use A")

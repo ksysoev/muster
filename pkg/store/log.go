@@ -94,7 +94,8 @@ func missingDirs(dir string) []string {
 	var missing []string
 
 	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
-		if _, err := os.Lstat(d); !errors.Is(err, fs.ErrNotExist) { //nolint:gosec // G703: d is the run directory muster chose (RunDir) or a parent of it
+		//nolint:gosec // G703: d is the run directory muster chose (RunDir) or a parent of it
+		if _, err := os.Lstat(d); !errors.Is(err, fs.ErrNotExist) {
 			return missing
 		}
 

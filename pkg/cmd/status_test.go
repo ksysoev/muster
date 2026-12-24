@@ -444,8 +444,10 @@ func TestParseRemoteURL_Errors(t *testing.T) {
 	}{
 		{name: "ssh host alias", in: "gh-work:ksysoev/muster.git"},
 		{name: "token in https URL", in: "https://ghp_secret123@gitlab.com/ksysoev/muster.git", secrets: []string{"ghp_secret123"}},
-		{name: "user and password", in: "https://user:hunter2@github.com/ksysoev", secrets: []string{"user", "hunter2"}}, //nolint:gosec // G101: fake credentials, the test checks they are removed
-		{name: "ssh with password", in: "ssh://git:hunter2@gitlab.com/ksysoev/muster.git", secrets: []string{"hunter2"}}, //nolint:gosec // G101: fake credentials, the test checks they are removed
+		//nolint:gosec // G101: fake credentials, the test checks they are removed
+		{name: "user and password", in: "https://user:hunter2@github.com/ksysoev", secrets: []string{"user", "hunter2"}},
+		//nolint:gosec // G101: fake credentials, the test checks they are removed
+		{name: "ssh with password", in: "ssh://git:hunter2@gitlab.com/ksysoev/muster.git", secrets: []string{"hunter2"}},
 		{name: "bad URL with token", in: "https://tok%zz@github.com/x", secrets: []string{"tok%zz"}},
 		{name: "token with slash", in: "https://user:to/ken@gitlab.com/o/r.git", secrets: []string{"user", "to/ken", "ken"}},
 		{name: "token with question mark", in: "https://to?ken@gitlab.com/o/r.git", secrets: []string{"to?ken", "ken"}},

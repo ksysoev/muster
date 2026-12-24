@@ -497,7 +497,10 @@ func TestReduce_MergeInvalid(t *testing.T) {
 	}{
 		{name: "gate of another issue", typ: EventGateObserved, payload: `{"issue":2,"state":"open"}`, wantErr: "waits for no pull request"},
 		{name: "gate without a state", typ: EventGateObserved, payload: `{"issue":1}`, wantErr: `unknown state ""`},
-		{name: "merge that the gate did not allow", typ: EventMergeStarted, payload: `{"issue":1,"head":"abc"}`, wantErr: `not to be merged at "abc"`},
+		{
+			name: "merge that the gate did not allow", typ: EventMergeStarted, payload: `{"issue":1,"head":"abc"}`,
+			wantErr: `not to be merged at "abc"`,
+		},
 		{name: "outcome without a request", typ: EventMergeFinished, payload: `{"issue":1,"state":"merged"}`, wantErr: "is not being merged"},
 		{name: "branch of an open pull request", typ: EventBranchDeleted, payload: `{"issue":1}`, wantErr: "not to be deleted"},
 		{name: "bad payload", typ: EventGateObserved, payload: `[]`, wantErr: "bad payload"},

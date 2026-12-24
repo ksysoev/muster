@@ -81,8 +81,8 @@ type ExecRunner struct {
 	Timeout time.Duration
 }
 
-// Run runs claude. See Runner. A call whose context has no deadline is stopped after Timeout. claude gets a process group of its own, so that Ctrl-C in the terminal reaches muster
-// only and never a session that is being started.
+// Run runs claude. See Runner. A call whose context has no deadline is stopped after Timeout. claude gets a process
+// group of its own, so that Ctrl-C in the terminal reaches muster only and never a session that is being started.
 func (r ExecRunner) Run(ctx context.Context, dir string, args ...string) (Output, error) {
 	// GroupOwn on purpose: #73 decided that the end of the context kills claude alone and never what it started, the
 	// daemon and the session that is being started.

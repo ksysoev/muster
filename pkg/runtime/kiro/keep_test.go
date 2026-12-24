@@ -99,7 +99,8 @@ func TestRuntime_KeepNotes_Refused(t *testing.T) {
 			ref := tr.start(t, tt.stream, tt.sleep)
 			writeFile(t, "x", tr.r.JobNotes("issue-7", 7), "log.md")
 
-			_, err := tr.r.KeepNotes(t.Context(), core.KeepNotes{Issue: 7, ID: ref.ID, Worktree: "issue-7", RequestedAt: time.Now().Add(-time.Minute)})
+			_, err := tr.r.KeepNotes(t.Context(),
+				core.KeepNotes{Issue: 7, ID: ref.ID, Worktree: "issue-7", RequestedAt: time.Now().Add(-time.Minute)})
 
 			require.ErrorIs(t, err, tt.want)
 			assert.NoDirExists(t, filepath.Join(tr.gitDir, "implement-issue", "7"), "nothing is copied")
@@ -121,7 +122,8 @@ func TestRuntime_KeepNotes_QuestionAnswered(t *testing.T) {
 	notes := tr.r.JobNotes("issue-7", 7)
 	writeFile(t, "status: pr-open https://github.com/o/repo/pull/40", notes, "result.md")
 
-	got, err := tr.r.KeepNotes(t.Context(), core.KeepNotes{Issue: 7, ID: ref.ID, Worktree: "issue-7", RequestedAt: time.Now().Add(-2 * time.Hour)})
+	got, err := tr.r.KeepNotes(t.Context(),
+		core.KeepNotes{Issue: 7, ID: ref.ID, Worktree: "issue-7", RequestedAt: time.Now().Add(-2 * time.Hour)})
 
 	require.NoError(t, err)
 	assert.Equal(t, core.NotesCopied, got.Outcome)

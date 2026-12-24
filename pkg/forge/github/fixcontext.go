@@ -116,7 +116,8 @@ func (f *Forge) readFailedJobs(ctx context.Context, repo, sha string) ([]core.Fa
 		} `json:"check_runs"`
 	}
 
-	if err := f.getJSON(ctx, &runs, "api", fmt.Sprintf("repos/%s/commits/%s/check-runs?filter=latest&per_page=%d", repo, sha, checkRunsPage)); err != nil {
+	if err := f.getJSON(ctx, &runs, "api",
+		fmt.Sprintf("repos/%s/commits/%s/check-runs?filter=latest&per_page=%d", repo, sha, checkRunsPage)); err != nil {
 		return nil, err
 	}
 

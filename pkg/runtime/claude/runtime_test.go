@@ -376,7 +376,10 @@ func TestRuntime_FindWorker(t *testing.T) {
 		row  string // a row with %DIR% for the checkout
 		want bool
 	}{
-		{name: "in the worktree", want: true, row: `"name":"r-7","kind":"background","cwd":"%DIR%/.claude/worktrees/issue-7","startedAt":1797428623562`},
+		{
+			name: "in the worktree", want: true,
+			row: `"name":"r-7","kind":"background","cwd":"%DIR%/.claude/worktrees/issue-7","startedAt":1797428623562`,
+		},
 		{name: "stopped, listed in the checkout", want: true, row: `"name":"r-7","kind":"background","cwd":"%DIR%","startedAt":1797428623562`},
 		{name: "within the slack", want: true, row: `"name":"r-7","kind":"background","cwd":"%DIR%","startedAt":1797428622562`},
 		{name: "older", row: `"name":"r-7","kind":"background","cwd":"%DIR%","startedAt":1797428622561`},

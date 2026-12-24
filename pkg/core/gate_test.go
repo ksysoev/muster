@@ -91,7 +91,10 @@ func TestGate(t *testing.T) {
 		},
 		{
 			name: "only checks that are not required failed", want: "pass abc",
-			change: checks(Check{Name: "a", State: CheckPassed, Required: true}, Check{Name: "b", State: CheckFailed}, Check{Name: "c", State: CheckPending}),
+			change: checks(
+				Check{Name: "a", State: CheckPassed, Required: true}, Check{Name: "b", State: CheckFailed},
+				Check{Name: "c", State: CheckPending},
+			),
 		},
 		{
 			name: "a required check is missing", want: "pending ci a",
@@ -107,7 +110,10 @@ func TestGate(t *testing.T) {
 		},
 		{
 			name: "checks that wait for a person", want: "pending approval a,b",
-			change: checks(Check{Name: "b", State: CheckNeedsUser}, Check{Name: "a", State: CheckNeedsUser}, Check{Name: "a", State: CheckNeedsUser}),
+			change: checks(
+				Check{Name: "b", State: CheckNeedsUser}, Check{Name: "a", State: CheckNeedsUser},
+				Check{Name: "a", State: CheckNeedsUser},
+			),
 		},
 		{
 			name: "a failure wins over a wait for a person", want: "red c",

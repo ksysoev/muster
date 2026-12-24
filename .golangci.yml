@@ -24,6 +24,7 @@ linters:
     - gosec
     - govet
     - ineffassign
+    - lll
     - misspell
     - modernize
     - nakedret
@@ -187,6 +188,9 @@ linters:
     govet:
       enable:
         - fieldalignment
+    # Counts a tab as one character. The exclusions exempt test data that is a string on a line of its own.
+    lll:
+      line-length: 140
     nestif:
       min-complexity: 5
     nolintlint:
@@ -245,6 +249,11 @@ linters:
           - nestif
           - wrapcheck
         path: _test\.go$
+      # A golden string stays in one piece when the line holds nothing else but its key.
+      - linters:
+          - lll
+        path: _test\.go$
+        source: '^\s*(\w+:\s+)?("(\\.|[^"\\])*"|`[^`]*`)( \+|\+|\)*,?)$'
     paths:
       - third_party$
       - builtin$

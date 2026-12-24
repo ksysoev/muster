@@ -42,7 +42,8 @@ func TestNotifier_ProcessGroup(t *testing.T) {
 
 	dir := t.TempDir()
 	parent, child := filepath.Join(dir, "parent"), filepath.Join(dir, "child")
-	n := startNotifier(t.Context(), []string{script(t, "echo $$ > '"+parent+"'\nsleep 60 &\necho $! > '"+child+"'\nwait")}, 2*time.Second, time.Minute)
+	n := startNotifier(t.Context(),
+		[]string{script(t, "echo $$ > '"+parent+"'\nsleep 60 &\necho $! > '"+child+"'\nwait")}, 2*time.Second, time.Minute)
 
 	n.notify("x")
 

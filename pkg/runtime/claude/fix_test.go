@@ -318,7 +318,8 @@ func TestRuntime_ObserveWorkers_QuestionBeforeFix(t *testing.T) {
 		for _, row := range []string{`"state":"done","pid":1`, `"state":"done"`, `"state":"blocked","pid":1`} {
 			t.Run(tt.name+" "+row, func(t *testing.T) {
 				r, runner := newTestRuntime(t)
-				writeFile(t, `{"type":"assistant","timestamp":"2026-12-17T10:00:00Z","message":{"content":[{"type":"text","text":"QUESTION: red or blue?"}]}}`,
+				writeFile(t, `{"type":"assistant","timestamp":"2026-12-17T10:00:00Z",`+
+					`"message":{"content":[{"type":"text","text":"QUESTION: red or blue?"}]}}`,
 					r.configDir, "projects", "p", "sid-7.jsonl")
 
 				got := observeOne(t, r, runner, &core.Worker{Fix: tt.fix}, row)

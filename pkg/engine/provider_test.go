@@ -174,7 +174,8 @@ func TestEngine_Run_BacklogDegraded(t *testing.T) {
 	}{
 		{
 			name: "fails", wantErr: "no network",
-			fail: func(context.Context) error { return errors.New("gh: exit status 1\nno network\n") }, //nolint:revive // error-strings: what gh writes, with its line ends
+			//nolint:revive // error-strings: what gh writes, with its line ends
+			fail: func(context.Context) error { return errors.New("gh: exit status 1\nno network\n") },
 		},
 		{
 			name: "hangs", wantErr: "context deadline exceeded",

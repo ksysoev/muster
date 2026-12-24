@@ -54,8 +54,8 @@ type runLocation struct {
 // event log, that is it and GitHub is not asked. Otherwise it asks GitHub for the repository's ID and the milestone's
 // number and looks for a run whose log recorded the same, which is a run that was renamed. The one with the latest
 // event wins; the others are in Others, and a pointer to it is written where the log of key would be, so that the same
-// names find the run later without GitHub and without the scan. Without a match, or when GitHub cannot be asked, Dir is the directory of key,
-// where a new run starts, and LookupErr says why when it could not be checked.
+// names find the run later without GitHub and without the scan. Without a match, or when GitHub cannot be asked, Dir is
+// the directory of key, where a new run starts, and LookupErr says why when it could not be checked.
 func locateRun(ctx context.Context, ids runIdentifier, stateHome string, key runKey) (runLocation, error) {
 	loc := runLocation{Dir: store.RunDir(stateHome, key.Repo, key.Milestone)}
 
@@ -289,7 +289,10 @@ func followPointer(dir string, key runKey) (foundRun, bool) {
 		return foundRun{}, false
 	}
 
-	return foundRun{dir: target, key: runKey{Repo: run.cfg.Repo, Milestone: run.cfg.Milestone}, last: run.last, repoID: p.RepoID, number: p.MilestoneNumber}, true
+	return foundRun{
+		dir: target, key: runKey{Repo: run.cfg.Repo, Milestone: run.cfg.Milestone}, last: run.last,
+		repoID: p.RepoID, number: p.MilestoneNumber,
+	}, true
 }
 
 // writePointer stores in dir, the directory of the names that the run was looked for by, a pointer to the run directory

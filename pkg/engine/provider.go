@@ -33,7 +33,9 @@ func (e *Engine) due(call string, now time.Time) bool {
 // core.RetryDelay counted from started, or once GitHub's rate limit is reset. prefixes are what muster put in front of
 // the provider's message, which the event leaves out, see errorLine. Nothing is recorded when ctx is canceled:
 // the run is interrupted then, and the call did not fail.
-func (e *Engine) degraded(ctx context.Context, provider core.Provider, call string, started time.Time, err error, prefixes ...string) error {
+func (e *Engine) degraded(
+	ctx context.Context, provider core.Provider, call string, started time.Time, err error, prefixes ...string,
+) error {
 	if ctx.Err() != nil {
 		return nil //nolint:nilerr // an interrupt is not a failure of the call
 	}
