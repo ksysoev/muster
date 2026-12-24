@@ -98,6 +98,9 @@ func (r *Runtime) CheckSkill() error {
 		}
 	}
 
+	// The directories of a repository, relative to its root and with "/", where Kiro finds skills.
+	workspaceSkills := []string{".kiro/skills", ".agents/skills"}
+
 	var checkoutOnly []string
 
 	for _, root := range workspaceSkills {
@@ -122,9 +125,6 @@ func (r *Runtime) CheckSkill() error {
 
 	return err
 }
-
-// workspaceSkills are the directories of a repository, relative to its root and with "/", where Kiro finds skills.
-var workspaceSkills = []string{".kiro/skills", ".agents/skills"}
 
 // originHead returns the default branch of origin as it was last fetched, such as origin/main. It returns an error
 // wrapping ErrNoDefaultBranch when it is not known.

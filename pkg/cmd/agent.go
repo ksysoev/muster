@@ -21,7 +21,7 @@ const (
 )
 
 // agentNames are the values accepted by --agent.
-var agentNames = []string{agentClaude, agentKiro}
+var agentNames = []string{agentClaude, agentKiro} //nolint:gochecknoglobals // a constant list, only read
 
 // workerRuntime is what muster needs of the program that runs the workers: starting and watching them, and the
 // checks before a run.

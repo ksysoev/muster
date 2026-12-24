@@ -55,22 +55,15 @@ const (
 )
 
 // permissionModes are the values accepted by --permission-mode.
-var permissionModes = []string{"auto", "manual", "acceptEdits", "dontAsk"}
+var permissionModes = []string{"auto", "manual", "acceptEdits", "dontAsk"} //nolint:gochecknoglobals // a constant list, only read
 
 // knownKeys are the keys a config file may hold.
+//
+//nolint:gochecknoglobals // a constant list, only read
 var knownKeys = []string{
 	keyMilestone, keyParallel, keyRounds, keyUpdateEvery, keyIdleExit, keyPermissionMode, keyNoMerge, keyNotifyCommand,
 	keyAgent, keyKiroTrustTools,
 }
-
-// The times between two looks at the workers, the pull requests, the backlog and the answers of "muster answer". They
-// are variables for tests only.
-var (
-	pollInterval        = engine.DefaultPollInterval
-	pullRequestInterval = engine.DefaultPullRequestInterval
-	backlogInterval     = engine.DefaultBacklogInterval
-	answerInterval      = engine.DefaultAnswerInterval
-)
 
 var repoNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
@@ -188,7 +181,7 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 				return err
 			}
 
-			return runRun(cmd, tracker, cfg, yes)
+			return runRun(cmd, tracker, cfg, &flags.intervals, yes)
 		},
 	}
 
@@ -215,7 +208,7 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 
 // runRun runs the engine on the event log of the run that cfg names, once everything a run needs is checked. It prints
 // the configuration once the agent and the tools of the Kiro workers are settled with the log.
-func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes bool) (err error) {
+func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, every *intervals, yes bool) (err error) {
 	ctx := cmd.Context()
 
 	dir, err := findCheckout(ctx, cfg.Repo)
@@ -290,8 +283,8 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, yes boo
 	return report.follow(ctx, cfg, engine.New(engine.Config{
 		Store: log, Tracker: tracker, Forge: forge.New(github.ExecRunner{}), Runtime: agent.runtime, Hints: hints, OnEvent: report.event,
 		OnBatch: report.batch,
-		Answers: store.NewAnswerBox(runDir), AnswerInterval: answerInterval,
-		PollInterval: pollInterval, PullRequestInterval: pullRequestInterval, BacklogInterval: backlogInterval,
+		Answers: store.NewAnswerBox(runDir), AnswerInterval: every.answers,
+		PollInterval: every.workers, PullRequestInterval: every.pullRequests, BacklogInterval: every.backlog,
 	}))
 }
 

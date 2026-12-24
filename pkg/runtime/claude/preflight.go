@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 )
@@ -96,6 +95,8 @@ func (r *Runtime) Auth(ctx context.Context) (Auth, error) {
 
 // meteredVars are the variables that make Claude Code bill metered usage instead of the subscription, in the
 // environment or in the env of a settings file. A switch counts when its value is not empty, 0 or false.
+//
+//nolint:gochecknoglobals // a constant list, only read
 var meteredVars = []struct {
 	name     string
 	isSwitch bool
@@ -106,9 +107,16 @@ var meteredVars = []struct {
 	{name: "CLAUDE_CODE_USE_VERTEX", isSwitch: true},
 }
 
-// meteredMethods are the values of authMethod in `claude auth status` that bill metered usage. The others, none,
+// meteredMethod reports whether method, the authMethod of `claude auth status`, bills metered usage. The others, none,
 // claude.ai and oauth_token (a long-lived token of a subscription), do not.
-var meteredMethods = []string{"api_key", "api_key_helper", "third_party"}
+func meteredMethod(method string) bool {
+	switch method {
+	case "api_key", "api_key_helper", "third_party":
+		return true
+	default:
+		return false
+	}
+}
 
 // firstPartyProvider is the apiProvider of `claude auth status` for the Anthropic API.
 const firstPartyProvider = "firstParty"
@@ -130,7 +138,7 @@ func (r *Runtime) MeteredSources(auth Auth) []string {
 	}
 
 	switch {
-	case slices.Contains(meteredMethods, auth.Method):
+	case meteredMethod(auth.Method):
 		sources = append(sources, "the login (authMethod "+auth.Method+")")
 	case auth.Provider != "" && auth.Provider != firstPartyProvider:
 		sources = append(sources, "the login (apiProvider "+auth.Provider+")")
