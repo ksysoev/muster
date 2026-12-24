@@ -160,13 +160,23 @@ func isKiro(command string) bool {
 	}
 }
 
+// argsUnread reports whether command is what ps prints for a process that runs but whose arguments it could not read, as
+// while the process is in an exec: only its name, in parentheses on macOS and in brackets on Linux. A process that has
+// exited and was not waited for ends in <defunct> and is not one.
+func argsUnread(command string) bool {
+	return strings.HasPrefix(command, "(") && strings.HasSuffix(command, ")") ||
+		strings.HasPrefix(command, "[") && strings.HasSuffix(command, "]")
+}
+
 // kiro returns the process id of the kiro-cli of the job j in the job directory dir, and false when none runs. A
 // process counts when its command is kiro-cli's and names the job directory, as the prompt of the worker does, or
 // resumes the session of the job, as the attach hint does. It also counts when its program is kiro-cli (see isKiro) and
 // it runs in worktree, the worktree of the job, or a directory inside it, as a session the user opened there with
 // --resume or --resume-picker does; worktree is empty to leave that out. The recorded process id alone is not enough: another
-// kiro-cli, of another worker or the user, may have got the id of one that is gone. It is used alone only when the
-// processes could not be listed: that is a guess, and a job without a recorded process id then counts as not running.
+// kiro-cli, of another worker or the user, may have got the id of one that is gone. It is used alone only when nothing
+// else can tell: when ps could not read the arguments of that process (see argsUnread) and it is the user's, or when the
+// processes could not be listed. The latter is a guess, and a job without a recorded process id then counts as not
+// running.
 func (p processes) kiro(dir, worktree string, j *job) (int, bool) {
 	if !p.listed {
 		return j.PID, processExists(j.PID)
@@ -176,6 +186,10 @@ func (p processes) kiro(dir, worktree string, j *job) (int, bool) {
 	worktrees := worktreePaths(worktree)
 
 	for _, proc := range p.list {
+		if proc.pid == j.PID && argsUnread(proc.command) && ownProcess(proc.pid) {
+			return proc.pid, true
+		}
+
 		if !strings.Contains(proc.command, kiroCLI) {
 			continue
 		}

@@ -96,7 +96,8 @@ func newTestRepo(t *testing.T) *testRepo {
 
 // ownPS is a Runner whose ps lists only the processes that run the kiro-cli at the path fake. The real ps lists the
 // whole machine: the fake kiro-cli of another run of these tests, in another worktree for example, has the same session
-// ids and would count as one of this test.
+// ids and would count as one of this test. A process whose arguments ps could not read stays in the list, as it may be
+// the test's own: it counts by its process id only.
 type ownPS struct {
 	Runner
 	fake string
@@ -111,7 +112,7 @@ func (o ownPS) Run(ctx context.Context, dir, name string, args []string) (Output
 	var own strings.Builder
 
 	for _, proc := range parseProcesses(string(out.Stdout)).list {
-		if strings.Contains(proc.command, o.fake) {
+		if strings.Contains(proc.command, o.fake) || argsUnread(proc.command) {
 			own.WriteString(strconv.Itoa(proc.pid) + " " + proc.command + "\n")
 		}
 	}

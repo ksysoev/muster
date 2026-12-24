@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -24,6 +25,8 @@ func TestProcesses_kiro(t *testing.T) {
 		dir      = "/work/repo/.git/muster/kiro/issue-7"
 		worktree = "/work/repo/.muster/worktrees/issue-7"
 	)
+
+	self := os.Getpid()
 
 	tests := []struct {
 		cwd     map[int]string
@@ -93,6 +96,14 @@ func TestProcesses_kiro(t *testing.T) {
 			name: "a job without its worktree path", ps: "70 kiro-cli chat --resume\n", cwd: map[int]string{70: "/"},
 			job: job{},
 		},
+		{
+			name: "the arguments of the recorded pid not read", ps: strconv.Itoa(self) + " (sh)\n",
+			job: job{PID: self}, wantPID: self, want: true,
+		},
+		{name: "the arguments of another pid not read", ps: strconv.Itoa(self) + " (sh)\n", job: job{PID: 1 << 30}},
+		{name: "the arguments not read, no pid recorded", ps: strconv.Itoa(self) + " (sh)\n", job: job{}},
+		{name: "the arguments not read, gone meanwhile", ps: strconv.Itoa(1<<30) + " (sh)\n", job: job{PID: 1 << 30}},
+		{name: "the recorded pid exited, not waited for", ps: strconv.Itoa(self) + " [kiro-cli] <defunct>\n", job: job{PID: self}},
 	}
 
 	for _, tt := range tests {
@@ -106,6 +117,28 @@ func TestProcesses_kiro(t *testing.T) {
 
 			assert.Equal(t, tt.want, ok)
 			assert.Equal(t, tt.wantPID, pid)
+		})
+	}
+}
+
+func TestArgsUnread(t *testing.T) {
+	tests := []struct {
+		command string
+		want    bool
+	}{
+		{command: "(sh)", want: true},
+		{command: "[sh]", want: true},
+		{command: "(Some Program)", want: true},
+		{command: "<defunct>"},
+		{command: "[sh] <defunct>"},
+		{command: "sh"},
+		{command: "/bin/sh -c (true)"},
+		{command: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.command, func(t *testing.T) {
+			assert.Equal(t, tt.want, argsUnread(tt.command))
 		})
 	}
 }
@@ -325,6 +358,28 @@ func (tr *testRepo) withoutPS(fails int32) *atomic.Int32 {
 	tr.r.runner = noPS{Runner: tr.r.runner, calls: calls, fails: fails}
 
 	return calls
+}
+
+// unreadPS is a Runner whose ps cannot read the arguments of any process, as those of one that is in an exec.
+type unreadPS struct {
+	Runner
+}
+
+func (u unreadPS) Run(ctx context.Context, dir, name string, args []string) (Output, error) {
+	out, err := u.Runner.Run(ctx, dir, name, args)
+	if err != nil || name != "ps" {
+		return out, err
+	}
+
+	var list strings.Builder
+
+	for _, proc := range parseProcesses(string(out.Stdout)).list {
+		list.WriteString(strconv.Itoa(proc.pid) + " (sh)\n")
+	}
+
+	out.Stdout = []byte(list.String())
+
+	return out, nil
 }
 
 // When ps cannot list the processes, nothing says whether a kiro-cli runs for a worker whose job has no recorded
