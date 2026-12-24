@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 )
 
 // tree returns the files below dir with their contents.
@@ -38,6 +39,13 @@ func tree(t *testing.T, dir string) map[string]string {
 	}))
 
 	return files
+}
+
+// keptNotes returns the directory in the git directory that the notes about issue are kept in.
+//
+//nolint:unparam // the tests have one issue
+func (r *Runtime) keptNotes(issue int) string {
+	return workfiles.KeptNotes(r.gitDir, issue)
 }
 
 // lists makes claude list these sessions at every look.

@@ -122,15 +122,19 @@ It is a program and its arguments, separated by spaces, and gets the message as 
 [mise](https://mise.jdx.dev) installs Go and the development tools at the versions pinned in [mise.toml](mise.toml), and runs the tasks. CI uses the same ones.
 
 ```sh
-mise trust          # once per clone: allow its mise.toml
-mise install        # Go, golangci-lint, mockery and fieldalignment
+mise trust             # once per clone: allow its mise.toml
+mise install           # Go, golangci-lint, mockery, fieldalignment, deadcode and govulncheck
 
-mise run test       # unit tests with the race detector
-mise run lint       # golangci-lint
-mise run mocks      # generate the mocks with mockery
-mise run tidy       # go mod tidy
-mise run fmt        # gofmt
-mise run fields     # fix the field alignment
+mise run test          # unit tests with the race detector
+mise run lint          # golangci-lint
+mise run deadcode      # fail on functions that neither main nor a test reaches
+mise run vuln          # fail if the code calls a known vulnerable symbol
+mise run mocks         # generate the mocks with mockery
+mise run tidy          # go mod tidy
+mise run mocks:check   # fail if the mocks are not up to date
+mise run tidy:check    # fail if go.mod or go.sum is not up to date
+mise run fmt           # gofmt
+mise run fields        # fix the field alignment
 ```
 
 To bump a tool, change its version in `mise.toml` and run `mise lock`, which updates the checksums in `mise.lock`.

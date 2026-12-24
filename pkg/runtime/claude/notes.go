@@ -89,13 +89,6 @@ func (r *Runtime) jobDir(id string) string {
 	return filepath.Join(r.configDir, "jobs", id)
 }
 
-// keptNotes returns the directory in the git directory that the notes about issue are kept in.
-//
-//nolint:unparam // only the tests ask for it since workfiles keeps the notes, and they have one issue
-func (r *Runtime) keptNotes(issue int) string {
-	return workfiles.KeptNotes(r.gitDir, issue)
-}
-
 // result returns the result that w reported, and false when there is none yet. Which result counts is for
 // workfiles.Result to say.
 func (r *Runtime) result(w *core.Worker) (result core.WorkerFinished, found bool, err error) {
