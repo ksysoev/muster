@@ -184,7 +184,7 @@ The first planned frontend is a Neovim plugin (phase 4) on top of the API:
 
 ## Package layout
 
-The layout follows the author's Go template (`ksysoev/go-templ`, `http_api`): cobra, viper, `log/slog`, mockery and golangci-lint v2. Packages marked "planned" do not exist yet and may move as phase 1 is built.
+The layout follows the author's Go template (`ksysoev/go-templ`, `http_api`): cobra, viper, `log/slog`, mockery and golangci-lint v2. mise pins Go and the tools and holds the tasks. Packages marked "planned" do not exist yet and may move as phase 1 is built.
 
 ```
 cmd/muster/         entry point
