@@ -5,6 +5,7 @@ linters:
   default: none
   enable:
     - bodyclose
+    - depguard
     - dogsled
     - dupl
     - errcheck
@@ -32,6 +33,119 @@ linters:
     - whitespace
     - wsl_v5
   settings:
+    # The import rules of docs/design.md, "Import rules": keep the two in step. Test files are exempt. In the lax lists
+    # the longest match wins, so an allowed package is an exception to the denied module. A list that names packages
+    # does not guard a new one: add it here.
+    depguard:
+      rules:
+        core:
+          list-mode: strict
+          files:
+            - "**/pkg/core/*.go"
+            - "!$test"
+          allow:
+            - $gostd
+          deny:
+            - pkg: github.com/ksysoev/muster/
+              desc: pkg/core imports no other package of muster; define a port in pkg/core and implement it in an adapter
+            - pkg: github.com/
+              desc: pkg/core imports only the standard library; put the code that needs this module in an adapter or pkg/cmd
+            - pkg: golang.org/
+              desc: pkg/core imports only the standard library; put the code that needs this module in an adapter or pkg/cmd
+            - pkg: gopkg.in/
+              desc: pkg/core imports only the standard library; put the code that needs this module in an adapter or pkg/cmd
+            - pkg: go.
+              desc: pkg/core imports only the standard library; put the code that needs this module in an adapter or pkg/cmd
+        observe:
+          list-mode: lax
+          files:
+            - "**/pkg/observe/*.go"
+            - "!$test"
+          allow:
+            - github.com/ksysoev/muster/pkg/core$
+          deny:
+            - pkg: github.com/ksysoev/muster/
+              desc: pkg/observe imports only pkg/core; read through a port of pkg/core, and wire its adapter in pkg/cmd
+        engine:
+          list-mode: lax
+          files:
+            - "**/pkg/engine/*.go"
+            - "!$test"
+          allow:
+            - github.com/ksysoev/muster/pkg/core$
+            - github.com/ksysoev/muster/pkg/observe$
+          deny:
+            - pkg: github.com/ksysoev/muster/
+              desc: pkg/engine imports only pkg/core and pkg/observe; act through a port of pkg/core, and wire its adapter in pkg/cmd
+        adapters:
+          list-mode: lax
+          files:
+            - "**/pkg/tracker/github/*.go"
+            - "**/pkg/forge/github/*.go"
+            - "**/pkg/runtime/claude/*.go"
+            - "**/pkg/runtime/kiro/*.go"
+            - "**/pkg/store/*.go"
+            - "!$test"
+          allow:
+            - github.com/ksysoev/muster/pkg/core$
+            - github.com/ksysoev/muster/pkg/proc$
+            - github.com/ksysoev/muster/pkg/runtime/workfiles$
+          deny:
+            - pkg: github.com/ksysoev/muster/
+              desc: an adapter imports only pkg/core, pkg/proc and pkg/runtime/workfiles; put shared code in a helper and wiring in pkg/cmd
+        helpers:
+          list-mode: lax
+          files:
+            - "**/pkg/proc/*.go"
+            - "**/pkg/runtime/workfiles/*.go"
+            - "!$test"
+          allow:
+            - github.com/ksysoev/muster/pkg/core$
+          deny:
+            - pkg: github.com/ksysoev/muster/
+              desc: a helper imports only pkg/core; put code that needs more in the adapter that uses it, or in pkg/cmd
+        main:
+          list-mode: lax
+          files:
+            - "**/cmd/muster/*.go"
+            - "!$test"
+          allow:
+            - github.com/ksysoev/muster/pkg/cmd$
+          deny:
+            - pkg: github.com/ksysoev/muster/
+              desc: cmd/muster imports only pkg/cmd; put the code in pkg/cmd
+        wiring:
+          list-mode: lax
+          files:
+            - "$all"
+            - "!**/pkg/cmd/*.go"
+            - "!**/pkg/core/replaytest/*.go"
+            - "!$test"
+          deny:
+            - pkg: github.com/ksysoev/muster/pkg/tracker/github
+              desc: only pkg/cmd imports adapters; use a port of pkg/core here and wire the adapter in pkg/cmd
+            - pkg: github.com/ksysoev/muster/pkg/forge/github
+              desc: only pkg/cmd imports adapters; use a port of pkg/core here and wire the adapter in pkg/cmd
+            - pkg: github.com/ksysoev/muster/pkg/runtime/claude
+              desc: only pkg/cmd imports adapters; use a port of pkg/core here and wire the adapter in pkg/cmd
+            - pkg: github.com/ksysoev/muster/pkg/runtime/kiro
+              desc: only pkg/cmd imports adapters; use a port of pkg/core here and wire the adapter in pkg/cmd
+            - pkg: github.com/ksysoev/muster/pkg/store
+              desc: only pkg/cmd imports adapters; use a port of pkg/core here and wire the adapter in pkg/cmd
+        test-only:
+          list-mode: lax
+          files:
+            - "$all"
+            - "!**/pkg/core/mocks/*.go"
+            - "!**/pkg/core/replaytest/*.go"
+            - "!$test"
+          deny:
+            - pkg: github.com/ksysoev/muster/pkg/core/mocks
+              desc: only test files import this; move the code to a _test.go file
+            - pkg: github.com/ksysoev/muster/pkg/core/replaytest
+              desc: only test files import this; move the code to a _test.go file
+            - pkg: github.com/stretchr/testify
+              desc: only test files import this; move the code to a _test.go file
     errcheck:
       check-type-assertions: true
     exhaustive:
