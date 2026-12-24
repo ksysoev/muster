@@ -163,9 +163,12 @@ func TestAgeText(t *testing.T) {
 
 func TestReporter_Attention(t *testing.T) {
 	s := core.State{
-		Run:       core.Run{Started: true},
-		Workers:   map[int]core.Worker{7: {Issue: 7, ID: "aaaa0007", Name: "r-7", Phase: core.PhaseBlocked, BlockedOn: core.BlockedOnDialog}},
-		Attention: []core.Attention{{ID: 3, AttentionOpened: core.AttentionOpened{Kind: core.AttentionStalled, Issue: 1}}, itemOf(core.AttentionDialog, "", "")},
+		Run:     core.Run{Started: true},
+		Workers: map[int]core.Worker{7: {Issue: 7, ID: "aaaa0007", Name: "r-7", Phase: core.PhaseBlocked, BlockedOn: core.BlockedOnDialog}},
+		Attention: []core.Attention{
+			{ID: 3, AttentionOpened: core.AttentionOpened{Kind: core.AttentionStalled, Issue: 1}},
+			itemOf(core.AttentionDialog, "", ""),
+		},
 	}
 	line := "#7 waits in a dialog — claude attach aaaa0007\n"
 
@@ -284,8 +287,11 @@ func TestPrintStatus_Attention(t *testing.T) {
 func TestPrintStatus_Failing(t *testing.T) {
 	since := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
 	degraded := map[string]core.Degradation{
-		core.CallPullRequests: {Since: since.Add(30 * time.Minute), Provider: core.ProviderGitHub, Call: core.CallPullRequests, Error: "HTTP 502", Failures: 1},
-		core.CallAgents:       {Since: since, Provider: core.ProviderAgent, Call: core.CallAgents, Error: "no login", Failures: 9},
+		core.CallPullRequests: {
+			Since: since.Add(30 * time.Minute), Provider: core.ProviderGitHub, Call: core.CallPullRequests,
+			Error: "HTTP 502", Failures: 1,
+		},
+		core.CallAgents: {Since: since, Provider: core.ProviderAgent, Call: core.CallAgents, Error: "no login", Failures: 9},
 	}
 
 	tests := []struct {
@@ -310,7 +316,8 @@ func TestPrintStatus_Failing(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
 
-			printStatus(&out, "o/r", "", &runView{writer: writerAlive, state: core.State{Run: tt.run, Degraded: degraded}}, claude.Hints{}, since.Add(time.Hour))
+			printStatus(&out, "o/r", "",
+				&runView{writer: writerAlive, state: core.State{Run: tt.run, Degraded: degraded}}, claude.Hints{}, since.Add(time.Hour))
 
 			assert.Equal(t, tt.want, out.String())
 		})

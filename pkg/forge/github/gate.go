@@ -287,7 +287,8 @@ func (f *Forge) readGatePage(ctx context.Context, repo, number, after string) (*
 // again only once, so checks of one name in one suite are different jobs, and all of them count.
 //
 // The latest run of a workflow is a check of its own, named after the workflow, while it is unfinished, as it may have no
-// jobs yet, and when it failed without a job that says so, such as for a broken workflow file. Suites of other apps are not, as some never report anything.
+// jobs yet, and when it failed without a job that says so, such as for a broken workflow file. Suites of other apps are
+// not, as some never report anything.
 func countedChecks(suites []checkSuite, checks []gateCheck) []core.Check {
 	type job struct {
 		name   string
@@ -367,7 +368,8 @@ func (c *gateCheck) state() core.CheckState {
 	return stateOf(result)
 }
 
-// stateOf returns what a conclusion, or the state of a commit status, means. ACTION_REQUIRED and CANCELLED wait for a person; TIMED_OUT, STARTUP_FAILURE and any one that muster does not know are failures.
+// stateOf returns what a conclusion, or the state of a commit status, means. ACTION_REQUIRED and CANCELLED wait for a
+// person; TIMED_OUT, STARTUP_FAILURE and any one that muster does not know are failures.
 func stateOf(result string) core.CheckState {
 	switch result {
 	case "SUCCESS", "NEUTRAL", "SKIPPED":

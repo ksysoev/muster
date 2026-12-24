@@ -85,7 +85,10 @@ func TestAgentHints(t *testing.T) {
 		{name: "claude", agent: "claude", dir: dir, want: claude.Hints{}},
 		{name: "kiro", agent: "kiro", dir: dir, want: kiro.NewHints(dir, gitDir)},
 		{name: "kiro without a checkout", agent: "kiro", want: kiro.NewHints("", "")},
-		{name: "kiro in a checkout that is gone", agent: "kiro", dir: filepath.Join(dir, "gone"), want: kiro.NewHints(filepath.Join(dir, "gone"), "")},
+		{
+			name: "kiro in a checkout that is gone", agent: "kiro", dir: filepath.Join(dir, "gone"),
+			want: kiro.NewHints(filepath.Join(dir, "gone"), ""),
+		},
 		{name: "unknown", agent: "codex", wantErr: `invalid agent "codex": must be one of claude, kiro`},
 	}
 
@@ -177,7 +180,10 @@ func TestResumedTrust(t *testing.T) {
 		{name: "new run, unset", agent: "kiro"},
 		{name: "new run, given", agent: "kiro", tools: []string{"fs_read"}, set: true, want: []string{"fs_read"}},
 		{name: "new run, none given", agent: "kiro", tools: []string{}, set: true, want: []string{}},
-		{name: "resume unset keeps the list", agent: "kiro", started: true, recorded: list("fs_read", "fs_write"), want: []string{"fs_read", "fs_write"}},
+		{
+			name: "resume unset keeps the list", agent: "kiro", started: true, recorded: list("fs_read", "fs_write"),
+			want: []string{"fs_read", "fs_write"},
+		},
 		{name: "resume unset keeps none", agent: "kiro", started: true, recorded: list(), want: []string{}},
 		{name: "resume unset keeps all of an old log", agent: "kiro", started: true},
 		{
@@ -206,7 +212,8 @@ func TestResumedTrust(t *testing.T) {
 			want: []string{"fs_read"}, wantOut: "kiro_trust_tools changes from (none) to fs_read.\n",
 		},
 		{
-			name: "resume with a list in another order", agent: "kiro", started: true, recorded: list("a", "b"), tools: []string{"b", "a"}, set: true,
+			name: "resume with a list in another order", agent: "kiro", started: true, recorded: list("a", "b"),
+			tools: []string{"b", "a"}, set: true,
 			want: []string{"b", "a"}, wantOut: "kiro_trust_tools changes from a,b to b,a.\n",
 		},
 		{
@@ -214,12 +221,17 @@ func TestResumedTrust(t *testing.T) {
 			want: []string{}, wantOut: "kiro_trust_tools changes from " + cleanText("fs\x1b[31m_read") + " to (none).\n",
 		},
 		{
-			name: "resume with the same list says nothing", agent: "kiro", started: true, recorded: list("fs_read"), tools: []string{"fs_read"}, set: true,
+			name: "resume with the same list says nothing", agent: "kiro", started: true, recorded: list("fs_read"),
+			tools: []string{"fs_read"}, set: true,
 			want: []string{"fs_read"},
 		},
-		{name: "resume with the same none says nothing", agent: "kiro", started: true, recorded: list(), tools: []string{}, set: true, want: []string{}},
 		{
-			name: "claude run replaces and says nothing", agent: "claude", started: true, recorded: list("fs_read"), tools: []string{"fs_write"}, set: true,
+			name: "resume with the same none says nothing", agent: "kiro", started: true, recorded: list(), tools: []string{},
+			set: true, want: []string{},
+		},
+		{
+			name: "claude run replaces and says nothing", agent: "claude", started: true, recorded: list("fs_read"),
+			tools: []string{"fs_write"}, set: true,
 			want: []string{"fs_write"},
 		},
 		{name: "claude run keeps the list", agent: "claude", started: true, recorded: list("fs_read"), want: []string{"fs_read"}},

@@ -129,7 +129,10 @@ func TestTree_Unreadable(t *testing.T) {
 		{name: "copy a tree", call: func() error { return copyTree(missing, t.TempDir()) }, want: "failed to copy " + missing + ": "},
 		{name: "copy a file", call: func() error { return copyFile(missing, missing) }, want: "failed to open the file to copy: "},
 		{name: "copy a link", call: func() error { return copyLink(missing, missing, "l") }, want: "failed to read a symbolic link: "},
-		{name: "make a directory", call: func() error { return makeDir(filepath.Join(missing, "d")) }, want: "failed to make a directory of the copy: "},
+		{
+			name: "make a directory", call: func() error { return makeDir(filepath.Join(missing, "d")) },
+			want: "failed to make a directory of the copy: ",
+		},
 	}
 
 	for _, tt := range tests {

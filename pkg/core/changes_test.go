@@ -140,7 +140,10 @@ func TestReduce_IssueChanged(t *testing.T) {
 		{name: "new", in: seen, payload: `{"kind":"new","issue":2,"status":"blocked"}`, want: map[int]Status{1: StatusReady, 2: StatusBlocked}},
 		{name: "changed", in: seen, payload: `{"kind":"changed","issue":1,"status":"blocked"}`, want: map[int]Status{1: StatusBlocked}},
 		{name: "gone", in: seen, payload: `{"kind":"gone","issue":1}`, want: map[int]Status{}},
-		{name: "before the first read", in: startedState(), payload: `{"kind":"new","issue":1,"status":"ready"}`, wantErr: "no backlog was read yet"},
+		{
+			name: "before the first read", in: startedState(), payload: `{"kind":"new","issue":1,"status":"ready"}`,
+			wantErr: "no backlog was read yet",
+		},
 		{name: "new twice", in: seen, payload: `{"kind":"new","issue":1,"status":"ready"}`, wantErr: "issue #1 cannot be new"},
 		{name: "changed but not seen", in: seen, payload: `{"kind":"changed","issue":2,"status":"ready"}`, wantErr: "issue #2 cannot be changed"},
 		{name: "gone but not seen", in: seen, payload: `{"kind":"gone","issue":2}`, wantErr: "issue #2 cannot be gone"},

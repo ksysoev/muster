@@ -116,8 +116,9 @@ func (f *fixture) pullRequest(state core.PullRequestState, err error) {
 
 // keepsNotes expects the notes of the worker of issue to be kept once.
 func (f *fixture) keepsNotes(issue int, err error) {
-	f.runtime.EXPECT().KeepNotes(mock.Anything, core.KeepNotes{Issue: issue, ID: testID, Worktree: fmt.Sprintf("issue-%d", issue), RequestedAt: startTime}).
-		Return(core.NotesKept{Outcome: core.NotesCopied, Dir: "/git/notes", From: "/job/notes"}, err).Once()
+	f.runtime.EXPECT().KeepNotes(mock.Anything, core.KeepNotes{
+		Issue: issue, ID: testID, Worktree: fmt.Sprintf("issue-%d", issue), RequestedAt: startTime,
+	}).Return(core.NotesKept{Outcome: core.NotesCopied, Dir: "/git/notes", From: "/job/notes"}, err).Once()
 }
 
 // removes expects the worker of issue to be removed once.
@@ -136,8 +137,8 @@ var merged = append(slices.Clone(cleaned), core.EventPullRequestObserved)
 // run runs a new engine, as a new muster process would.
 func (f *fixture) run(ctx context.Context) error {
 	return New(Config{
-		Store: f.store, Tracker: f.tracker, Forge: f.forge, Runtime: f.runtime, PollInterval: time.Millisecond, PullRequestInterval: time.Nanosecond,
-		Clock: &tickingClock{}, Hints: claude.Hints{}, inline: true,
+		Store: f.store, Tracker: f.tracker, Forge: f.forge, Runtime: f.runtime, PollInterval: time.Millisecond,
+		PullRequestInterval: time.Nanosecond, Clock: &tickingClock{}, Hints: claude.Hints{}, inline: true,
 		OnEvent: func(e core.Event, s *core.State) {
 			f.events = append(f.events, e)
 			f.state = *s
@@ -218,7 +219,9 @@ func TestEngine_Run_OneWorker(t *testing.T) {
 				f.observes(7, nil, finished(7, core.ResultPROpen))
 				f.cleansUp(7)
 			},
-			want:   append([]core.EventType{core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerObserved, core.EventWorkerFinished}, merged...),
+			want: append([]core.EventType{
+				core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerObserved, core.EventWorkerFinished,
+			}, merged...),
 			reason: core.ReasonDone, phase: core.PhaseFinished,
 		},
 		{
@@ -482,11 +485,14 @@ func TestEngine_Run_InterruptedEarly(t *testing.T) {
 		f := newFixture(t, store.NewMemory(fixedClock{}))
 		f.backlog(7)
 
-		e := New(Config{Store: f.store, Tracker: f.tracker, Runtime: f.runtime, Hints: claude.Hints{}, OnEvent: func(ev core.Event, _ *core.State) {
-			if ev.Type == core.EventBacklogObserved {
-				cancel()
-			}
-		}})
+		e := New(Config{
+			Store: f.store, Tracker: f.tracker, Runtime: f.runtime, Hints: claude.Hints{},
+			OnEvent: func(ev core.Event, _ *core.State) {
+				if ev.Type == core.EventBacklogObserved {
+					cancel()
+				}
+			},
+		})
 
 		require.NoError(t, e.Run(ctx, testConfig()))
 

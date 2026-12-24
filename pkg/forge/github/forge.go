@@ -59,8 +59,8 @@ func New(gh Runner) *Forge {
 // may also use the name GitHub gives a repository that was renamed.
 //
 // It returns an error wrapping ErrNotPullRequest when url names no pull request, ErrOtherRepository when it names one
-// outside repo, core.ErrNoPullRequest, like these two, when gh finds no such pull request, ErrBadResponse or ErrUnexpectedState when gh's answer makes no sense, and gh's error when the pull
-// request cannot be read.
+// outside repo, core.ErrNoPullRequest, like these two, when gh finds no such pull request, ErrBadResponse or
+// ErrUnexpectedState when gh's answer makes no sense, and gh's error when the pull request cannot be read.
 func (f *Forge) PullRequestState(ctx context.Context, repo, url string) (core.PullRequestState, error) {
 	named, number, err := parsePullRequest(url)
 	if err != nil {

@@ -44,7 +44,9 @@ func TestRuntime_StartWorker(t *testing.T) {
 			ref, err := tr.r.StartWorker(t.Context(), cmd)
 
 			require.NoError(t, err)
-			assert.Equal(t, core.WorkerRef{ID: "sess_aaaa0001-0000-4000-8000-000000000001", SessionID: "sess_aaaa0001-0000-4000-8000-000000000001"}, ref)
+			assert.Equal(t, core.WorkerRef{
+				ID: "sess_aaaa0001-0000-4000-8000-000000000001", SessionID: "sess_aaaa0001-0000-4000-8000-000000000001",
+			}, ref)
 
 			jobDir := filepath.Join(tr.gitDir, "muster", "kiro", "issue-7")
 			j, err := readJob(jobDir)

@@ -173,7 +173,8 @@ func closesFence(line, fence string) bool {
 // BuildQueue ("#n" for the same repository). The source is, in this order of preference, an issue named by a marker
 // such as "follow-up of #n", "follow-up to", "found in", "found while working on" or "source:" (case ignored, "#n"
 // or a github.com/<repo>/issues/n URL), else the first issue the body refers to ("#n" or such a URL) that is not one
-// of its blockers (those of "blockers" and every one TextBlockers finds in the body, open or not). The issue itself is never its own source.
+// of its blockers (those of "blockers" and every one TextBlockers finds in the body, open or not). The issue itself is
+// never its own source.
 func FollowUpSource(body, repo string, self int, blockers []string) int {
 	// The URL is matched ignoring case, as GitHub treats owner and repository names.
 	url := `(?i:github\.com/` + regexp.QuoteMeta(repo) + `/issues/)(\d+)`

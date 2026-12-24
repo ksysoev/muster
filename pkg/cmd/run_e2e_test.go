@@ -27,9 +27,9 @@ import (
 // per call, session-<n> is the session for issue n, and result-<n>, once a test writes it, is what that worker reports.
 // rm removes a worker, unless the file refuse-rm says why not. %CONFIG% is Claude Code's configuration directory.
 // While ask-<n> is there the worker has asked what it says, and while perm-<n> is there it waits for a permission. stop
-// stops a worker, also when the file refuse-stop makes it fail, and resuming a stopped one writes the message to answered-<n>, unless the file refuse-resume is there.
-// Every message is added to messages-<n> as well, which a new result does not remove.
-// A worker that was sent back a fix, and was not resumed, waits as one with a result does.
+// stops a worker, also when the file refuse-stop makes it fail, and resuming a stopped one writes the message to
+// answered-<n>, unless the file refuse-resume is there. Every message is added to messages-<n> as well, which a new
+// result does not remove. A worker that was sent back a fix, and was not resumed, waits as one with a result does.
 const fakeClaudeScript = `#!/bin/sh
 cd "$(dirname "$0")" || exit 1
 repo="$OLDPWD"
@@ -97,8 +97,9 @@ esac
 `
 
 // fakeGHScript answers what muster run asks gh about o/repo, which has the ready issues 7 and 8, issue 9 when the file
-// nine is there, which waits for issue 7, and the milestones in the file milestones (a JSON list, none by default). Pull request 4<n> is the one for issue 7+n. It is in the
-// state in the file pr-4<n>, open when there is none, and 40 is listed with issue 7 while that file says OPEN; once the number in the file merge-in is used up, one look at a
+// nine is there, which waits for issue 7, and the milestones in the file milestones (a JSON list, none by default).
+// Pull request 4<n> is the one for issue 7+n. It is in the state in the file pr-4<n>, open when there is none, and 40
+// is listed with issue 7 while that file says OPEN; once the number in the file merge-in is used up, one look at a
 // time, every pull request is merged and its issue closed. Its files are in %GITHUB%.
 //
 // The checks of a pull request passed, or are what the file checks-4<n> says. A merge is written to merges and is done
@@ -192,7 +193,8 @@ func newWorld(t *testing.T) *world {
 	t.Setenv("PATH", w.bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	script := strings.ReplaceAll(fakeClaudeScript, "%CONFIG%", w.config)
-	require.NoError(t, os.WriteFile(filepath.Join(w.bin, "claude"), []byte(script), 0o700)) //nolint:gosec // G306: the fake claude must be executable
+	//nolint:gosec // G306: the fake claude must be executable
+	require.NoError(t, os.WriteFile(filepath.Join(w.bin, "claude"), []byte(script), 0o700))
 
 	w.write(t, "x", w.config, "skills", "implement-issue", "SKILL.md")
 
@@ -486,7 +488,8 @@ func TestRun_PullRequestClosed(t *testing.T) {
 		_ = os.WriteFile(filepath.Join(w.github, "pr-40"), []byte("OPEN"), 0o600)
 		_ = os.WriteFile(filepath.Join(w.bin, "result-7"), []byte("status: pr-open https://github.com/o/repo/pull/40"), 0o600)
 	}, "#7 working\n")
-	out.when(t, func() { _ = os.WriteFile(filepath.Join(w.github, "pr-40"), []byte("CLOSED"), 0o600) }, "Waiting for you to merge or close #7 → ")
+	out.when(t, func() { _ = os.WriteFile(filepath.Join(w.github, "pr-40"), []byte("CLOSED"), 0o600) },
+		"Waiting for you to merge or close #7 → ")
 	require.NoError(t, w.muster(t.Context(), &out))
 	assert.True(t, strings.HasSuffix(out.messages(),
 		"#7: pull request is closed\nRun finished: nothing ready. Left: blocked #9 (by #7)\n"), out.messages())
@@ -928,7 +931,10 @@ func TestRunConfig_coreKiroTrustTools(t *testing.T) {
 		wantJSON string
 		tools    []string
 	}{
-		{name: "not set trusts all", wantJSON: `{"repo":"o/r","permission_mode":"","agent":"kiro","parallel":0,"update_every":0,"idle_exit":0,"no_merge":false}`},
+		{
+			name:     "not set trusts all",
+			wantJSON: `{"repo":"o/r","permission_mode":"","agent":"kiro","parallel":0,"update_every":0,"idle_exit":0,"no_merge":false}`,
+		},
 		{
 			name: "empty trusts none", tools: []string{},
 			wantJSON: `{"repo":"o/r","permission_mode":"","agent":"kiro","kiro_trust_tools":[],"parallel":0,"update_every":0,"idle_exit":0,"no_merge":false}`,

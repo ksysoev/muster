@@ -35,14 +35,16 @@ func checkRun(name, status, conclusion string, suite int, required bool) string 
 func page(fields, head, next string, checks ...string) string {
 	rollup := "null"
 	if len(checks) > 0 {
-		rollup = fmt.Sprintf(`{"contexts":{"pageInfo":{"hasNextPage":%t,"endCursor":%q},"nodes":[%s]}}`, next != "", next, strings.Join(checks, ","))
+		rollup = fmt.Sprintf(`{"contexts":{"pageInfo":{"hasNextPage":%t,"endCursor":%q},"nodes":[%s]}}`,
+			next != "", next, strings.Join(checks, ","))
 	}
 
 	if fields == "" {
 		fields = `"state":"OPEN","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":null`
 	}
 
-	return fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"url":%q,"viewerDidAuthor":true,"createdAt":"2026-12-17T09:00:00Z","updatedAt":"2026-12-17T10:00:00Z","headRefOid":"abc",
+	return fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"url":%q,"viewerDidAuthor":true,"createdAt":"2026-12-17T09:00:00Z",`+
+		`"updatedAt":"2026-12-17T10:00:00Z","headRefOid":"abc",
 		"baseRefName":"main","baseRef":{"target":{"statusCheckRollup":{"state":"SUCCESS"}}},%s,
 		"commits":{"nodes":[{"commit":{"oid":%q,"committedDate":"2026-12-17T10:00:00Z","statusCheckRollup":%s}}]}}}}}`,
 		testPR, fields, head, rollup)
@@ -78,7 +80,8 @@ func TestForge_ReadGate(t *testing.T) {
 			out: page("", testHead, "", checkRun("ok", "COMPLETED", "SUCCESS", 1, true), checkRun("skipped", "COMPLETED", "SKIPPED", 1, false),
 				checkRun("failed", "COMPLETED", "FAILURE", 1, false), checkRun("canceled", "COMPLETED", "CANCELLED", 1, false),
 				checkRun("odd", "COMPLETED", "", 1, false), checkRun("runs", "IN_PROGRESS", "", 1, false),
-				`{"context":"status","state":"SUCCESS","isRequired":true}`, `{"context":"waits","state":"EXPECTED"}`, `{"context":"broken","state":"ERROR"}`),
+				`{"context":"status","state":"SUCCESS","isRequired":true}`,
+				`{"context":"waits","state":"EXPECTED"}`, `{"context":"broken","state":"ERROR"}`),
 		},
 		{
 			name: "no checks, with reviews", want: open(func(o *core.GateObserved) {
@@ -269,7 +272,12 @@ func TestForge_ReadGate_Errors(t *testing.T) {
 	}{
 		{name: "not read", url: testPR, ghErr: broken, wantErr: broken},
 		{name: "rate limited", url: testPR, ghErr: limited, wantErr: limited},
-		{name: "not found", url: testPR, ghErr: errors.New("gh: Could not resolve to a PullRequest with the number of 40."), wantErr: core.ErrNoPullRequest}, //nolint:revive // error-strings: the message of gh, word for word
+		{
+			name: "not found", url: testPR,
+			//nolint:revive // error-strings: the message of gh, word for word
+			ghErr:   errors.New("gh: Could not resolve to a PullRequest with the number of 40."),
+			wantErr: core.ErrNoPullRequest,
+		},
 		{name: "not JSON", url: testPR, out: "", wantErr: ErrBadResponse},
 		{name: "no pull request", url: testPR, out: `{"data":{}}`, wantErr: ErrBadResponse},
 		{name: "unknown state", url: testPR, out: page(`"state":"ODD"`, testHead, ""), wantErr: ErrUnexpectedState},

@@ -54,18 +54,33 @@ func TestReduce_AnswerEvents(t *testing.T) {
 			name: "delivered", in: sent, typ: EventAnswerDelivered, payload: `{"issue":1,"id":"aaaa0001"}`,
 			want: &Answer{AskedAt: askedTime, GivenAt: finishTime, DeliveredAt: finishTime, Ask: "A?", Text: "a"},
 		},
-		{name: "delivered twice", in: delivered, typ: EventAnswerDelivered, payload: `{"issue":1,"id":"aaaa0001"}`, wantErr: "no answer is on its way"},
-		{name: "delivered without an answer", in: question, typ: EventAnswerDelivered, payload: `{"issue":1,"id":"aaaa0001"}`, wantErr: "no answer is on its way"},
+		{
+			name: "delivered twice", in: delivered, typ: EventAnswerDelivered, payload: `{"issue":1,"id":"aaaa0001"}`,
+			wantErr: "no answer is on its way",
+		},
+		{
+			name: "delivered without an answer", in: question, typ: EventAnswerDelivered, payload: `{"issue":1,"id":"aaaa0001"}`,
+			wantErr: "no answer is on its way",
+		},
 		{
 			name: "failed", in: sent, typ: EventAnswerFailed, payload: `{"issue":1,"id":"aaaa0001","reason":"no"}`,
 			want: &Answer{AskedAt: askedTime, GivenAt: finishTime, Ask: "A?", Text: "a", Failure: "no"},
 		},
 		{name: "not sent", in: sent, typ: EventAnswerFailed, payload: `{"issue":1,"id":"aaaa0001","reason":"no","not_sent":true}`},
-		{name: "not sent, no reason", in: sent, typ: EventAnswerFailed, payload: `{"issue":1,"id":"aaaa0001","not_sent":true}`, wantErr: "no reason"},
+		{
+			name: "not sent, no reason", in: sent, typ: EventAnswerFailed,
+			payload: `{"issue":1,"id":"aaaa0001","not_sent":true}`, wantErr: "no reason",
+		},
 		{name: "failed without a reason", in: sent, typ: EventAnswerFailed, payload: `{"issue":1,"id":"aaaa0001"}`, wantErr: "no reason"},
-		{name: "failed twice", in: failed, typ: EventAnswerFailed, payload: `{"issue":1,"id":"aaaa0001","reason":"no"}`, wantErr: "no answer is on its way"},
+		{
+			name: "failed twice", in: failed, typ: EventAnswerFailed, payload: `{"issue":1,"id":"aaaa0001","reason":"no"}`,
+			wantErr: "no answer is on its way",
+		},
 		{name: "other worker", in: sent, typ: EventAnswerFailed, payload: `{"issue":1,"id":"x","reason":"no"}`, wantErr: "no active worker"},
-		{name: "refused changes nothing", in: sent, typ: EventAnswerRefused, payload: `{"issue":99,"request":"r","reason":"no"}`, want: sent.Workers[1].Answer},
+		{
+			name: "refused changes nothing", in: sent, typ: EventAnswerRefused,
+			payload: `{"issue":99,"request":"r","reason":"no"}`, want: sent.Workers[1].Answer,
+		},
 		{name: "bad refusal", in: sent, typ: EventAnswerRefused, payload: `{"issue":"x"}`, wantErr: "bad payload"},
 	}
 
@@ -197,7 +212,10 @@ func TestCheckAnswer(t *testing.T) {
 		{name: "dialog", state: asking(BlockedOnDialog, "A?"), issue: 1, want: "which a message cannot answer: claude attach aaaa0001"},
 		{name: "working", state: workerState(PhaseWorking), issue: 1, want: "asks no question now, its worker is working"},
 		{name: "answered", state: answered(finishTime), issue: 1, item: 5, want: "was answered already"},
-		{name: "answered, not delivered", state: answered(time.Time{}), issue: 1, item: 5, want: "(claude rm aaaa0001 gives the worker up): claude attach aaaa0001 and paste it: a"},
+		{
+			name: "answered, not delivered", state: answered(time.Time{}), issue: 1, item: 5,
+			want: "(claude rm aaaa0001 gives the worker up): claude attach aaaa0001 and paste it: a",
+		},
 		{name: "question not seen", state: question, issue: 1, want: "asks something you may not have seen: A?"},
 		{name: "another question", state: question, issue: 1, item: 4, want: "asks something you may not have seen: A?"},
 	}

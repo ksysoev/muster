@@ -409,7 +409,10 @@ func TestEngine_Run_AttentionPause(t *testing.T) {
 		want   []string
 	}{
 		{name: "idle", before: sees(2, idle), after: join(sees(10, idle), sees(1, working))},
-		{name: "idle for long after", before: sees(2, idle), after: join(sees(25, idle), sees(1, working)), want: []string{"+stalled", "-stalled"}},
+		{
+			name: "idle for long after", before: sees(2, idle), after: join(sees(25, idle), sees(1, working)),
+			want: []string{"+stalled", "-stalled"},
+		},
 		{name: "stalled before", before: sees(25, idle), after: join(sees(25, idle), sees(1, working)), want: []string{"+stalled", "-stalled"}},
 		{
 			// The failure that the pause cut short is not one.

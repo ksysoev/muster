@@ -176,7 +176,8 @@ func (n *notifier) run(ctx context.Context, message string) (timedOut bool) {
 	ctx, cancel := context.WithTimeout(ctx, n.timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, n.args[0], append(slices.Clone(n.args[1:]), message)...) //nolint:gosec // G204: the user's own command, no shell is involved
+	//nolint:gosec // G204: the user's own command, no shell is involved
+	cmd := exec.CommandContext(ctx, n.args[0], append(slices.Clone(n.args[1:]), message)...)
 
 	// Ctrl-C in the terminal is for muster, which still sends what is left.
 	ownProcessGroup(cmd)

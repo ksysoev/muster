@@ -54,7 +54,8 @@ func TestForge_ReadFixContext_Red(t *testing.T) {
 	})
 
 	t.Run("one log that cannot be read", func(t *testing.T) {
-		gh := calls(t, []call{head, runs, log("1", "", errors.New("log expired")), log("4", "b\n", nil), log("5", "c\n", nil), log("6", "d\n", nil)})
+		gh := calls(t, []call{head, runs, log("1", "", errors.New("log expired")),
+			log("4", "b\n", nil), log("5", "c\n", nil), log("6", "d\n", nil)})
 
 		got := New(gh).ReadFixContext(t.Context(), "o/r", testPR, core.VerdictRed)
 
@@ -124,7 +125,8 @@ func TestForge_ReadFixContext_ChangesRequested(t *testing.T) {
 	t.Run("comments on the head commit", func(t *testing.T) {
 		comments := `[
 			{"user":{"login":"a"},"commit_id":"old","path":"x.go","line":3,"created_at":"2026-01-01T10:00:00Z","body":"before"},
-			{"user":{"login":"a"},"commit_id":"abc","path":"y.go","line":null,"original_line":7,"created_at":"2026-01-01T12:00:00Z","body":"b\u001b[0m"},
+			{"user":{"login":"a"},"commit_id":"abc","path":"y.go","line":null,"original_line":7,` +
+			`"created_at":"2026-01-01T12:00:00Z","body":"b\u001b[0m"},
 			{"user":{"login":"b"},"commit_id":"abc","path":"z.go","line":9,"created_at":"2026-01-01T11:00:00Z","body":"a"}]`
 		gh := calls(t, []call{head, reviewsCall(`[]`), commentsCall(comments)})
 
@@ -139,7 +141,8 @@ func TestForge_ReadFixContext_ChangesRequested(t *testing.T) {
 		items := make([]string, 0, 25)
 
 		for i := range 25 {
-			items = append(items, fmt.Sprintf(`{"user":{"login":"a"},"commit_id":"old","path":"f.go","line":%d,"created_at":"2026-01-01T10:%02d:00Z","body":"c%d"}`, i+1, i, i))
+			items = append(items, fmt.Sprintf(
+				`{"user":{"login":"a"},"commit_id":"old","path":"f.go","line":%d,"created_at":"2026-01-01T10:%02d:00Z","body":"c%d"}`, i+1, i, i))
 		}
 
 		gh := calls(t, []call{head, reviewsCall(`[]`), commentsCall("[" + strings.Join(items, ",") + "]")})

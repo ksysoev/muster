@@ -87,12 +87,16 @@ func TestForge_MergePullRequest(t *testing.T) {
 		{
 			name: "merge commit", want: core.MergeFinished{State: core.MergeDone, Method: "merge", Head: testHead},
 			calls: []call{
-				state("OPEN"), {args: methods, out: `{"mergeCommitAllowed":true,"rebaseMergeAllowed":true}`}, base, rules(`[[]]`), merge("merge", nil), state("MERGED"), head(testHead),
+				state("OPEN"), {args: methods, out: `{"mergeCommitAllowed":true,"rebaseMergeAllowed":true}`}, base, rules(`[[]]`),
+				merge("merge", nil), state("MERGED"), head(testHead),
 			},
 		},
 		{
 			name: "rebase", want: core.MergeFinished{State: core.MergeDone, Method: "rebase", Head: testHead},
-			calls: []call{state("OPEN"), {args: methods, out: `{"rebaseMergeAllowed":true}`}, base, rules(`[[]]`), merge("rebase", nil), state("MERGED"), head(testHead)},
+			calls: []call{
+				state("OPEN"), {args: methods, out: `{"rebaseMergeAllowed":true}`}, base, rules(`[[]]`), merge("rebase", nil),
+				state("MERGED"), head(testHead),
+			},
 		},
 		{
 			name: "queued", want: core.MergeFinished{State: core.MergeQueued, Method: "squash"},
@@ -120,7 +124,8 @@ func TestForge_MergePullRequest(t *testing.T) {
 			calls: []call{state("OPEN"), {args: methods, out: squash}, base, rules(`[[]]`), merge("squash", refused), state("OPEN")},
 		},
 		{
-			name: "merged although gh failed, head read and not the requested one", want: core.MergeFinished{State: core.MergeDone, Method: "squash", Head: "def"},
+			name:  "merged although gh failed, head read and not the requested one",
+			want:  core.MergeFinished{State: core.MergeDone, Method: "squash", Head: "def"},
 			calls: []call{state("OPEN"), {args: methods, out: all}, base, rules(`[[]]`), merge("squash", refused), state("MERGED"), head("def")},
 		},
 		{
@@ -138,7 +143,8 @@ func TestForge_MergePullRequest(t *testing.T) {
 			},
 		},
 		{
-			name: "all refused", wantErr: refused, wantMsg: "failed to merge the pull request: squash: gh pr merge failed (exit 1): not mergeable; merge: boom; rebase: gh pr merge failed (exit 1): not mergeable",
+			name: "all refused", wantErr: refused,
+			wantMsg: "failed to merge the pull request: squash: gh pr merge failed (exit 1): not mergeable; merge: boom; rebase: gh pr merge failed (exit 1): not mergeable",
 			calls: []call{
 				state("OPEN"), {args: methods, out: all}, base, rules(`[[]]`),
 				merge("squash", refused), state("OPEN"), merge("merge", errors.New("boom")), state("OPEN"), merge("rebase", refused), state("OPEN"),
@@ -168,14 +174,18 @@ func TestForge_MergePullRequest(t *testing.T) {
 		},
 		{
 			name: "state not read after a failed method", wantErr: refused,
-			calls: []call{state("OPEN"), {args: methods, out: all}, base, rules(`[[]]`), merge("squash", refused), {args: state("").args, err: errors.New("boom")}},
+			calls: []call{
+				state("OPEN"), {args: methods, out: all}, base, rules(`[[]]`), merge("squash", refused),
+				{args: state("").args, err: errors.New("boom")},
+			},
 		},
 		{name: "no method", wantErr: ErrNoMethod, calls: []call{state("OPEN"), {args: methods, out: `{}`}, base, rules(`[[]]`)}},
 		{
 			name: "ruleset allows rebase only", want: core.MergeFinished{State: core.MergeDone, Method: "rebase", Head: testHead},
 			calls: []call{
 				state("OPEN"), {args: methods, out: all}, base,
-				rules(`[[{"type":"pull_request","parameters":{"allowed_merge_methods":["rebase"]}}]]`), merge("rebase", nil), state("MERGED"), head(testHead),
+				rules(`[[{"type":"pull_request","parameters":{"allowed_merge_methods":["rebase"]}}]]`),
+				merge("rebase", nil), state("MERGED"), head(testHead),
 			},
 		},
 		{
@@ -194,7 +204,10 @@ func TestForge_MergePullRequest(t *testing.T) {
 		},
 		{
 			name: "rules not read", want: core.MergeFinished{State: core.MergeDone, Method: "squash", Head: testHead},
-			calls: []call{state("OPEN"), {args: methods, out: all}, base, {args: rules("").args, err: refused}, merge("squash", nil), state("MERGED"), head(testHead)},
+			calls: []call{
+				state("OPEN"), {args: methods, out: all}, base, {args: rules("").args, err: refused}, merge("squash", nil),
+				state("MERGED"), head(testHead),
+			},
 		},
 		{
 			name: "rule on a later page", want: core.MergeFinished{State: core.MergeDone, Method: "rebase", Head: testHead},
@@ -205,19 +218,29 @@ func TestForge_MergePullRequest(t *testing.T) {
 		},
 		{
 			name: "failed page, settings decide", want: core.MergeFinished{State: core.MergeDone, Method: "squash", Head: testHead},
-			calls: []call{state("OPEN"), {args: methods, out: all}, base, {args: rules("").args, err: errors.New("HTTP 502")}, merge("squash", nil), state("MERGED"), head(testHead)},
+			calls: []call{
+				state("OPEN"), {args: methods, out: all}, base, {args: rules("").args, err: errors.New("HTTP 502")},
+				merge("squash", nil), state("MERGED"), head(testHead),
+			},
 		},
 		{
 			name: "base branch not read, merge refused", wantErr: refused, wantMsg: "the rules of the base branch could not be read: boom",
-			calls: []call{state("OPEN"), {args: methods, out: squash}, {args: base.args, err: errors.New("boom")}, merge("squash", refused), state("OPEN")},
+			calls: []call{
+				state("OPEN"), {args: methods, out: squash}, {args: base.args, err: errors.New("boom")}, merge("squash", refused),
+				state("OPEN"),
+			},
 		},
 		{
 			name: "rules not JSON, merge refused", wantErr: refused, wantMsg: "the rules of base branch main could not be read: ",
 			calls: []call{state("OPEN"), {args: methods, out: squash}, base, rules(`oops`), merge("squash", refused), state("OPEN")},
 		},
 		{
-			name: "rules not read, merge refused", wantErr: refused, wantMsg: "(squash: gh pr merge failed (exit 1): not mergeable; the rules of base branch main could not be read: HTTP 404)",
-			calls: []call{state("OPEN"), {args: methods, out: squash}, base, {args: rules("").args, err: errors.New("HTTP 404")}, merge("squash", refused), state("OPEN")},
+			name: "rules not read, merge refused", wantErr: refused,
+			wantMsg: "(squash: gh pr merge failed (exit 1): not mergeable; the rules of base branch main could not be read: HTTP 404)",
+			calls: []call{
+				state("OPEN"), {args: methods, out: squash}, base, {args: rules("").args, err: errors.New("HTTP 404")},
+				merge("squash", refused), state("OPEN"),
+			},
 		},
 		{name: "methods not read", wantErr: refused, calls: []call{state("OPEN"), {args: methods, err: refused}}},
 		{name: "methods not JSON", wantErr: ErrBadResponse, calls: []call{state("OPEN"), {args: methods}}},
@@ -226,7 +249,8 @@ func TestForge_MergePullRequest(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := New(calls(t, tt.calls)).MergePullRequest(t.Context(), core.MergePullRequest{Issue: 7, Repo: "o/r", URL: testPR, Head: testHead})
+			got, err := New(calls(t, tt.calls)).MergePullRequest(t.Context(),
+				core.MergePullRequest{Issue: 7, Repo: "o/r", URL: testPR, Head: testHead})
 
 			require.ErrorIs(t, err, tt.wantErr)
 			assert.Equal(t, tt.want, got)
@@ -256,10 +280,19 @@ func TestForge_DeleteBranch(t *testing.T) {
 		name    string
 		calls   []call
 	}{
-		{name: "deleted", calls: []call{{args: view, out: merged}, {args: read, out: "abc\n"}, {args: based, out: "[]"}, {args: heads, out: "[]"}, {args: remove}}},
+		{
+			name: "deleted",
+			calls: []call{
+				{args: view, out: merged}, {args: read, out: "abc\n"}, {args: based, out: "[]"}, {args: heads, out: "[]"},
+				{args: remove},
+			},
+		},
 		{
 			name: "base of other pull requests", wantErr: ErrBranchInUse,
-			calls: []call{{args: view, out: merged}, {args: read, out: "abc\n"}, {args: based, out: `[{"number":41},{"number":42}]`}, {args: heads, out: "[]"}},
+			calls: []call{
+				{args: view, out: merged}, {args: read, out: "abc\n"}, {args: based, out: `[{"number":41},{"number":42}]`},
+				{args: heads, out: "[]"},
+			},
 		},
 		{
 			name: "head of another pull request", wantErr: ErrBranchInUse,
@@ -298,7 +331,13 @@ func TestForge_DeleteBranch(t *testing.T) {
 		{name: "not JSON", wantErr: ErrBadResponse, calls: []call{{args: view}}},
 		{name: "not read", wantErr: broken, calls: []call{{args: view, err: broken}}},
 		{name: "branch not read", wantErr: broken, calls: []call{{args: view, out: merged}, {args: read, err: broken}}},
-		{name: "refused", wantErr: broken, calls: []call{{args: view, out: merged}, {args: read, out: "abc"}, {args: based, out: "[]"}, {args: heads, out: "[]"}, {args: remove, err: broken}}},
+		{
+			name: "refused", wantErr: broken,
+			calls: []call{
+				{args: view, out: merged}, {args: read, out: "abc"}, {args: based, out: "[]"}, {args: heads, out: "[]"},
+				{args: remove, err: broken},
+			},
+		},
 	}
 
 	for _, tt := range tests {

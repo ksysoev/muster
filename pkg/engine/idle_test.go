@@ -189,7 +189,8 @@ type worktreeLeft struct {
 	issue int
 }
 
-func (w worktreeLeft) StartWorker(ctx context.Context, cmd core.StartWorker) (core.WorkerRef, error) { //nolint:gocritic // hugeParam: the signature is core.Runtime's
+//nolint:gocritic // hugeParam: the signature is core.Runtime's
+func (w worktreeLeft) StartWorker(ctx context.Context, cmd core.StartWorker) (core.WorkerRef, error) {
 	if cmd.Issue == w.issue {
 		return core.WorkerRef{}, core.NewWorktreeExistsError("/w")
 	}

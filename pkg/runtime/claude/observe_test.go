@@ -369,7 +369,8 @@ func TestRuntime_result_KeptNotes(t *testing.T) {
 
 func TestReadLastMessage(t *testing.T) {
 	line := func(text, extra string) string {
-		return `{"type":"assistant","timestamp":"2026-12-16T14:00:00Z"` + extra + `,"message":{"content":[{"type":"text","text":"` + text + `"}]}}` + "\n"
+		return `{"type":"assistant","timestamp":"2026-12-16T14:00:00Z"` + extra +
+			`,"message":{"content":[{"type":"text","text":"` + text + `"}]}}` + "\n"
 	}
 	noise := strings.Repeat(`{"type":"progress","note":"`+strings.Repeat("x", 80)+`"}`+"\n", 50)
 

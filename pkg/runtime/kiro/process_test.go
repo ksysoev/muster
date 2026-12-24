@@ -56,7 +56,10 @@ func TestProcesses_kiro(t *testing.T) {
 		{name: "another job directory", ps: "52 kiro-cli chat Keep your notes in " + dir + "0/implement-issue/70\n", job: job{}},
 		{name: "the job directory without kiro-cli", ps: "53 cat " + dir + "/stream.jsonl\n", job: job{}},
 		{name: "the session resumed", ps: "60 kiro-cli chat --resume-id sess_1\n", job: job{SessionID: "sess_1"}, wantPID: 60, want: true},
-		{name: "the session resumed with =", ps: "60 kiro-cli chat --resume-id=sess_1 --trust-all-tools\n", job: job{SessionID: "sess_1"}, wantPID: 60, want: true},
+		{
+			name: "the session resumed with =", ps: "60 kiro-cli chat --resume-id=sess_1 --trust-all-tools\n",
+			job: job{SessionID: "sess_1"}, wantPID: 60, want: true,
+		},
 		{name: "another session resumed", ps: "60 kiro-cli chat --resume-id sess_10\n", job: job{SessionID: "sess_1"}},
 		{name: "nothing", ps: "", job: job{PID: 41, SessionID: "sess_1"}},
 		{

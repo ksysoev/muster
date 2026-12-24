@@ -124,10 +124,20 @@ func TestRuntime_SendMessage_Sent(t *testing.T) {
 		keep      bool
 	}{
 		{name: "trusts what the worker was started with", keep: true, wantTrust: "--trust-all-tools"},
-		{name: "a run trusts its own settings, not the job's", opts: Options{TrustTools: []string{"read"}}, trust: "--trust-all-tools", wantTrust: "--trust-tools=read"},
+		{
+			name: "a run trusts its own settings, not the job's", opts: Options{TrustTools: []string{"read"}},
+			trust: "--trust-all-tools", wantTrust: "--trust-tools=read",
+		},
 		{name: "a run resumes a job of an older muster", trust: "", wantTrust: "--trust-all-tools"},
-		{name: "without the settings it trusts the tools of the job", opts: Options{TrustTools: []string{"read"}, TrustFromJob: true}, trust: "--trust-tools=fs_read,@git/status", wantTrust: "--trust-tools=fs_read,@git/status"},
-		{name: "without the settings it trusts all when the job does", opts: Options{TrustFromJob: true}, keep: true, wantTrust: "--trust-all-tools"},
+		{
+			name: "without the settings it trusts the tools of the job",
+			opts: Options{TrustTools: []string{"read"}, TrustFromJob: true}, trust: "--trust-tools=fs_read,@git/status",
+			wantTrust: "--trust-tools=fs_read,@git/status",
+		},
+		{
+			name: "without the settings it trusts all when the job does", opts: Options{TrustFromJob: true}, keep: true,
+			wantTrust: "--trust-all-tools",
+		},
 	}
 
 	for _, tt := range tests {
@@ -499,7 +509,8 @@ func TestRuntime_SendMessage_Refused(t *testing.T) {
 			},
 		},
 		{
-			name: "without the settings, a job of an older muster", want: "does not say which tools it trusts, open the session with: cd .muster/worktrees/issue-7 && kiro-cli chat --resume-id",
+			name: "without the settings, a job of an older muster",
+			want: "does not say which tools it trusts, open the session with: cd .muster/worktrees/issue-7 && kiro-cli chat --resume-id",
 			change: func(t *testing.T, tr *testRepo) {
 				t.Helper()
 

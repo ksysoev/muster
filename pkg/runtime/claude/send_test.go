@@ -189,7 +189,8 @@ func TestRuntime_ObserveWorkers_SubagentPrompts(t *testing.T) {
 	const waits = `"state":"blocked","waitingFor":"permission prompt","pid":1`
 
 	r, runner := newTestRuntime(t)
-	writeFile(t, `{"type":"assistant","timestamp":"2026-12-17T10:00:00Z","message":{"content":[{"type":"tool_use","name":"Agent","input":{"prompt":"x"}}]}}`,
+	writeFile(t, `{"type":"assistant","timestamp":"2026-12-17T10:00:00Z",`+
+		`"message":{"content":[{"type":"tool_use","name":"Agent","input":{"prompt":"x"}}]}}`,
 		r.configDir, "projects", "p", "sid-7.jsonl")
 
 	w := core.Worker{Phase: core.PhaseWorking}
@@ -257,7 +258,10 @@ func TestRuntime_ObserveWorkers_Why(t *testing.T) {
 			name: "end of the log", want: "PR: opening the pull request",
 			notes: map[string]string{"log.md": "# Log\n- CI: x\n\n- **PR: opening the pull request**\n\n", "plan.md": "Plan"},
 		},
-		{name: "plan while there is no log", notes: map[string]string{"plan.md": "# Plan\n\n## Size: small\n", "log.md": "\n"}, want: "Size: small"},
+		{
+			name:  "plan while there is no log",
+			notes: map[string]string{"plan.md": "# Plan\n\n## Size: small\n", "log.md": "\n"}, want: "Size: small",
+		},
 		{name: "long", notes: map[string]string{"log.md": strings.Repeat("é", 300)}, want: strings.Repeat("é", 199) + "…"},
 	}
 

@@ -22,7 +22,11 @@ func TestReadSessionID(t *testing.T) {
 		{name: "missing"},
 		{name: "empty", data: ""},
 		{name: "none yet", data: `{"type":"runStarted","data":{"engine":"v3"}}` + "\n"},
-		{name: "first one", data: `{"type":"runStarted","data":{}}` + "\n" + `{"type":"x","data":{"sessionId":"sess_1"}}` + "\n" + `{"data":{"sessionId":"sess_2"}}`, want: "sess_1"},
+		{
+			name: "first one",
+			data: `{"type":"runStarted","data":{}}` + "\n" + `{"type":"x","data":{"sessionId":"sess_1"}}` + "\n" + `{"data":{"sessionId":"sess_2"}}`,
+			want: "sess_1",
+		},
 		{name: "line being written", data: `{"type":"runStarted","data":{}}` + "\n" + `{"type":"x","data":{"sessi`},
 	}
 
@@ -63,8 +67,14 @@ func TestReadFinish(t *testing.T) {
 		{name: "empty"},
 		{name: "not finished", data: update + update},
 		{name: "finished", data: update + finished, want: finish{Status: "success", StopReason: "end_turn", FinalText: strings.Repeat("y", 500)}},
-		{name: "longer than the window", data: finished, want: finish{Status: "success", StopReason: "end_turn", FinalText: strings.Repeat("y", 500)}},
-		{name: "line being written after it", data: finished + `{"type":"sess`, want: finish{Status: "success", StopReason: "end_turn", FinalText: strings.Repeat("y", 500)}},
+		{
+			name: "longer than the window", data: finished,
+			want: finish{Status: "success", StopReason: "end_turn", FinalText: strings.Repeat("y", 500)},
+		},
+		{
+			name: "line being written after it", data: finished + `{"type":"sess`,
+			want: finish{Status: "success", StopReason: "end_turn", FinalText: strings.Repeat("y", 500)},
+		},
 		{name: "finished before more events", data: finished + update},
 	}
 
@@ -127,9 +137,10 @@ func TestReadResumed(t *testing.T) {
 			want:  resumed{sessions: true},
 		},
 		{
-			name:  "another session took a message",
-			after: `{"type":"sessionUpdate","data":{"sessionId":"sess_other","update":{"_meta":{"kiro":{"kind":"user_message_id_assigned"}}}}}` + "\n",
-			want:  resumed{sessions: true},
+			name: "another session took a message",
+			after: `{"type":"sessionUpdate","data":{"sessionId":"sess_other","update":{"_meta":{"kiro":{"kind":"user_message_id_assigned"}}}}}` +
+				"\n",
+			want: resumed{sessions: true},
 		},
 		{
 			name:  "a turn that failed first took nothing",
@@ -138,7 +149,8 @@ func TestReadResumed(t *testing.T) {
 		},
 		{
 			name: "a turn that failed after the message got its id took it",
-			after: `{"type":"sessionUpdate","data":{"sessionId":"` + id + `","update":{"_meta":{"kiro":{"kind":"user_message_id_assigned"}}}}}` + "\n" +
+			after: `{"type":"sessionUpdate","data":{"sessionId":"` + id +
+				`","update":{"_meta":{"kiro":{"kind":"user_message_id_assigned"}}}}}` + "\n" +
 				`{"type":"runFinished","data":{"sessionId":"` + id + `","status":"error"}}` + "\n",
 			want: resumed{taken: true, sessions: true},
 		},

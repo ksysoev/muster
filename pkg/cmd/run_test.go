@@ -144,7 +144,10 @@ func TestRun_Validation(t *testing.T) {
 		{name: "mode manual", args: []string{"--permission-mode=manual"}},
 		{name: "mode acceptEdits", args: []string{"--permission-mode=acceptEdits"}},
 		{name: "mode dontAsk", args: []string{"--permission-mode=dontAsk"}},
-		{name: "mode bypassPermissions", args: []string{"--permission-mode=bypassPermissions"}, wantErr: "must be one of auto, manual, acceptEdits, dontAsk"},
+		{
+			name: "mode bypassPermissions", args: []string{"--permission-mode=bypassPermissions"},
+			wantErr: "must be one of auto, manual, acceptEdits, dontAsk",
+		},
 		{name: "mode plan", args: []string{"--permission-mode=plan"}, wantErr: "must be one of auto, manual, acceptEdits, dontAsk"},
 		{name: "mode empty", args: []string{"--permission-mode="}, wantErr: "must be one of auto, manual, acceptEdits, dontAsk"},
 		{name: "parallel text", args: []string{"--parallel=abc"}, wantErr: "parallel \"abc\": must be a whole number from 1 to 5"},
@@ -406,7 +409,10 @@ func TestRun_Agent(t *testing.T) {
 		},
 		{name: "spaces around it", env: map[string]string{"MUSTER_AGENT": " kiro "}, want: "kiro", wantSet: true},
 		{name: "unknown flag value", args: []string{"--agent=codex"}, wantErr: `invalid agent "codex": must be one of claude, kiro`},
-		{name: "unknown env value", env: map[string]string{"MUSTER_AGENT": "Claude"}, wantErr: `invalid agent "Claude": must be one of claude, kiro`},
+		{
+			name: "unknown env value", env: map[string]string{"MUSTER_AGENT": "Claude"},
+			wantErr: `invalid agent "Claude": must be one of claude, kiro`,
+		},
 		{name: "unknown file value", file: "agent: gpt\n", wantErr: `invalid agent "gpt": must be one of claude, kiro`},
 		{name: "empty flag value", args: []string{"--agent="}, wantErr: `invalid agent "": must be one of claude, kiro`},
 	}

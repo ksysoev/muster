@@ -282,9 +282,9 @@ type streamState struct {
 
 // awaitTaken waits, for up to acceptWait, until the resumed run of the job j in the job directory dir has taken its
 // message, as its stream says after the size of before. It returns nil then. When the run exited without naming a
-// session, or with an error before it took the message, nothing was sent: the stream is put back as before and the error wraps core.ErrNotSent. Any other error, of
-// a run that exited after it loaded the session, that did not take the message in time or of a ctx canceled meanwhile,
-// means the message may have arrived.
+// session, or with an error before it took the message, nothing was sent: the stream is put back as before and the
+// error wraps core.ErrNotSent. Any other error, of a run that exited after it loaded the session, that did not take the
+// message in time or of a ctx canceled meanwhile, means the message may have arrived.
 func (r *Runtime) awaitTaken(ctx context.Context, dir string, j *job, before *streamState) error {
 	stream := filepath.Join(dir, streamFile)
 

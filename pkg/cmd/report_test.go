@@ -266,7 +266,10 @@ func TestReporter_Merge(t *testing.T) {
 		{name: "checks", worker: gate(core.VerdictPending, core.WaitChecks, "a,b"), want: "#7: pull request waits for its checks: a, b\n"},
 		{name: "first check", worker: gate(core.VerdictPending, core.WaitChecks, ""), want: "#7: pull request waits for its checks\n"},
 		{name: "review", worker: gate(core.VerdictPending, core.WaitReview, ""), want: "#7: pull request waits for a review\n"},
-		{name: "blocked", worker: gate(core.VerdictPending, core.WaitBlocked, ""), want: "#7: pull request is blocked by a rule of the repository\n"},
+		{
+			name: "blocked", worker: gate(core.VerdictPending, core.WaitBlocked, ""),
+			want: "#7: pull request is blocked by a rule of the repository\n",
+		},
 		{name: "mergeable", worker: gate(core.VerdictPending, core.WaitMergeable, "")},
 		{name: "queued", worker: queued(gate(core.VerdictPending, core.WaitChecks, "a"), core.MergeQueued)},
 		{name: "red", worker: gate(core.VerdictRed, "", "a,b"), want: "#7: pull request failed its checks: a, b" + left},
@@ -476,8 +479,9 @@ func TestReporter_Waiting(t *testing.T) {
 	delete(s.Workers, 7)
 	r.event(observed, &s)
 
-	assert.Equal(t, "Waiting for you to merge or close #7 → https://x/7, #8 → https://x/8 (Ctrl-C ends the wait, the same command resumes it)\n"+
-		"Waiting for you to merge or close #8 → https://x/8 (Ctrl-C ends the wait, the same command resumes it)\n", out.String())
+	assert.Equal(t,
+		"Waiting for you to merge or close #7 → https://x/7, #8 → https://x/8 (Ctrl-C ends the wait, the same command resumes it)\n"+
+			"Waiting for you to merge or close #8 → https://x/8 (Ctrl-C ends the wait, the same command resumes it)\n", out.String())
 
 	// A run that merges waits for the rest.
 	s.Run.Config.NoMerge = false
@@ -564,7 +568,8 @@ func TestReporter_Idle(t *testing.T) {
 	const resuming = "Resuming the run started at 2026-12-17T10:00:00Z\n"
 
 	assert.Equal(t, "queue empty, watching for new issues (30 min left)\n", prints(core.EventIdleStarted, start.Add(time.Second)))
-	assert.Equal(t, resuming+"Still watching for new issues (11 min left)\n", prints(core.EventRunResumed, start.Add(19*time.Minute+time.Second)))
+	assert.Equal(t, resuming+"Still watching for new issues (11 min left)\n",
+		prints(core.EventRunResumed, start.Add(19*time.Minute+time.Second)))
 	assert.Equal(t, resuming, prints(core.EventRunResumed, start.Add(time.Hour)))
 	assert.Equal(t, "Run finished: done\n", prints(core.EventRunFinished, start.Add(time.Minute)))
 

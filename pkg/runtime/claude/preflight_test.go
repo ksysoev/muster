@@ -108,9 +108,11 @@ func TestRuntime_MeteredSources(t *testing.T) {
 		{name: "bedrock switch", bedrock: "1", want: []string{"CLAUDE_CODE_USE_BEDROCK in the environment"}},
 		{name: "bedrock switch off", bedrock: "0"},
 		{
-			name:  "vertex and token in settings",
-			files: map[string]string{"conf/settings.json": `{"env":{"CLAUDE_CODE_USE_VERTEX":"1","ANTHROPIC_AUTH_TOKEN":"tok-secret","CLAUDE_CODE_USE_BEDROCK":"false"}}`},
-			want:  []string{"env.ANTHROPIC_AUTH_TOKEN in %DIR%/conf/settings.json", "env.CLAUDE_CODE_USE_VERTEX in %DIR%/conf/settings.json"},
+			name: "vertex and token in settings",
+			files: map[string]string{
+				"conf/settings.json": `{"env":{"CLAUDE_CODE_USE_VERTEX":"1","ANTHROPIC_AUTH_TOKEN":"tok-secret","CLAUDE_CODE_USE_BEDROCK":"false"}}`,
+			},
+			want: []string{"env.ANTHROPIC_AUTH_TOKEN in %DIR%/conf/settings.json", "env.CLAUDE_CODE_USE_VERTEX in %DIR%/conf/settings.json"},
 		},
 		{name: "metered login", auth: Auth{Method: "api_key"}, want: []string{"the login (authMethod api_key)"}},
 		{name: "console helper login", auth: Auth{Method: "api_key_helper"}, want: []string{"the login (authMethod api_key_helper)"}},

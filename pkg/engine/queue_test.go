@@ -741,7 +741,8 @@ func TestEngine_Run_OnlyUnclearStarts(t *testing.T) {
 // unclear is a world in which only the start of issue 1 has a clear outcome.
 type unclear struct{ *world }
 
-func (u unclear) StartWorker(ctx context.Context, cmd core.StartWorker) (core.WorkerRef, error) { //nolint:gocritic // hugeParam: the signature is core.Runtime's
+//nolint:gocritic // hugeParam: the signature is core.Runtime's
+func (u unclear) StartWorker(ctx context.Context, cmd core.StartWorker) (core.WorkerRef, error) {
 	if cmd.Issue != 1 {
 		return core.WorkerRef{}, core.ErrStartUnknown
 	}

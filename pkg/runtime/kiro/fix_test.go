@@ -97,7 +97,10 @@ func TestRuntime_PrepareFix_Refused(t *testing.T) {
 		gone   bool
 	}{
 		{name: "no file", want: `invalid file name ""`, change: func(_ *testing.T, _ *testRepo, cmd *core.PrepareFix) { cmd.File = "" }},
-		{name: "the result", want: "invalid file name", change: func(_ *testing.T, _ *testRepo, cmd *core.PrepareFix) { cmd.Aside = "result.md" }},
+		{
+			name: "the result", want: "invalid file name",
+			change: func(_ *testing.T, _ *testRepo, cmd *core.PrepareFix) { cmd.Aside = "result.md" },
+		},
 		{name: "a directory", want: "invalid file name", change: func(_ *testing.T, _ *testRepo, cmd *core.PrepareFix) { cmd.File = "a/b.md" }},
 		{name: "outside", want: "invalid file name", change: func(_ *testing.T, _ *testRepo, cmd *core.PrepareFix) { cmd.Aside = ".." }},
 		{

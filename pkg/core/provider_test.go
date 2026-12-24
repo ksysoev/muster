@@ -67,7 +67,8 @@ func TestReduce_ProviderEvents(t *testing.T) {
 			},
 		},
 		{
-			name: "another call, old names", in: backlogDown, typ: EventProviderDegraded, payload: `{"provider":"claude","call":"claude agents","error":"x"}`,
+			name: "another call, old names", in: backlogDown, typ: EventProviderDegraded,
+			payload: `{"provider":"claude","call":"claude agents","error":"x"}`,
 			want: map[string]Degradation{
 				CallBacklog: backlogDown.Degraded[CallBacklog],
 				CallAgents:  {Since: finishTime, Provider: ProviderAgent, Call: CallAgents, Error: "x", Failures: 1},
@@ -346,7 +347,12 @@ func TestLastLine(t *testing.T) {
 		want string
 	}{
 		{name: "one line", err: errors.New("  boom "), want: "boom"},
-		{name: "last line that is not blank", err: errors.New("gh failed:\nHTTP 502\n  bad gateway \n\n  \n"), want: "bad gateway"}, //nolint:revive // error-strings: what gh writes, with its line ends
+		{
+			name: "last line that is not blank",
+			//nolint:revive // error-strings: what gh writes, with its line ends
+			err:  errors.New("gh failed:\nHTTP 502\n  bad gateway \n\n  \n"),
+			want: "bad gateway",
+		},
 		{name: "wrapped", err: fmt.Errorf("read: %w", errors.New("x")), want: "read: x"},
 		{name: "blank", err: errors.New(" \n "), want: "unknown error"},
 		{name: "nil", want: "unknown error"},

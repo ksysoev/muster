@@ -67,7 +67,8 @@ const callTimeout = time.Minute
 // rateLimitTimeout limits the call of gh that asks GitHub when its rate limit is reset.
 const rateLimitTimeout = 15 * time.Second
 
-// ExecRunner runs the gh executable. A call takes no longer than a minute unless the caller sets a deadline. The zero value runs "gh" from PATH.
+// ExecRunner runs the gh executable. A call takes no longer than a minute unless the caller sets a deadline. The zero
+// value runs "gh" from PATH.
 type ExecRunner struct {
 	// Path is the gh executable to run, "gh" when empty.
 	Path string

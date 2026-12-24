@@ -100,7 +100,10 @@ func TestAttentionChanges(t *testing.T) {
 			name: "question answered", state: withItem(answered(finishTime), question), now: finishTime.Add(AnswerWait - 1),
 			resolved: []AttentionKind{AttentionQuestion},
 		},
-		{name: "question settled by the result", state: withItem(workerState(PhaseFinished), question), resolved: []AttentionKind{AttentionQuestion}},
+		{
+			name: "question settled by the result", state: withItem(workerState(PhaseFinished), question),
+			resolved: []AttentionKind{AttentionQuestion},
+		},
 
 		{
 			name: "dialog", state: asking(BlockedOnDialog, "A?"),
@@ -149,10 +152,14 @@ func TestAttentionChanges(t *testing.T) {
 		{name: "readable again", state: withItem(workerState(PhaseWorking), lost), resolved: []AttentionKind{AttentionUnreadable}},
 		{
 			name: "unreadable with no worker to watch", now: askedTime.Add(time.Hour),
-			state: withItem(changeWorker(unreadable, func(w *Worker) { w.Phase = PhaseFinished }), lost), resolved: []AttentionKind{AttentionUnreadable},
+			state:    withItem(changeWorker(unreadable, func(w *Worker) { w.Phase = PhaseFinished }), lost),
+			resolved: []AttentionKind{AttentionUnreadable},
 		},
 		{name: "nothing new of a worker that cannot be read", state: blind(idle), now: finishTime},
-		{name: "open item of a worker that cannot be read", state: withItem(blind(asking(BlockedOnPermission, "ls")), permission), now: finishTime},
+		{
+			name:  "open item of a worker that cannot be read",
+			state: withItem(blind(asking(BlockedOnPermission, "ls")), permission), now: finishTime,
+		},
 		{
 			name: "a result is read all the same", state: withItem(blind(workerState(PhaseFinished)), permission), now: finishTime,
 			resolved: []AttentionKind{AttentionPermission},

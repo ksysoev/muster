@@ -202,7 +202,8 @@ func TestRuntime_RemoveWorker_ByHand(t *testing.T) {
 	err := tr.r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"})
 
 	require.ErrorIs(t, err, ErrUnpushed)
-	require.ErrorContains(t, err, "remove the worktree yourself: git -C "+tr.r.dir+" worktree remove "+worktree+" && rm -r "+tr.r.jobDir("issue-7"))
+	require.ErrorContains(t, err,
+		"remove the worktree yourself: git -C "+tr.r.dir+" worktree remove "+worktree+" && rm -r "+tr.r.jobDir("issue-7"))
 	assert.DirExists(t, worktree, "nothing is removed")
 }
 

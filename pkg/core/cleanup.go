@@ -9,7 +9,8 @@ import (
 )
 
 // CleanupPhase is how far muster is with putting away a worker whose pull request is open, or merged when the run merges
-// pull requests: check the pull request, keep the worker's notes, remove the worker. Each step is taken only when the one before it went well.
+// pull requests: check the pull request, keep the worker's notes, remove the worker. Each step is taken only when the
+// one before it went well.
 type CleanupPhase string
 
 // Cleanup phases. A worker that is not to be cleaned up has the empty phase.

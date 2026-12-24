@@ -69,7 +69,8 @@ func newAnswerCommand(flags *cmdFlags) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&repo, "repo", "", "the repository, owner/repo or a GitHub URL (default: the origin remote of the current directory)")
+	cmd.Flags().StringVar(&repo, "repo", "",
+		"the repository, owner/repo or a GitHub URL (default: the origin remote of the current directory)")
 	cmd.Flags().String(flagName(keyMilestone), "", "the milestone of the run, title or number (default: the run without a milestone filter)")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "send without asking when the worker would bill metered usage")
 
