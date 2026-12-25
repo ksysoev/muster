@@ -116,17 +116,28 @@ func (r *Runtime) turnOver(ctx context.Context, id, worktree string, busy error)
 		return "", job{}, fmt.Errorf("%w: kiro-cli (pid %d) runs for session %s", busy, pid, id)
 	}
 
-	// The job is in reach of the worker, so what it names is used only when it is the worktree that the log has, where
-	// muster puts it.
-	if want := r.worktreePath(worktree); j.Worktree != worktree || !samePath(j.WorktreePath, want) {
-		return "", job{}, fmt.Errorf("the job of session %s names the worktree %q, not %q", id, j.WorktreePath, want)
-	}
-
-	if workfiles.IsGone(j.WorktreePath) {
-		return "", job{}, fmt.Errorf("the worktree %s of session %s is gone", j.WorktreePath, id)
+	if err := r.checkWorktree(id, worktree, &j); err != nil {
+		return "", job{}, err
 	}
 
 	return dir, j, nil
+}
+
+// checkWorktree returns an error unless the job j of the worker with the session id names the worktree called worktree,
+// as the log of the run has it, where muster puts it, and it is there. The job is in reach of the worker, so what it
+// names is used only then: the session is resumed nowhere else.
+func (r *Runtime) checkWorktree(id, worktree string, j *job) error {
+	want := r.worktreePath(worktree)
+
+	if j.Worktree != worktree || !samePath(j.WorktreePath, want) {
+		return fmt.Errorf("the job of session %s names the worktree %q, not %q", id, j.WorktreePath, want)
+	}
+
+	if workfiles.IsGone(want) {
+		return fmt.Errorf("the worktree %s of session %s is gone", want, id)
+	}
+
+	return nil
 }
 
 // asking returns an error wrapping ErrNotAsking unless the worker of the job j in the job directory dir ended its turn

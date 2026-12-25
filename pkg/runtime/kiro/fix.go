@@ -17,8 +17,8 @@ import (
 // get the message; nothing is written before. It is safe to repeat: a result that is not there any more was set aside
 // before. The job directory is the one named after cmd.Worktree, see locate.
 //
-// Its errors wrap core.ErrNotSent; also core.ErrWorkerGone for a worker without a job that names its session or whose
-// worktree is gone, as it can never be resumed, and ErrBusy when kiro-cli still runs after the wait.
+// Its errors wrap core.ErrNotSent; also core.ErrWorkerGone for a worker without a job that names its session and
+// its worktree, or whose worktree is gone, as it can never be resumed, and ErrBusy when kiro-cli still runs after the wait.
 //
 //nolint:gocritic // hugeParam: the signature is core.Runtime's
 func (r *Runtime) PrepareFix(ctx context.Context, cmd core.PrepareFix) (string, error) {
@@ -29,16 +29,17 @@ func (r *Runtime) PrepareFix(ctx context.Context, cmd core.PrepareFix) (string, 
 	}
 
 	dir, j, found, err := r.locate(cmd.ID, cmd.Worktree)
-	worktree := r.worktreePath(cmd.Worktree)
 
 	switch {
 	case err != nil:
 		return "", fmt.Errorf("%w: %w", core.ErrNotSent, err)
 	case !found:
 		return "", fmt.Errorf("%w: %w: no job of session %s", core.ErrNotSent, core.ErrWorkerGone, cmd.ID)
-	case workfiles.IsGone(worktree):
-		return "", fmt.Errorf("%w: %w: the worktree %s of session %s is gone", core.ErrNotSent, core.ErrWorkerGone,
-			worktree, cmd.ID)
+	}
+
+	// SendFix refuses such a job too, but the result would be set aside by then.
+	if err := r.checkWorktree(cmd.ID, cmd.Worktree, &j); err != nil {
+		return "", fmt.Errorf("%w: %w: %w", core.ErrNotSent, core.ErrWorkerGone, err)
 	}
 
 	if err := r.awaitIdle(ctx, dir, &j); err != nil {
