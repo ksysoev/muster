@@ -154,6 +154,8 @@ type SendFix struct {
 type PrepareFix struct {
 	// ID is the short id of the worker's session.
 	ID string
+	// Worktree is the name of the worker's git worktree, not its path.
+	Worktree string
 	// File is the name of the file with the details, without a directory.
 	File string
 	// Aside is the name that result.md is given, without a directory.

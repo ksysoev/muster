@@ -236,3 +236,38 @@ func TestCheckAnswer(t *testing.T) {
 		})
 	}
 }
+
+// The refusals pass the hints the name of the worktree that the log records.
+func TestCheckAnswer_Worktree(t *testing.T) {
+	const attach = "attach aaaa0001 in issue-1"
+
+	answered := func(delivered time.Time) State {
+		return changeWorker(asking(BlockedOnQuestion, "A?"), func(w *Worker) {
+			w.Answer = &Answer{AskedAt: askedTime, GivenAt: finishTime, DeliveredAt: delivered, Ask: "A?", Text: "a"}
+		})
+	}
+
+	tests := []struct {
+		name  string
+		want  string
+		state State
+	}{
+		{name: "permission", state: asking(BlockedOnPermission, "ls"), want: "which muster never gives: " + attach},
+		{name: "dialog", state: asking(BlockedOnDialog, "A?"), want: "which a message cannot answer: " + attach},
+		{name: "answered", state: answered(finishTime), want: "To add something: " + attach},
+		{
+			name: "answered, not delivered", state: answered(time.Time{}),
+			want: "(remove aaaa0001 in issue-1 gives the worker up): " + attach + " and paste it: a",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := changeWorker(tt.state, func(w *Worker) { w.Worktree = "issue-1" })
+
+			err := CheckAnswer(&s, &AnswerRequest{Issue: 1, Text: "b"}, worktreeHints{})
+
+			require.ErrorContains(t, err, tt.want)
+		})
+	}
+}

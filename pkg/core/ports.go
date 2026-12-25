@@ -166,10 +166,11 @@ func (e *WorktreeExistsError) Error() string {
 // Hints are the commands of the worker agent's own program that muster tells the user to type, and where the agent
 // keeps a worker's worktree. They are text for people; muster never runs them.
 type Hints interface {
-	// Attach returns the command that opens the session of worker id.
-	Attach(id string) string
-	// Remove returns the command that gives worker id up: it removes its session and worktree.
-	Remove(id string) string
+	// Attach returns the command that opens the session of worker id. worktree is the name of the worker's git worktree as
+	// the log records it, "" when it is not known.
+	Attach(id, worktree string) string
+	// Remove returns the command that gives worker id up: it removes its session and worktree. worktree is as for Attach.
+	Remove(id, worktree string) string
 	// Sessions returns the command that lists the agent's sessions, which is also how muster names that read.
 	Sessions() string
 	// InspectSessions returns the command that shows the sessions with the details muster reads.

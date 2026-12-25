@@ -207,40 +207,45 @@ func TestRuntime_ObserveWorkers_FailedTurn(t *testing.T) {
 	assert.Equal(t, core.WorkerObserved{Issue: 7, ID: "sess_1", State: core.WorkerEnded, EndState: core.EndFailed}, obs[0].Observed)
 }
 
-// A job that was not written after the session id was read is found by the id in its stream.
+// A job that was not written after the session id was read has the id in its stream.
 func TestRuntime_ObserveWorkers_NoSessionIDInJob(t *testing.T) {
-	tests := []struct {
-		name     string
-		worktree string
-	}{
-		{name: "by worktree", worktree: "issue-7"},
-		{name: "by session id", worktree: ""},
-	}
+	tr := newTestRepo(t)
+	ref := tr.start(t, "working", "30")
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	dir := tr.r.jobDir("issue-7")
+	j, err := readJob(dir)
+	require.NoError(t, err)
+
+	j.SessionID = ""
+	require.NoError(t, writeJob(dir, &j))
+
+	obs, err := tr.r.ObserveWorkers(t.Context(), []core.Worker{worker(ref.ID, time.Now().Add(-time.Minute))})
+
+	require.NoError(t, err)
+	require.Len(t, obs, 1)
+	assert.Equal(t, core.WorkerWorking, obs[0].Observed.State)
+
+	err = tr.r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"})
+	require.ErrorIs(t, err, ErrStillRunning)
+	assert.DirExists(t, dir)
+}
+
+// A worker whose worktree name is empty or invalid, as a damaged log gives, is gone: a job that claims its session id is
+// not taken for its own.
+func TestRuntime_ObserveWorkers_NoWorktreeName(t *testing.T) {
+	for _, name := range []string{"", ".", "../x"} {
+		t.Run("worktree "+name, func(t *testing.T) {
 			tr := newTestRepo(t)
 			ref := tr.start(t, "working", "30")
 
-			dir := tr.r.jobDir("issue-7")
-			j, err := readJob(dir)
-			require.NoError(t, err)
-
-			j.SessionID = ""
-			require.NoError(t, writeJob(dir, &j))
-
 			w := worker(ref.ID, time.Now().Add(-time.Minute))
-			w.Worktree = tt.worktree
+			w.Worktree = name
 
 			obs, err := tr.r.ObserveWorkers(t.Context(), []core.Worker{w})
 
 			require.NoError(t, err)
 			require.Len(t, obs, 1)
-			assert.Equal(t, core.WorkerWorking, obs[0].Observed.State)
-
-			err = tr.r.RemoveWorker(t.Context(), core.RemoveWorker{Issue: 7, ID: ref.ID, Worktree: "issue-7"})
-			require.ErrorIs(t, err, ErrStillRunning)
-			assert.DirExists(t, dir)
+			assert.Equal(t, core.WorkerObserved{Issue: 7, ID: ref.ID, State: core.WorkerEnded, EndState: core.EndGone}, obs[0].Observed)
 		})
 	}
 }

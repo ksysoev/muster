@@ -67,7 +67,7 @@ func (r *reporter) event(e core.Event, s *core.State) { //nolint:gocritic // hug
 	case core.EventBacklogObserved:
 		r.waits(s)
 	case core.EventIssueChanged:
-		r.change(&e)
+		r.change(&e, s)
 	case core.EventIdleStarted:
 		r.line("queue empty, watching for new issues (%d min left)", minutesLeft(s.Idle, e.Time))
 	case core.EventWorkerStarting, core.EventWorkerStarted, core.EventWorkerStartFailed, core.EventWorkerObserved, core.EventWorkerFinished:
@@ -182,8 +182,9 @@ func (r *reporter) answer(e *core.Event, s *core.State) {
 			return
 		}
 
+		worktree := s.Workers[p.Issue].Worktree
 		r.line("#%d: your answer was not delivered (%s), paste it yourself: %s, or give the worker up: %s",
-			p.Issue, p.Reason, r.hints.Attach(p.ID), r.hints.Remove(p.ID))
+			p.Issue, p.Reason, r.hints.Attach(p.ID, worktree), r.hints.Remove(p.ID, worktree))
 	default:
 		r.line("#%d: answer refused: %s", p.Issue, p.Reason)
 	}
@@ -220,7 +221,8 @@ func (r *reporter) fix(e *core.Event, s *core.State) error {
 			return nil
 		}
 
-		r.line("#%d: the fix may not have reached worker %s (%s), paste it yourself: %s", p.Issue, p.ID, p.Reason, r.hints.Attach(p.ID))
+		r.line("#%d: the fix may not have reached worker %s (%s), paste it yourself: %s",
+			p.Issue, p.ID, p.Reason, r.hints.Attach(p.ID, w.Worktree))
 	default:
 		var g core.GaveUp
 		if err := decodeEvent(e, &g); err != nil {
@@ -233,7 +235,7 @@ func (r *reporter) fix(e *core.Event, s *core.State) error {
 			return nil
 		}
 
-		r.line("#%d: gave up on %s (%s), worker %s kept: %s", g.Issue, g.URL, gaveUpText(&w), w.ID, r.hints.Attach(w.ID))
+		r.line("#%d: gave up on %s (%s), worker %s kept: %s", g.Issue, g.URL, gaveUpText(&w), w.ID, r.hints.Attach(w.ID, w.Worktree))
 	}
 
 	return nil
@@ -258,8 +260,8 @@ func gaveUpText(w *core.Worker) string {
 	return fmt.Sprintf("%s after %d fixes", verdict.String(), core.MaxFixes)
 }
 
-// change prints how an issue of the backlog changed, as recorded by e.
-func (r *reporter) change(e *core.Event) {
+// change prints how an issue of the backlog changed, as recorded by e, where s is the state after e.
+func (r *reporter) change(e *core.Event, s *core.State) {
 	var p core.IssueChanged
 	if err := json.Unmarshal(e.Payload, &p); err != nil {
 		slog.Warn("Event not shown", slog.String("type", string(e.Type)), slog.Any("error", err))
@@ -276,7 +278,8 @@ func (r *reporter) change(e *core.Event) {
 
 		r.line("%s #%d %s%s", p.Kind, p.Issue, p.Status, within(detail))
 	case p.Worker != "":
-		r.line("gone #%d %s: closed or not in scope any more, its worker keeps running: %s", p.Issue, p.Worker, r.hints.Attach(p.Worker))
+		r.line("gone #%d %s: closed or not in scope any more, its worker keeps running: %s",
+			p.Issue, p.Worker, r.hints.Attach(p.Worker, s.Workers[p.Issue].Worktree))
 	default:
 		r.line("gone #%d: closed or not in scope any more", p.Issue)
 	}
@@ -526,7 +529,7 @@ func (r *reporter) resumed(s *core.State, now time.Time) {
 		}
 
 		if w.Active() && w.ID != "" {
-			r.line("#%d already has session %s (%s), look in with: %s", w.Issue, w.Name, w.ID, r.hints.Attach(w.ID))
+			r.line("#%d already has session %s (%s), look in with: %s", w.Issue, w.Name, w.ID, r.hints.Attach(w.ID, w.Worktree))
 
 			// Only changes are events, so a worker that is idle already would not be mentioned again.
 			if w.Phase == core.PhaseIdle {
@@ -551,7 +554,7 @@ func (r *reporter) worker(w *core.Worker) {
 		r.line("#%d starting, this can take a minute", w.Issue)
 	case core.PhaseStarted:
 		r.line("#%d started: session %s (%s) in %s, look in with: %s",
-			w.Issue, w.Name, w.ID, worktreeAt(w, r.hints), r.hints.Attach(w.ID))
+			w.Issue, w.Name, w.ID, worktreeAt(w, r.hints), r.hints.Attach(w.ID, w.Worktree))
 	case core.PhaseStartFailed:
 		if w.StartFailure == core.StartFailedWorktreeExists {
 			r.line("#%d not started: %s, left from an earlier run? muster leaves it alone", w.Issue, w.Reason)
@@ -563,7 +566,7 @@ func (r *reporter) worker(w *core.Worker) {
 	case core.PhaseWorking:
 		r.line("#%d working", w.Issue)
 	case core.PhaseIdle:
-		r.line("#%d idle with no result yet, it may wait for a background job or for you: %s", w.Issue, r.hints.Attach(w.ID))
+		r.line("#%d idle with no result yet, it may wait for a background job or for you: %s", w.Issue, r.hints.Attach(w.ID, w.Worktree))
 	case core.PhaseEnded:
 		if w.EndState == core.EndGone {
 			r.line("#%d ended without a result (%s)", w.Issue, w.EndState)
@@ -571,7 +574,7 @@ func (r *reporter) worker(w *core.Worker) {
 			return
 		}
 
-		r.line("#%d ended without a result (%s): %s", w.Issue, w.EndState, r.hints.Attach(w.ID))
+		r.line("#%d ended without a result (%s): %s", w.Issue, w.EndState, r.hints.Attach(w.ID, w.Worktree))
 	case core.PhaseFinished:
 		r.result(w)
 	default:
@@ -581,7 +584,7 @@ func (r *reporter) worker(w *core.Worker) {
 // result prints the result w reported.
 func (r *reporter) result(w *core.Worker) {
 	if w.Result.Status != core.ResultPROpen {
-		r.line("#%d %s: %s — %s", w.Issue, w.Result.Status, w.Result.Reason, r.hints.Attach(w.ID))
+		r.line("#%d %s: %s — %s", w.Issue, w.Result.Status, w.Result.Reason, r.hints.Attach(w.ID, w.Worktree))
 
 		return
 	}

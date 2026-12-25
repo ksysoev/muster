@@ -15,10 +15,12 @@ import (
 // aside, so that the worker counts as working again until it writes a new one. It returns the absolute path of the
 // details. It first waits, for up to endWait, until no kiro-cli runs for the worker, as one that still works would not
 // get the message; nothing is written before. It is safe to repeat: a result that is not there any more was set aside
-// before.
+// before. The job directory is the one named after cmd.Worktree, see locate.
 //
-// Its errors wrap core.ErrNotSent; also core.ErrWorkerGone for a worker without a job directory or whose worktree is
-// gone, as it can never be resumed, and ErrBusy when kiro-cli still runs after the wait.
+// Its errors wrap core.ErrNotSent; also core.ErrWorkerGone for a worker without a job that names its session and
+// its worktree, or whose worktree is gone, as it can never be resumed, and ErrBusy when kiro-cli still runs after the wait.
+//
+//nolint:gocritic // hugeParam: the signature is core.Runtime's
 func (r *Runtime) PrepareFix(ctx context.Context, cmd core.PrepareFix) (string, error) {
 	for _, name := range []string{cmd.File, cmd.Aside} {
 		if name == "" || name == workfiles.ResultFile || filepath.Base(name) != name || !filepath.IsLocal(name) {
@@ -26,16 +28,18 @@ func (r *Runtime) PrepareFix(ctx context.Context, cmd core.PrepareFix) (string, 
 		}
 	}
 
-	dir, j, found, err := r.locate(cmd.ID, "")
+	dir, j, found, err := r.locate(cmd.ID, cmd.Worktree)
 
 	switch {
 	case err != nil:
 		return "", fmt.Errorf("%w: %w", core.ErrNotSent, err)
 	case !found:
 		return "", fmt.Errorf("%w: %w: no job of session %s", core.ErrNotSent, core.ErrWorkerGone, cmd.ID)
-	case workfiles.IsGone(j.WorktreePath):
-		return "", fmt.Errorf("%w: %w: the worktree %s of session %s is gone", core.ErrNotSent, core.ErrWorkerGone,
-			j.WorktreePath, cmd.ID)
+	}
+
+	// SendFix refuses such a job too, but the result would be set aside by then.
+	if err := r.checkWorktree(cmd.ID, cmd.Worktree, &j); err != nil {
+		return "", fmt.Errorf("%w: %w: %w", core.ErrNotSent, core.ErrWorkerGone, err)
 	}
 
 	if err := r.awaitIdle(ctx, dir, &j); err != nil {

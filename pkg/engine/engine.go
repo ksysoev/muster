@@ -761,7 +761,7 @@ func (e *Engine) sendFix(ctx context.Context, cmd *core.Command) error {
 	}
 
 	path, err := e.cfg.Runtime.PrepareFix(ctx, core.PrepareFix{
-		Issue: p.Issue, ID: p.ID, File: p.File, Aside: p.Aside, Details: core.FixDetails(&p, &read),
+		Issue: p.Issue, ID: p.ID, Worktree: p.Worktree, File: p.File, Aside: p.Aside, Details: core.FixDetails(&p, &read),
 	})
 
 	switch {

@@ -214,7 +214,7 @@ func (r *finalReport) failed() []string {
 	for _, issue := range slices.Sorted(maps.Keys(s.Workers)) {
 		w := s.Workers[issue]
 		ref := issueRef(issue)
-		attach := r.hints.Attach(w.ID)
+		attach := r.hints.Attach(w.ID, w.Worktree)
 
 		switch {
 		case w.Phase == core.PhaseStartFailed:

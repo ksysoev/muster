@@ -309,7 +309,7 @@ func gateMergeText(w *core.Worker, cfg *core.RunConfig) string {
 
 // blockedText says what the worker w waits for, or "-" when it waits for nothing.
 func blockedText(w *core.Worker, s *core.State, loc *time.Location, hints core.Hints) string {
-	attach := hints.Attach(w.ID)
+	attach := hints.Attach(w.ID, w.Worktree)
 
 	switch w.Phase {
 	case core.PhaseFinished:

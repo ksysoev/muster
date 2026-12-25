@@ -29,8 +29,8 @@ var (
 const endWait = 2 * time.Minute
 
 // KeepNotes copies the notes of a worker from its job directory, which RemoveWorker deletes, to implement-issue/<issue>
-// in the git directory of the checkout. The job directory is found as RemoveWorker finds it: by the session id, or as
-// the one named after cmd.Worktree, so that no notes are deleted that were not kept. The copy is made next to its final
+// in the git directory of the checkout. The job directory is found as RemoveWorker finds it: it is the one named after
+// cmd.Worktree, whatever its job.json says, so that no notes are deleted that were not kept. The copy is made next to its final
 // place, compared with the notes and only then put there, so a failure leaves nothing half done. Notes of an earlier
 // worker that are in the way are renamed to <issue>.prev-<timestamp>. Once the job directory is gone, the notes kept
 // before are found there.

@@ -32,7 +32,9 @@ func (tr *testRepo) finishedWorker(t *testing.T) {
 
 // prepareCmd is the command that prepares the first fix of the worker for issue 7.
 func prepareCmd() core.PrepareFix {
-	return core.PrepareFix{ID: doneID, Issue: 7, File: "merge-fix-1.md", Aside: "result-1.md", Details: "CI failed: lint"}
+	return core.PrepareFix{
+		ID: doneID, Worktree: "issue-7", Issue: 7, File: "merge-fix-1.md", Aside: "result-1.md", Details: "CI failed: lint",
+	}
 }
 
 func TestRuntime_PrepareFix(t *testing.T) {
@@ -114,6 +116,21 @@ func TestRuntime_PrepareFix_Refused(t *testing.T) {
 				require.NoError(t, os.RemoveAll(tr.r.worktreePath("issue-7")))
 			},
 		},
+		{
+			name: "the job names a path that is not there", want: "names the worktree", gone: true,
+			change: func(t *testing.T, tr *testRepo, _ *core.PrepareFix) {
+				t.Helper()
+				tr.renameWorktree(t, "issue-7", filepath.Join(tr.dir, "moved", "issue-7"))
+			},
+		},
+		{
+			name: "the job names the worktree of another worker", want: "names the worktree", gone: true,
+			change: func(t *testing.T, tr *testRepo, _ *core.PrepareFix) {
+				t.Helper()
+				require.NoError(t, os.MkdirAll(tr.r.worktreePath("issue-10"), 0o750))
+				tr.renameWorktree(t, "issue-10", tr.r.worktreePath("issue-10"))
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -133,6 +150,18 @@ func TestRuntime_PrepareFix_Refused(t *testing.T) {
 			assertNotesUntouched(t, tr)
 		})
 	}
+}
+
+// renameWorktree makes the job of the worker for issue 7 name another worktree, called name at path.
+func (tr *testRepo) renameWorktree(t *testing.T, name, path string) {
+	t.Helper()
+
+	dir := tr.r.jobDir("issue-7")
+	j, err := readJob(dir)
+	require.NoError(t, err)
+
+	j.Worktree, j.WorktreePath = name, path
+	require.NoError(t, writeJob(dir, &j))
 }
 
 func TestRuntime_PrepareFix_Busy(t *testing.T) {

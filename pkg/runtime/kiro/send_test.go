@@ -519,6 +519,20 @@ func TestRuntime_SendMessage_Refused(t *testing.T) {
 			},
 		},
 		{
+			name: "the job names the worktree of another worker", want: "names the worktree",
+			change: func(t *testing.T, tr *testRepo) {
+				t.Helper()
+
+				dir := tr.r.jobDir("issue-7")
+				j, err := readJob(dir)
+				require.NoError(t, err)
+
+				j.Worktree, j.WorktreePath = "issue-10", tr.r.worktreePath("issue-10")
+				require.NoError(t, os.MkdirAll(j.WorktreePath, 0o750))
+				require.NoError(t, writeJob(dir, &j))
+			},
+		},
+		{
 			name: "without the settings, a job of an older muster",
 			want: "does not say which tools it trusts, open the session with: cd .muster/worktrees/issue-7 && kiro-cli chat --resume-id",
 			change: func(t *testing.T, tr *testRepo) {

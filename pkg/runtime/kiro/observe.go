@@ -15,8 +15,9 @@ import (
 
 // ObserveWorkers reports the result of every worker that wrote one and the state of the others, from their job
 // directories: a worker whose kiro-cli runs is working; one whose kiro-cli is gone ended its turn, with a question, with
-// nothing more to do, or with a failure; one without a job directory is gone. Workers whose job cannot be read are left
-// out, next to an error that wraps core.ErrWorkersUnreadable when that is so for all of them.
+// nothing more to do, or with a failure; one without a job directory, or whose job names another session, is gone.
+// Workers whose job cannot be read are left out, next to an error that wraps core.ErrWorkersUnreadable when that is so
+// for all of them.
 func (r *Runtime) ObserveWorkers(ctx context.Context, workers []core.Worker) ([]core.Observation, error) {
 	var (
 		obs  []core.Observation
@@ -134,8 +135,8 @@ func (r *Runtime) ReadResults(_ context.Context, workers []core.Worker) ([]core.
 	return results, errors.Join(errs...)
 }
 
-// notesJob says where the notes of the worker with the session id about issue are, whose worktree is called worktree
-// when that is not empty: in its job directory while that exists and has some.
+// notesJob says where the notes of the worker with the session id about issue are, whose worktree is called worktree: in
+// its job directory while locate finds it and it has some.
 func (r *Runtime) notesJob(issue int, id, worktree string) (workfiles.Job, error) {
 	dir, _, found, err := r.locate(id, worktree)
 	if err != nil {
