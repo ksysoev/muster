@@ -22,6 +22,8 @@ import (
 // more was set aside before. Its errors wrap core.ErrNotSent; also core.ErrWorkerGone and ErrNotListed for a session
 // that is not listed, core.ErrWorkerGone for one whose job directory is gone, and ErrBusy when the turn did not end in
 // time.
+//
+//nolint:gocritic // hugeParam: the signature is core.Runtime's
 func (r *Runtime) PrepareFix(ctx context.Context, cmd core.PrepareFix) (string, error) {
 	missing := false
 	over, err := r.awaitRow(ctx, cmd.ID, turnTimeout, func(a *agent) bool {

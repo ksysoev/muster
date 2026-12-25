@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 )
 
 var _ core.Hints = Hints{}
@@ -22,28 +23,28 @@ func NewHints(dir, gitDir string) Hints {
 	return Hints{dir: dir, gitDir: gitDir}
 }
 
-// Attach returns kiro-cli chat --resume-id with the id of the worker, run in its worktree, since the tools of a resumed
-// session work in the current directory. It is the command alone when the worker's job is not found. What it names is
-// quoted for a POSIX shell.
-func (h Hints) Attach(id string) string {
+// Attach returns kiro-cli chat --resume-id with the id of the worker, run in its worktree, which is called worktree,
+// since the tools of a resumed session work in the current directory. It is the command alone when the worker has no job
+// directory. What it names is quoted for a POSIX shell.
+func (h Hints) Attach(id, worktree string) string {
 	resume := kiroCLI + " chat --resume-id " + shellWord(id)
 
-	if name, ok := h.worktreeName(id); ok {
-		return "cd " + shellWord(h.Worktree(name)) + " && " + resume
+	if h.hasJob(worktree) {
+		return "cd " + shellWord(h.Worktree(worktree)) + " && " + resume
 	}
 
 	return resume
 }
 
-// Remove returns the commands that remove what muster removes of the worker: its worktree and its job directory, quoted
-// for a POSIX shell. When the worker's job is not found, it names the directory that holds every job.
-func (h Hints) Remove(id string) string {
-	name, ok := h.worktreeName(id)
-	if !ok {
+// Remove returns the commands that remove what muster removes of the worker whose worktree is called worktree: the
+// worktree and the job directory, quoted for a POSIX shell. When the worker has no job directory, it names the directory
+// that holds every job.
+func (h Hints) Remove(_, worktree string) string {
+	if !h.hasJob(worktree) {
 		return "git worktree remove " + worktreesDir + "/<name> && rm -r " + shellWord(h.Jobs()) + "/<name>"
 	}
 
-	return "git worktree remove " + shellWord(h.Worktree(name)) + " && rm -r " + shellWord(h.Jobs()+"/"+name)
+	return "git worktree remove " + shellWord(h.Worktree(worktree)) + " && rm -r " + shellWord(h.Jobs()+"/"+worktree)
 }
 
 // Sessions returns kiro-cli chat --list-sessions, which lists the sessions.
@@ -68,21 +69,10 @@ func (Hints) Worktree(name string) string {
 	return worktreesDir + "/" + name
 }
 
-// worktreeName returns the name of the worktree of the worker with the session id, false when its job is not found. It
-// is the name of the job directory: the worker can write job.json, so the worktree that it names is not trusted.
-func (h Hints) worktreeName(id string) (string, bool) {
-	if h.gitDir == "" {
-		return "", false
-	}
-
-	dir, _, found, err := locateJob(jobsRoot(h.gitDir), id, "")
-	if err != nil || !found {
-		return "", false
-	}
-
-	name := filepath.Base(dir)
-
-	return name, validName(name)
+// hasJob reports whether there is a job directory of the worker whose worktree is called worktree. It does not read
+// job.json, which the worker can write, and it returns false for a name that is not one path element.
+func (h Hints) hasJob(worktree string) bool {
+	return h.gitDir != "" && validName(worktree) && !workfiles.IsGone(filepath.Join(jobsRoot(h.gitDir), worktree))
 }
 
 // rel returns path relative to the main checkout when it is in it, else path itself, with "/".

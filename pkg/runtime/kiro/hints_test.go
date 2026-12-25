@@ -25,11 +25,14 @@ func TestHints(t *testing.T) {
 		got  string
 		want string
 	}{
-		{name: "attach", got: h.Attach("sess_1"), want: "cd .muster/worktrees/issue-7 && kiro-cli chat --resume-id sess_1"},
-		{name: "attach unknown", got: h.Attach("sess_9"), want: "kiro-cli chat --resume-id sess_9"},
-		{name: "remove", got: h.Remove("sess_1"), want: "git worktree remove .muster/worktrees/issue-7 && rm -r .git/muster/kiro/issue-7"},
+		{name: "attach", got: h.Attach("sess_1", "issue-7"), want: "cd .muster/worktrees/issue-7 && kiro-cli chat --resume-id sess_1"},
+		{name: "attach unknown", got: h.Attach("sess_9", "issue-9"), want: "kiro-cli chat --resume-id sess_9"},
 		{
-			name: "remove unknown", got: h.Remove("sess_9"),
+			name: "remove", got: h.Remove("sess_1", "issue-7"),
+			want: "git worktree remove .muster/worktrees/issue-7 && rm -r .git/muster/kiro/issue-7",
+		},
+		{
+			name: "remove unknown", got: h.Remove("sess_9", "issue-9"),
 			want: "git worktree remove .muster/worktrees/<name> && rm -r .git/muster/kiro/<name>",
 		},
 		{name: "sessions", got: h.Sessions(), want: "kiro-cli chat --list-sessions"},
@@ -40,7 +43,7 @@ func TestHints(t *testing.T) {
 		{name: "worktree of two elements", got: h.Worktree("a/b"), want: ""},
 		{name: "worktree outside", got: h.Worktree("../x"), want: ""},
 		{name: "jobs", got: h.Jobs(), want: ".git/muster/kiro"},
-		{name: "no git directory", got: Hints{}.Attach("sess_1"), want: "kiro-cli chat --resume-id sess_1"},
+		{name: "no git directory", got: Hints{}.Attach("sess_1", "issue-7"), want: "kiro-cli chat --resume-id sess_1"},
 	}
 
 	for _, tt := range tests {
@@ -96,8 +99,66 @@ func TestHints_JobNotTrusted(t *testing.T) {
 
 			h := NewHints(dir, gitDir)
 
-			assert.Equal(t, tt.wantAttach, h.Attach(tt.id))
-			assert.Equal(t, tt.wantRemove, h.Remove(tt.id))
+			assert.Equal(t, tt.wantAttach, h.Attach(tt.id, tt.jobDir))
+			assert.Equal(t, tt.wantRemove, h.Remove(tt.id, tt.jobDir))
+		})
+	}
+}
+
+// Of two workers whose jobs claim one session id, each gets the hints of its own worktree and job directory, whichever
+// name sorts first, also when its own job.json is gone: the hints never read it.
+func TestHints_TwoJobs(t *testing.T) {
+	tests := []struct {
+		name  string
+		own   string
+		other string
+		noJob bool
+	}{
+		{name: "the other job sorts first", own: "issue-7", other: "issue-10"},
+		{name: "the own job sorts first", own: "issue-10", other: "issue-7"},
+		{name: "no job of its own", own: "issue-7", other: "issue-10", noJob: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			gitDir := filepath.Join(dir, ".git")
+
+			for _, name := range []string{tt.own, tt.other} {
+				jobDir := filepath.Join(jobsRoot(gitDir), name)
+				require.NoError(t, os.MkdirAll(jobDir, 0o750))
+
+				if name == tt.own && tt.noJob {
+					continue
+				}
+
+				require.NoError(t, writeJob(jobDir, &job{Worktree: name, SessionID: "sess_1"}))
+			}
+
+			h := NewHints(dir, gitDir)
+
+			assert.Equal(t, "cd .muster/worktrees/"+tt.own+" && kiro-cli chat --resume-id sess_1", h.Attach("sess_1", tt.own))
+			assert.Equal(t, "git worktree remove .muster/worktrees/"+tt.own+" && rm -r .git/muster/kiro/"+tt.own, h.Remove("sess_1", tt.own))
+		})
+	}
+}
+
+// A worker whose worktree name is empty, invalid or has no job directory gets the generic hints, also when a job claims
+// its session id.
+func TestHints_NoJobDirectory(t *testing.T) {
+	dir := t.TempDir()
+	gitDir := filepath.Join(dir, ".git")
+	jobDir := filepath.Join(jobsRoot(gitDir), "issue-10")
+	require.NoError(t, os.MkdirAll(jobDir, 0o750))
+	require.NoError(t, writeJob(jobDir, &job{Worktree: "issue-10", SessionID: "sess_1"}))
+	require.NoError(t, os.MkdirAll(filepath.Join(gitDir, "muster", "x"), 0o750))
+
+	h := NewHints(dir, gitDir)
+
+	for _, name := range []string{"", ".", "..", "../x", "a/b", "issue-7"} {
+		t.Run("worktree "+name, func(t *testing.T) {
+			assert.Equal(t, "kiro-cli chat --resume-id sess_1", h.Attach("sess_1", name))
+			assert.Equal(t, "git worktree remove .muster/worktrees/<name> && rm -r .git/muster/kiro/<name>", h.Remove("sess_1", name))
 		})
 	}
 }
@@ -111,8 +172,8 @@ func TestHints_Remove_GitDirOutside(t *testing.T) {
 
 	h := NewHints(t.TempDir(), gitDir)
 
-	assert.Equal(t, "git worktree remove .muster/worktrees/issue-7 && rm -r '"+jobs+"/issue-7'", h.Remove("sess_1"))
-	assert.Equal(t, "git worktree remove .muster/worktrees/<name> && rm -r '"+jobs+"'/<name>", h.Remove("sess_9"))
+	assert.Equal(t, "git worktree remove .muster/worktrees/issue-7 && rm -r '"+jobs+"/issue-7'", h.Remove("sess_1", "issue-7"))
+	assert.Equal(t, "git worktree remove .muster/worktrees/<name> && rm -r '"+jobs+"'/<name>", h.Remove("sess_9", "issue-9"))
 }
 
 func TestHints_InspectSessions_GitDirOutside(t *testing.T) {

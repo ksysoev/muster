@@ -8,11 +8,11 @@ var _ core.Hints = Hints{}
 // worktree. Its zero value is ready to use.
 type Hints struct{}
 
-// Attach returns claude attach with the id of the worker.
-func (Hints) Attach(id string) string { return "claude attach " + id }
+// Attach returns claude attach with the id of the worker, which is all that Claude Code needs.
+func (Hints) Attach(id, _ string) string { return "claude attach " + id }
 
-// Remove returns claude rm with the id of the worker.
-func (Hints) Remove(id string) string { return "claude rm " + id }
+// Remove returns claude rm with the id of the worker, which is all that Claude Code needs.
+func (Hints) Remove(id, _ string) string { return "claude rm " + id }
 
 // Sessions returns claude agents, which lists the sessions.
 func (Hints) Sessions() string { return "claude agents" }

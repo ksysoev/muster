@@ -280,7 +280,7 @@ func (a *answerer) printOutcome(out io.Writer, w *core.Worker, text string, err 
 	case errors.As(err, &failed):
 		_, _ = fmt.Fprintf(out, "The answer to #%d is recorded but was not delivered. Open the worker and paste it:\n\n"+
 			"  %s\n\nOr give the worker up, with %s. Until then it keeps its place in the run.\n\n%s\n",
-			w.Issue, a.hints.Attach(w.ID), a.hints.Remove(w.ID), text)
+			w.Issue, a.hints.Attach(w.ID, w.Worktree), a.hints.Remove(w.ID, w.Worktree), text)
 	case err == nil:
 		_, _ = fmt.Fprintf(out, "#%d: answer sent to worker %s\n", w.Issue, w.ID)
 	}

@@ -35,6 +35,7 @@ func (f *fixer) ReadFixContext(_ context.Context, _, _ string, kind core.Verdict
 	return f.context
 }
 
+//nolint:gocritic // hugeParam: the signature is core.Runtime's
 func (f *fixer) PrepareFix(_ context.Context, cmd core.PrepareFix) (string, error) {
 	f.prepared = append(f.prepared, cmd)
 
@@ -179,6 +180,8 @@ func TestEngine_Run_Fixes(t *testing.T) {
 
 			for _, p := range f.prepared {
 				files = append(files, p.File+" "+p.Aside)
+				assert.Equal(t, "id-1", p.ID)
+				assert.Equal(t, "issue-1", p.Worktree)
 				assert.Contains(t, p.Details, "# ")
 				assert.Contains(t, p.Details, "PR https://x/1")
 			}

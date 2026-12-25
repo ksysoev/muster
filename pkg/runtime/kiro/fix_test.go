@@ -32,7 +32,9 @@ func (tr *testRepo) finishedWorker(t *testing.T) {
 
 // prepareCmd is the command that prepares the first fix of the worker for issue 7.
 func prepareCmd() core.PrepareFix {
-	return core.PrepareFix{ID: doneID, Issue: 7, File: "merge-fix-1.md", Aside: "result-1.md", Details: "CI failed: lint"}
+	return core.PrepareFix{
+		ID: doneID, Worktree: "issue-7", Issue: 7, File: "merge-fix-1.md", Aside: "result-1.md", Details: "CI failed: lint",
+	}
 }
 
 func TestRuntime_PrepareFix(t *testing.T) {

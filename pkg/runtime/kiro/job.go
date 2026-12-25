@@ -92,10 +92,34 @@ func writeJob(dir string, j *job) (err error) {
 	return nil
 }
 
-// locate returns the job directory and the job of the worker with the session id, whose worktree is called worktree
-// when that is not empty. It returns false when there is none.
+// locate returns the job directory and the job of the worker with the session id, whose worktree is called worktree, as
+// the log of the run has both. The job directory is the one named after the worktree and no other: a worker can write
+// any job.json, so one that names the session id says nothing about whose job it is. It returns false when worktree is
+// not the name of a worktree, when there is no job.json and when the job names another session or none. A job.json that
+// is there and cannot be read is an error.
 func (r *Runtime) locate(id, worktree string) (dir string, j job, found bool, err error) {
-	return locateJob(r.jobsRoot(), id, worktree)
+	if !validName(worktree) {
+		return "", job{}, false, nil
+	}
+
+	dir = r.jobDir(worktree)
+
+	j, err = readJob(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", job{}, false, nil
+	}
+
+	if err != nil {
+		return "", job{}, false, err
+	}
+
+	fillSessionID(dir, &j)
+
+	if j.SessionID != id {
+		return "", job{}, false, nil
+	}
+
+	return dir, j, true, nil
 }
 
 // locateWorker is locate for the notes and the removal of a worker, which must agree on the job directory: what
@@ -105,7 +129,7 @@ func (r *Runtime) locate(id, worktree string) (dir string, j job, found bool, er
 // is still found running by the directory. A job.json that is there and cannot be read is an error, as for locate.
 func (r *Runtime) locateWorker(id, worktree string) (dir string, j job, found bool, err error) {
 	dir, j, found, err = r.locate(id, worktree)
-	if err != nil || found || worktree == "" || workfiles.IsGone(r.jobDir(worktree)) {
+	if err != nil || found || !validName(worktree) || workfiles.IsGone(r.jobDir(worktree)) {
 		return dir, j, found, err
 	}
 
@@ -113,60 +137,6 @@ func (r *Runtime) locateWorker(id, worktree string) (dir string, j job, found bo
 	j, _ = readJob(dir)
 
 	return dir, j, true, nil
-}
-
-// locateJob is locate for the job directories in root.
-func locateJob(root, id, worktree string) (dir string, j job, found bool, err error) {
-	if worktree != "" {
-		dir := filepath.Join(root, worktree)
-
-		j, err := readJob(dir)
-		if err == nil {
-			fillSessionID(dir, &j)
-		}
-
-		switch {
-		case err == nil && (id == "" || j.SessionID == id):
-			return dir, j, true, nil
-		case err != nil && !errors.Is(err, fs.ErrNotExist):
-			return "", job{}, false, err
-		}
-	}
-
-	if id == "" {
-		return "", job{}, false, nil
-	}
-
-	entries, err := os.ReadDir(root)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", job{}, false, nil
-	}
-
-	if err != nil {
-		return "", job{}, false, fmt.Errorf("failed to list the jobs in %s: %w", root, err)
-	}
-
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-
-		dir := filepath.Join(root, e.Name())
-
-		// A job that cannot be read is another worker's problem.
-		j, err := readJob(dir)
-		if err != nil {
-			continue
-		}
-
-		fillSessionID(dir, &j)
-
-		if j.SessionID == id {
-			return dir, j, true, nil
-		}
-	}
-
-	return "", job{}, false, nil
 }
 
 // fillSessionID sets the session id of the job j of the job directory dir from its stream when the job has none: the

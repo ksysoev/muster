@@ -13,7 +13,7 @@ import (
 // of hints.
 func attentionText(item *core.Attention, s *core.State, hints core.Hints) string {
 	ref := issueRef(item.Issue)
-	attach := hints.Attach(item.Worker)
+	attach := hints.Attach(item.Worker, s.Workers[item.Issue].Worktree)
 
 	// Nobody starts it, with a worker of this run on it already, whatever becomes of the label.
 	notBefore := "; it is not started before"
@@ -73,10 +73,12 @@ func attentionText(item *core.Attention, s *core.State, hints core.Hints) string
 // is open in, naming the commands of hints.
 func questionText(item *core.Attention, s *core.State, hints core.Hints) (what, action string) {
 	what = issueRef(item.Issue) + " asks" + detail(item.Text)
-	attach := hints.Attach(item.Worker)
+	w := s.Workers[item.Issue]
+	attach := hints.Attach(item.Worker, w.Worktree)
 
-	if w := s.Workers[item.Issue]; w.Answer.Undelivered() {
-		return what, attach + " and paste your answer, or " + hints.Remove(item.Worker) + " to give the worker up. Your answer: " + w.Answer.Text
+	if w.Answer.Undelivered() {
+		return what, attach + " and paste your answer, or " + hints.Remove(item.Worker, w.Worktree) +
+			" to give the worker up. Your answer: " + w.Answer.Text
 	}
 
 	return what, answerCommand(item.Issue, s) + ", or " + attach
@@ -92,16 +94,16 @@ func gaveUpItemText(item *core.Attention, s *core.State, hints core.Hints) (what
 		return what, "it is yours now, its worktree is kept: " + worktreeAt(&w, hints)
 	}
 
-	return what, "it is yours now, the worker is kept: " + hints.Attach(item.Worker)
+	return what, "it is yours now, the worker is kept: " + hints.Attach(item.Worker, w.Worktree)
 }
 
 // fixText returns what attentionText says about item, of the kind core.AttentionFixUndelivered, where s is the state it
 // is open in, naming the commands of hints.
 func fixText(item *core.Attention, s *core.State, hints core.Hints) (what, action string) {
 	ref := issueRef(item.Issue)
-	attach := hints.Attach(item.Worker)
-
 	w := s.Workers[item.Issue]
+	attach := hints.Attach(item.Worker, w.Worktree)
+
 	if w.FixNotStarted() {
 		return ref + ": the fix of its pull request could not be prepared (" + item.Text + ")",
 			"fix that, and muster tries again in 10 minutes, when the merge gate says something else or when the run is resumed"

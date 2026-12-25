@@ -116,8 +116,9 @@ func (r *Runtime) turnOver(ctx context.Context, id, worktree string, busy error)
 		return "", job{}, fmt.Errorf("%w: kiro-cli (pid %d) runs for session %s", busy, pid, id)
 	}
 
-	// The job is in reach of the worker, so a path it names is used only where muster puts the worktree.
-	if want := r.worktreePath(j.Worktree); !validName(j.Worktree) || !samePath(j.WorktreePath, want) {
+	// The job is in reach of the worker, so what it names is used only when it is the worktree that the log has, where
+	// muster puts it.
+	if want := r.worktreePath(worktree); j.Worktree != worktree || !samePath(j.WorktreePath, want) {
 		return "", job{}, fmt.Errorf("the job of session %s names the worktree %q, not %q", id, j.WorktreePath, want)
 	}
 
@@ -207,7 +208,7 @@ func (r *Runtime) resumeTrust(j *job) (string, error) {
 	switch flag := j.TrustFlag; {
 	case flag == "":
 		return "", fmt.Errorf("the job of session %s does not say which tools it trusts, open the session with: %s",
-			j.SessionID, NewHints(r.dir, r.gitDir).Attach(j.SessionID))
+			j.SessionID, NewHints(r.dir, r.gitDir).Attach(j.SessionID, j.Worktree))
 	case flag == "--trust-all-tools", trustPattern.MatchString(flag):
 		return flag, nil
 	default:

@@ -106,18 +106,18 @@ func CheckAnswer(s *State, r *AnswerRequest, hints Hints) error {
 	case !w.Active():
 		return NewAnswerRefusedError("the worker of " + ref + " has reached its end, it waits for no answer")
 	case w.Phase == PhaseBlocked && w.BlockedOn == BlockedOnPermission:
-		return NewAnswerRefusedError(fmt.Sprintf("%s waits for a permission, which muster never gives: %s", ref, hints.Attach(w.ID)))
+		return NewAnswerRefusedError(fmt.Sprintf("%s waits for a permission, which muster never gives: %s", ref, hints.Attach(w.ID, w.Worktree)))
 	case w.Phase == PhaseBlocked && w.BlockedOn == BlockedOnDialog:
-		return NewAnswerRefusedError(fmt.Sprintf("%s waits in a dialog, which a message cannot answer: %s", ref, hints.Attach(w.ID)))
+		return NewAnswerRefusedError(fmt.Sprintf("%s waits in a dialog, which a message cannot answer: %s", ref, hints.Attach(w.ID, w.Worktree)))
 	case w.Phase != PhaseBlocked:
 		return NewAnswerRefusedError(fmt.Sprintf("%s asks no question now, its worker is %s", ref, w.Phase))
 	case w.answered() && w.Answer.Undelivered():
 		return NewAnswerRefusedError(fmt.Sprintf("this question of %s was answered at %s, but the answer may not have reached the worker "+
 			"(%s gives the worker up): %s and paste it: %s",
-			ref, w.Answer.GivenAt.UTC().Format(time.RFC3339), hints.Remove(w.ID), hints.Attach(w.ID), w.Answer.Text))
+			ref, w.Answer.GivenAt.UTC().Format(time.RFC3339), hints.Remove(w.ID, w.Worktree), hints.Attach(w.ID, w.Worktree), w.Answer.Text))
 	case w.answered():
 		return NewAnswerRefusedError(fmt.Sprintf("this question of %s was answered already, at %s. To add something: %s",
-			ref, w.Answer.GivenAt.UTC().Format(time.RFC3339), hints.Attach(w.ID)))
+			ref, w.Answer.GivenAt.UTC().Format(time.RFC3339), hints.Attach(w.ID, w.Worktree)))
 	}
 
 	if item, ok := OpenQuestion(s, r.Issue); !ok || item.ID != r.Item {
