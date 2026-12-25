@@ -25,11 +25,11 @@ func NewHints(dir, gitDir string) Hints {
 
 // Attach returns kiro-cli chat --resume-id with the id of the worker, run in its worktree, which is called worktree,
 // since the tools of a resumed session work in the current directory. It is the command alone when the worker has no job
-// directory. What it names is quoted for a POSIX shell.
+// directory, see hasJob. What it names is quoted for a POSIX shell.
 func (h Hints) Attach(id, worktree string) string {
 	resume := kiroCLI + " chat --resume-id " + shellWord(id)
 
-	if h.hasJob(worktree) {
+	if h.hasJob(id, worktree) {
 		return "cd " + shellWord(h.Worktree(worktree)) + " && " + resume
 	}
 
@@ -37,10 +37,10 @@ func (h Hints) Attach(id, worktree string) string {
 }
 
 // Remove returns the commands that remove what muster removes of the worker whose worktree is called worktree: the
-// worktree and the job directory, quoted for a POSIX shell. When the worker has no job directory, it names the directory
-// that holds every job.
-func (h Hints) Remove(_, worktree string) string {
-	if !h.hasJob(worktree) {
+// worktree and the job directory, quoted for a POSIX shell. When the worker has no job directory, see hasJob, it names
+// the directory that holds every job.
+func (h Hints) Remove(id, worktree string) string {
+	if !h.hasJob(id, worktree) {
 		return "git worktree remove " + worktreesDir + "/<name> && rm -r " + shellWord(h.Jobs()) + "/<name>"
 	}
 
@@ -69,10 +69,25 @@ func (Hints) Worktree(name string) string {
 	return worktreesDir + "/" + name
 }
 
-// hasJob reports whether there is a job directory of the worker whose worktree is called worktree. It does not read
-// job.json, which the worker can write, and it returns false for a name that is not one path element.
-func (h Hints) hasJob(worktree string) bool {
-	return h.gitDir != "" && validName(worktree) && !workfiles.IsGone(filepath.Join(jobsRoot(h.gitDir), worktree))
+// hasJob reports whether there is a job directory of the worker with the session id, whose worktree is called worktree.
+// One whose job names another session is not: another run may have started the issue again after the worker was removed,
+// and the hints must not name its worktree. Nothing else of job.json counts, as the worker can write it, so a job that
+// cannot be read or has no session is the worker's. A name that is not one path element has no job directory.
+func (h Hints) hasJob(id, worktree string) bool {
+	if h.gitDir == "" || !validName(worktree) {
+		return false
+	}
+
+	dir := filepath.Join(jobsRoot(h.gitDir), worktree)
+	if workfiles.IsGone(dir) {
+		return false
+	}
+
+	// The job of an error is empty.
+	j, _ := readJob(dir)
+	fillSessionID(dir, &j)
+
+	return j.SessionID == "" || j.SessionID == id
 }
 
 // rel returns path relative to the main checkout when it is in it, else path itself, with "/".

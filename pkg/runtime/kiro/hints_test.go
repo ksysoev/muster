@@ -106,7 +106,7 @@ func TestHints_JobNotTrusted(t *testing.T) {
 }
 
 // Of two workers whose jobs claim one session id, each gets the hints of its own worktree and job directory, whichever
-// name sorts first, also when its own job.json is gone: the hints never read it.
+// name sorts first, also when its own job.json is gone.
 func TestHints_TwoJobs(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -159,6 +159,37 @@ func TestHints_NoJobDirectory(t *testing.T) {
 		t.Run("worktree "+name, func(t *testing.T) {
 			assert.Equal(t, "kiro-cli chat --resume-id sess_1", h.Attach("sess_1", name))
 			assert.Equal(t, "git worktree remove .muster/worktrees/<name> && rm -r .git/muster/kiro/<name>", h.Remove("sess_1", name))
+		})
+	}
+}
+
+// The job directory of a worker that was removed may be there again, of a worker that another run started for the same
+// issue. The hints for the first one must not name the worktree of the second, also before its job has the session id.
+func TestHints_JobOfAnotherSession(t *testing.T) {
+	tests := []struct {
+		name   string
+		stream string
+		job    job
+	}{
+		{name: "in the job", job: job{Worktree: "issue-7", SessionID: "sess_2"}},
+		{
+			name: "in the stream", job: job{Worktree: "issue-7"},
+			stream: `{"type":"sessionStarted","data":{"sessionId":"sess_2"}}` + "\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			gitDir := filepath.Join(dir, ".git")
+			jobDir := filepath.Join(jobsRoot(gitDir), "issue-7")
+			writeFile(t, tt.stream, jobDir, streamFile)
+			require.NoError(t, writeJob(jobDir, &tt.job))
+
+			h := NewHints(dir, gitDir)
+
+			assert.Equal(t, "kiro-cli chat --resume-id sess_1", h.Attach("sess_1", "issue-7"))
+			assert.Equal(t, "git worktree remove .muster/worktrees/<name> && rm -r .git/muster/kiro/<name>", h.Remove("sess_1", "issue-7"))
 		})
 	}
 }
