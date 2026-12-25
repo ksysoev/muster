@@ -68,7 +68,7 @@ func (r *Runtime) PrepareFix(ctx context.Context, cmd core.PrepareFix) (string, 
 // and ctx.Err() when ctx is canceled first.
 func (r *Runtime) awaitIdle(ctx context.Context, dir string, j *job) error {
 	for until := r.now().Add(r.endWait); ; {
-		pid, running, err := r.kiroRunsSure(ctx, dir, j)
+		pid, running, err := r.kiroRunsSure(ctx, dir, j.SessionID, j)
 
 		switch {
 		case err != nil && ctx.Err() != nil:

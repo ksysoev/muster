@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 )
 
 func TestProcesses_kiro(t *testing.T) {
@@ -318,6 +319,102 @@ func TestRuntime_ResumedSession(t *testing.T) {
 	assert.DirExists(t, tr.r.jobDir("issue-7"))
 }
 
+// Before the notes are kept and the worker is removed, a kiro-cli that resumes the session of the log outside the worktree
+// counts whatever is left of the job, and so does one that resumes the session that the job names. One of any other
+// session does not.
+func TestRuntime_ResumedSession_JobNotNamingIt(t *testing.T) {
+	const other = "sess_other"
+
+	setID := func(id string) func(t *testing.T, dir string) {
+		return func(t *testing.T, dir string) {
+			t.Helper()
+
+			j, err := readJob(dir)
+			require.NoError(t, err)
+
+			j.SessionID = id
+			require.NoError(t, writeJob(dir, &j))
+			require.NoError(t, os.Truncate(filepath.Join(dir, streamFile), 0))
+		}
+	}
+
+	noJob := func(t *testing.T, dir string) {
+		t.Helper()
+		require.NoError(t, os.Remove(filepath.Join(dir, jobFile)))
+	}
+
+	noDir := func(t *testing.T, dir string) {
+		t.Helper()
+		require.NoError(t, os.RemoveAll(dir))
+	}
+
+	tests := []struct {
+		spoil   func(t *testing.T, dir string)
+		name    string
+		resumed string
+		noNotes bool
+		free    bool
+	}{
+		{name: "no job.json", spoil: noJob, resumed: doneID},
+		{name: "no session id", spoil: setID(""), resumed: doneID},
+		{name: "another session", spoil: setID(other), resumed: doneID},
+		{name: "no job directory", spoil: noDir, resumed: doneID, noNotes: true},
+		{name: "the session of the job", spoil: setID(other), resumed: other},
+		{name: "a session of neither", spoil: setID(other), resumed: "sess_neither", free: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tr := newTestRepo(t)
+			tr.r.endWait = 100 * time.Millisecond
+			tr.start(t, "done", "0")
+			tr.awaitExit(t)
+
+			dir := tr.r.jobDir("issue-7")
+			writeFile(t, "x", tr.r.JobNotes("issue-7", 7), "log.md")
+			tt.spoil(t, dir)
+
+			pid := tr.runFake(t, tr.dir, "chat", "--resume-id", tt.resumed)
+			require.Eventually(t, func() bool {
+				_, running := tr.r.processes(t.Context()).kiro(dir, "", &job{SessionID: tt.resumed})
+
+				return running
+			}, 5*time.Second, 10*time.Millisecond, "the resumed session is listed")
+
+			kept := filepath.Join(tr.gitDir, "implement-issue", "7")
+			remove := core.RemoveWorker{Issue: 7, ID: doneID, Worktree: "issue-7"}
+
+			if !tt.noNotes {
+				_, err := tr.r.KeepNotes(t.Context(),
+					core.KeepNotes{Issue: 7, ID: doneID, Worktree: "issue-7", RequestedAt: time.Now().Add(-time.Minute)})
+
+				if tt.free {
+					require.NoError(t, err)
+					assert.FileExists(t, filepath.Join(kept, "log.md"))
+				} else {
+					require.ErrorIs(t, err, ErrStillWorking)
+					assert.NoDirExists(t, kept, "nothing is copied")
+				}
+			}
+
+			err := tr.r.RemoveWorker(t.Context(), remove)
+
+			if tt.free {
+				require.NoError(t, err)
+				assert.NoDirExists(t, dir)
+				assert.NoDirExists(t, tr.r.worktreePath("issue-7"))
+
+				return
+			}
+
+			require.ErrorIs(t, err, ErrStillRunning)
+			require.ErrorContains(t, err, "(pid "+strconv.Itoa(pid)+")")
+			assert.DirExists(t, tr.r.worktreePath("issue-7"))
+			assert.Equal(t, tt.noNotes, workfiles.IsGone(dir), "the job directory is left as it was")
+		})
+	}
+}
+
 // The fake kiro-cli of another run of these tests, which resumes a session with the same id, does not count as one of
 // this test: the tests can run in several worktrees at the same time.
 func TestRuntime_OtherTestRun(t *testing.T) {
@@ -333,7 +430,7 @@ func TestRuntime_OtherTestRun(t *testing.T) {
 		return running && got == pid
 	}, 5*time.Second, 10*time.Millisecond, "the other run sees its own kiro-cli")
 
-	_, running, err := tr.r.kiroRunsSure(t.Context(), tr.r.jobDir("issue-7"), &job{SessionID: ref.ID})
+	_, running, err := tr.r.kiroRunsSure(t.Context(), tr.r.jobDir("issue-7"), ref.ID, &job{SessionID: ref.ID})
 	require.NoError(t, err)
 	assert.False(t, running)
 }

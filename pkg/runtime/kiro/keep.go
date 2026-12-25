@@ -53,7 +53,7 @@ func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.Notes
 		return workfiles.Keep(r.gitDir, cmd, workfiles.Job{Gone: true}, r.now())
 	}
 
-	if err := r.awaitExit(ctx, dir, &j); err != nil {
+	if err := r.awaitExit(ctx, dir, cmd.ID, &j); err != nil {
 		return core.NotesKept{}, err
 	}
 
@@ -79,14 +79,15 @@ func (r *Runtime) KeepNotes(ctx context.Context, cmd core.KeepNotes) (core.Notes
 	return workfiles.Keep(r.gitDir, cmd, job, r.now())
 }
 
-// awaitExit waits until the kiro-cli of the job j in the job directory dir has exited, for up to endWait: the process
-// of the job, or one that resumes its session, as the user does to answer it (see processes.kiro). It does not guess:
-// while the processes cannot be listed (see kiroRunsSure), a kiro-cli may run that still writes the notes, so it waits
-// as when one runs. It returns an error wrapping ErrStillWorking when kiro-cli still runs after the wait, or when it
-// still cannot tell then, and ctx.Err() when ctx is canceled first.
-func (r *Runtime) awaitExit(ctx context.Context, dir string, j *job) error {
+// awaitExit waits until the kiro-cli of the worker with the session id, whose job in the job directory dir is j, has
+// exited, for up to endWait: the process of the job, or one that resumes the session, as the user does to answer it,
+// also when the job does not name it (see kiroRunsSure). It does not guess: while the processes cannot be listed (see
+// kiroRunsSure), a kiro-cli may run that still writes the notes, so it waits as when one runs. It returns an error
+// wrapping ErrStillWorking when kiro-cli still runs after the wait, or when it still cannot tell then, and ctx.Err()
+// when ctx is canceled first.
+func (r *Runtime) awaitExit(ctx context.Context, dir, id string, j *job) error {
 	for until := r.now().Add(r.endWait); ; {
-		pid, running, err := r.kiroRunsSure(ctx, dir, j)
+		pid, running, err := r.kiroRunsSure(ctx, dir, id, j)
 
 		switch {
 		case err != nil && ctx.Err() != nil:
