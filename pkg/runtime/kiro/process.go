@@ -293,33 +293,38 @@ func (r *Runtime) startedRuns(ctx context.Context, dir string, j *job) (int, boo
 // errNotListed is wrapped by the error of kiroRunsSure when the processes could not be listed.
 var errNotListed = errors.New("cannot list the processes to tell whether a kiro-cli runs for the worker")
 
-// kiroRunsSure reports whether the kiro-cli of the job j in the job directory dir runs, see processes.kiro, and returns
-// its process id. A kiro-cli in the worker's worktree counts. It is for a caller that must not guess, before a message
-// is sent, the notes are kept or the worker is removed: a kiro-cli that runs for the worker may be a session the user
-// resumed, which the recorded process id never names, or one whose process id was not recorded, which the list of the
-// processes alone shows. It returns an error wrapping
-// errNotListed when the processes could not be listed or, when none runs for the worker, the working directory of a
-// kiro-cli could not be read, or ctx.Err() when ctx was canceled meanwhile.
-func (r *Runtime) kiroRunsSure(ctx context.Context, dir string, j *job) (pid int, running bool, err error) {
+// kiroRunsSure reports whether the kiro-cli of the worker with the session id, whose job in the job directory dir is j,
+// runs, see processes.kiro, and returns its process id. A kiro-cli in the worker's worktree counts, and so does one
+// that resumes the session id, which the log of the run has, when j has no session or names another one. It is for a
+// caller that must not guess, before a message is sent, the notes are kept or the worker is removed: a kiro-cli that
+// runs for the worker may be a session the user resumed, which the recorded process id never names, or one whose
+// process id was not recorded, which the list of the processes alone shows. It returns an error wrapping errNotListed
+// when the processes could not be listed or, when none runs for the worker, the working directory of a kiro-cli could
+// not be read, or ctx.Err() when ctx was canceled meanwhile.
+func (r *Runtime) kiroRunsSure(ctx context.Context, dir, id string, j *job) (pid int, running bool, err error) {
 	procs := r.processes(ctx)
 	if !procs.listed {
 		if err := ctx.Err(); err != nil {
 			return 0, false, err
 		}
 
-		return 0, false, fmt.Errorf("%w: session %s", errNotListed, j.SessionID)
+		return 0, false, fmt.Errorf("%w: session %s", errNotListed, id)
 	}
 
 	worktree := r.jobWorktree(dir)
 
 	pid, running = procs.kiro(dir, worktree, j)
+	if !running && j.SessionID != id {
+		pid, running = procs.kiro(dir, worktree, &job{SessionID: id})
+	}
+
 	if running || worktree == "" {
 		return pid, running, nil
 	}
 
 	if other, ok := procs.unknownCwd(); ok {
 		return 0, false, fmt.Errorf("%w: session %s: the working directory of kiro-cli (pid %d) is not known",
-			errNotListed, j.SessionID, other)
+			errNotListed, id, other)
 	}
 
 	return 0, false, nil

@@ -107,7 +107,7 @@ func (r *Runtime) turnOver(ctx context.Context, id, worktree string, busy error)
 		return "", job{}, fmt.Errorf("no job of session %s", id)
 	}
 
-	pid, ok, err := r.kiroRunsSure(ctx, dir, &j)
+	pid, ok, err := r.kiroRunsSure(ctx, dir, id, &j)
 
 	switch {
 	case err != nil:
