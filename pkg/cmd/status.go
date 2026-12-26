@@ -352,6 +352,7 @@ func printStatus(w io.Writer, repo, milestone string, view *runView, hints core.
 		_, _ = fmt.Fprintf(w, "kiro_trust_tools: %s\n", trustText(recordedTrust(run.Config.KiroTrustTools)))
 	}
 
+	_, _ = fmt.Fprintf(w, "implement_skill: %s\n", skillText(run.Config.ImplementSkill))
 	_, _ = fmt.Fprintf(w, "started: %s\n", formatTime(run.StartedAt))
 	_, _ = fmt.Fprintf(w, "status: %s\n", statusText(view))
 

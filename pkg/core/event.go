@@ -141,6 +141,10 @@ type RunConfig struct {
 	// Agent is the program that runs the workers, such as "claude". It is empty in logs written before it was
 	// recorded, which means claude.
 	Agent string `json:"agent,omitempty"`
+	// ImplementSkill is the skill that the workers follow: the name of an installed skill, or the absolute path of a
+	// file, which contains a path separator. It is empty for the skill that muster brings, also in logs written before it
+	// was recorded.
+	ImplementSkill string `json:"implement_skill,omitempty"`
 	// MilestoneNumber is the number of the milestone the run is limited to, which a rename keeps, or 0 for none or
 	// when it could not be read.
 	MilestoneNumber int `json:"milestone_number,omitempty"`

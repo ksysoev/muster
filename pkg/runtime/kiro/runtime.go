@@ -14,8 +14,8 @@ var _ core.Runtime = (*Runtime)(nil)
 
 // Options are the settings of the workers.
 type Options struct {
-	// Skill is the absolute path of the skill file that new workers follow. It may be empty for a Runtime that starts none.
-	Skill string
+	// Skill is what new workers follow. It may be the zero value for a Runtime that starts none.
+	Skill workfiles.Skill
 	// TrustTools are the tools a worker may use without asking, nil to trust them all. An empty list trusts none: a
 	// tool that is not trusted is denied, since a worker cannot ask.
 	TrustTools []string

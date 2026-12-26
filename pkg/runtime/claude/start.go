@@ -108,15 +108,14 @@ func (r *Runtime) launch(ctx context.Context, cmd *core.StartWorker) (Output, er
 	ctx, cancel := context.WithTimeout(ctx, startTimeout)
 	defer cancel()
 
-	return r.runner.Run(ctx, r.dir,
-		"--bg", "--worktree", cmd.Worktree, "--name", cmd.Name, "--permission-mode", cmd.PermissionMode,
-		"--allowedTools="+r.readRule(), "--append-system-prompt", workerNote(cmd.Issue), workfiles.Prompt(cmd, r.skill))
-}
+	args := []string{"--bg", "--worktree", cmd.Worktree, "--name", cmd.Name, "--permission-mode", cmd.PermissionMode}
 
-// readRule returns the permission rule that lets a worker read the files of the skill without asking, in every permission
-// mode: they are outside its worktree. A path in a rule is absolute when it begins with two slashes.
-func (r *Runtime) readRule() string {
-	return "Read(/" + filepath.ToSlash(filepath.Dir(r.skill)) + "/**)"
+	if path := r.skillPath(); path != "" {
+		args = append(args, "--allowedTools="+readRules(path))
+	}
+
+	return r.runner.Run(ctx, r.dir,
+		append(args, "--append-system-prompt", workerNote(cmd.Issue), workfiles.Prompt(cmd, r.skill))...)
 }
 
 // workerNote returns what a worker is told about working under muster: the contract for every agent, then what only

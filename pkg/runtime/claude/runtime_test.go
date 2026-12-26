@@ -26,7 +26,7 @@ func newTestRuntime(t *testing.T) (*Runtime, *MockRunner) {
 	t.Helper()
 
 	runner := NewMockRunner(t)
-	r := New(runner, t.TempDir(), t.TempDir(), t.TempDir(), "/state/implement-1/SKILL.md")
+	r := New(runner, t.TempDir(), t.TempDir(), t.TempDir(), workfiles.Skill{File: "/state/implement-1/SKILL.md"})
 	r.managedSettings = ""
 	r.sessionPoll = time.Millisecond
 
@@ -62,7 +62,7 @@ func readFixture(t *testing.T, elem ...string) string {
 }
 
 func TestRuntime_JobNotes(t *testing.T) {
-	r := New(ExecRunner{}, "/work/repo", "/work/repo/.git", "/home/u/.claude", "")
+	r := New(ExecRunner{}, "/work/repo", "/work/repo/.git", "/home/u/.claude", workfiles.Skill{})
 
 	assert.Equal(t, filepath.FromSlash("/home/u/.claude/jobs/aaaa0007/tmp/implement-issue/7"), r.JobNotes("aaaa0007", 7))
 }
@@ -170,6 +170,58 @@ func TestRuntime_StartWorker_Arguments(t *testing.T) {
 			assert.True(t, strings.HasPrefix(note, workfiles.Contract("$CLAUDE_JOB_DIR/tmp/implement-issue/7")+"\n\nClaude Code: "), note)
 			assert.True(t, strings.HasPrefix(prompt, "Read the file `/state/implement-1/SKILL.md` and follow it "), prompt)
 			assert.Contains(t, prompt, tt.prompt)
+		})
+	}
+}
+
+// What a worker may read without asking depends on the skill. It is told the contract whatever the skill is.
+func TestRuntime_StartWorker_Skill(t *testing.T) {
+	tests := []struct {
+		name     string
+		wantRule string
+		prompt   string
+		skill    workfiles.Skill
+	}{
+		{name: "installed", skill: workfiles.Skill{Name: "my-skill"}, prompt: "/my-skill https://github.com/o/r/issues/7"},
+		{
+			name: "a skill directory", skill: workfiles.Skill{File: "/skills/mine/SKILL.md"}, wantRule: "--allowedTools=Read(//skills/mine/**)",
+			prompt: "Read the file `/skills/mine/SKILL.md` and follow it ",
+		},
+		{
+			name: "a prompt file alone", skill: workfiles.Skill{File: "/gone/implement.md"},
+			wantRule: "--allowedTools=Read(//gone/implement.md)",
+			prompt:   "Read the file `/gone/implement.md` and follow it ",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, runner := newTestRuntime(t)
+			r.skill = tt.skill
+
+			var args []string
+
+			runner.EXPECT().Run(mock.Anything, r.dir, mock.Anything).RunAndReturn(
+				func(_ context.Context, _ string, got ...string) (Output, error) {
+					args = got
+
+					return Output{Stdout: []byte("backgrounded · aaaa0007 · r-7\n")}, nil
+				}).Once()
+
+			_, err := r.StartWorker(t.Context(), startCmd(nil))
+			require.NoError(t, err)
+
+			want := []string{"--bg", "--worktree", "issue-7", "--name", "r-7", "--permission-mode", "acceptEdits"}
+			if tt.wantRule != "" {
+				want = append(want, tt.wantRule)
+			}
+
+			want = append(want, "--append-system-prompt")
+
+			require.Len(t, args, len(want)+2)
+			assert.Equal(t, want, args[:len(want)])
+			assert.Contains(t, args[len(want)], workfiles.Contract("$CLAUDE_JOB_DIR/tmp/implement-issue/7"))
+			assert.True(t, strings.HasPrefix(args[len(want)+1], tt.prompt), args[len(want)+1])
 		})
 	}
 }

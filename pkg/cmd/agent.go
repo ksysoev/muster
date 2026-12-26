@@ -12,6 +12,7 @@ import (
 	"github.com/ksysoev/muster/pkg/core"
 	"github.com/ksysoev/muster/pkg/runtime/claude"
 	"github.com/ksysoev/muster/pkg/runtime/kiro"
+	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 )
 
 // The names of the programs that can run the workers, the values of --agent.
@@ -52,10 +53,10 @@ type workerAgent struct {
 }
 
 // newAgent returns the agent named name, which runs workers in the checkout dir whose git directory is gitDir. New
-// workers follow the skill file at the path skill, which is empty where none is started, and Kiro workers have the
+// workers follow skill, which is the zero value where none is started, and Kiro workers have the
 // settings kiroOpts. An empty name means claude. It returns an error when the name is not one
 // of agentNames.
-func newAgent(name, dir, gitDir, skill string, kiroOpts kiro.Options) (*workerAgent, error) {
+func newAgent(name, dir, gitDir string, skill workfiles.Skill, kiroOpts kiro.Options) (*workerAgent, error) {
 	switch recordedAgent(name) {
 	case agentClaude:
 		configDir, err := claude.ConfigDir()
@@ -195,9 +196,11 @@ func resumedTrust(cfg *runConfig, run *core.Run) (tools []string, change string)
 
 // skillTrustWarning returns a line that warns that the Kiro workers of cfg may not be able to read the skill they are to
 // follow, as no tool they are trusted with is known to read files. It is empty when there is nothing to warn about. It is
-// no reason to refuse the run: a tool that muster does not know, or a shell, may do.
+// no reason to refuse the run: a tool that muster does not know, or a shell, may do. An installed skill is read by Kiro
+// itself.
 func skillTrustWarning(cfg *runConfig) string {
-	if cfg.Agent != agentKiro || cfg.KiroTrustTools == nil {
+	installed := cfg.ImplementSkill != "" && !isSkillPath(cfg.ImplementSkill)
+	if cfg.Agent != agentKiro || cfg.KiroTrustTools == nil || installed {
 		return ""
 	}
 

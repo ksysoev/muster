@@ -21,7 +21,6 @@ import (
 	"github.com/ksysoev/muster/pkg/engine"
 	forge "github.com/ksysoev/muster/pkg/forge/github"
 	"github.com/ksysoev/muster/pkg/runtime/kiro"
-	"github.com/ksysoev/muster/pkg/skills"
 	"github.com/ksysoev/muster/pkg/store"
 	"github.com/ksysoev/muster/pkg/tracker/github"
 )
@@ -51,6 +50,7 @@ const (
 	keyNotifyCommand  = "notify_command"
 	keyAgent          = "agent"
 	keyKiroTrustTools = "kiro_trust_tools"
+	keyImplementSkill = "implement_skill"
 	// trustAllTools is the value of kiro_trust_tools that trusts every tool.
 	trustAllTools = "all"
 )
@@ -63,7 +63,7 @@ var permissionModes = []string{"auto", "manual", "acceptEdits", "dontAsk"} //nol
 //nolint:gochecknoglobals // a constant list, only read
 var knownKeys = []string{
 	keyMilestone, keyParallel, keyRounds, keyUpdateEvery, keyIdleExit, keyPermissionMode, keyNoMerge, keyNotifyCommand,
-	keyAgent, keyKiroTrustTools,
+	keyAgent, keyKiroTrustTools, keyImplementSkill,
 }
 
 var repoNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
@@ -85,6 +85,9 @@ type runConfig struct {
 	NotifyCommand string
 	// Agent is the program that runs the workers, one of agentNames.
 	Agent string
+	// ImplementSkill is the skill that new workers follow, as skillSetting returns it: the name of an installed skill or
+	// the absolute path of a file. Empty means the built-in one.
+	ImplementSkill string
 	// KiroTrustTools are the tools that Kiro workers may use, nil to trust them all. Empty trusts none.
 	KiroTrustTools []string
 	// MilestoneNumber is the number of Milestone, 0 when unknown.
@@ -127,8 +130,9 @@ const runLong = "Work through a repository's backlog: start a Claude Code worker
 	"cannot be kept, and one without such a pull request, is left in place.\n\n" +
 	"Run it in a local clone of the repository. gh must be logged in. No skill has to be installed: muster brings\n" +
 	"the one that the workers follow, writes it to muster/skills in the state directory ($XDG_STATE_HOME or\n" +
-	"~/.local/state) and tells each worker to read it there, also when a skill for the same job is installed. The\n" +
-	"workers use your Claude subscription; when an API key, an auth token, Bedrock, Vertex or a Console login is\n" +
+	"~/.local/state) and tells each worker to read it there, also when a skill for the same job is installed.\n" +
+	"--implement-skill replaces it, see below.\n\n" +
+	"The workers use your Claude subscription; when an API key, an auth token, Bedrock, Vertex or a Console login is\n" +
 	"configured, which they would bill instead, muster asks first (--yes answers for you).\n\n" +
 	"--agent names the program that runs the workers: claude, which is Claude Code, or kiro, which is Kiro CLI.\n" +
 	"It is also set by MUSTER_AGENT or the agent key of the config file. A resumed run keeps the agent it was\n" +
@@ -143,6 +147,15 @@ const runLong = "Work through a repository's backlog: start a Claude Code worker
 	"shows the setting. Answers and fixes are sent by resuming the worker's session for another turn\n" +
 	"(kiro-cli chat --resume-id <id>), trusting the tools of this run's settings (muster answer: those the\n" +
 	"worker was started with).\n\n" +
+	"--implement-skill, MUSTER_IMPLEMENT_SKILL or the implement_skill key of the config file choose another skill for\n" +
+	"the workers. A value that contains a path separator or ends in .md is the path of a skill or prompt file, from the\n" +
+	"current directory when it is relative: each worker is told to read and follow it. Any other value is the name of\n" +
+	"an installed skill, which the worker gets as /<name> <issue url> [rounds]. Claude Code finds it in\n" +
+	"skills/<name>/SKILL.md of ~/.claude or $CLAUDE_CONFIG_DIR, or of .claude in the checkout; Kiro in ~/.kiro or\n" +
+	"~/.agents, or in .kiro or .agents on the default branch of origin. A skill that is not there is refused before\n" +
+	"anything starts. Whatever the skill, muster tells each worker what it reads back: where the notes go, how\n" +
+	"result.md reports the pull request, and the QUESTION: line. The run's log records the setting: a resumed run\n" +
+	"keeps it, and one given on resume is used for the next workers, which the run says. \"muster status\" shows it.\n\n" +
 	"Ctrl-C stops muster only, the workers keep going. Running the same command again picks them up from the\n" +
 	"run's event log. An issue that had a worker is never started again. A worktree left from an earlier run is\n" +
 	"reported and not touched.\n\n" +
@@ -204,6 +217,9 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 	f.String(flagName(keyKiroTrustTools), "",
 		"tools that kiro workers may use, separated by commas, empty for none (default: all tools), or all for every tool; "+
 			"a resumed run keeps its own unless one is given")
+	f.String(flagName(keyImplementSkill), "",
+		"skill that the workers follow: the name of an installed skill, or the path of a skill or prompt file, with a path "+
+			"separator or ending in .md (default: the one muster brings); a resumed run keeps its own unless one is given")
 	f.Bool(flagName(keyNoMerge), false, "do not merge pull requests that pass (default: off, passing pull requests are merged)")
 	f.BoolVarP(&yes, "yes", "y", false, "start without asking when the workers would bill metered usage")
 
@@ -211,7 +227,7 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 }
 
 // runRun runs the engine on the event log of the run that cfg names, once everything a run needs is checked. It prints
-// the configuration once the agent and the tools of the Kiro workers are settled with the log.
+// the configuration once the agent, the tools of the Kiro workers and the skill are settled with the log.
 func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, every *intervals, yes bool) (err error) {
 	ctx := cmd.Context()
 
@@ -260,14 +276,14 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, every *
 		return err
 	}
 
-	movedFrom, trustChange, err := settleWithLog(ctx, cmd.OutOrStdout(), tracker, cfg, dir, &state.Run)
+	movedFrom, changes, err := settleWithLog(ctx, cmd.OutOrStdout(), tracker, cfg, dir, &state.Run)
 	if err != nil {
 		return err
 	}
 
-	skill, err := skills.InstallImplement(stateHome)
+	skill, err := implementSkill(cfg.ImplementSkill, stateHome)
 	if err != nil {
-		return fmt.Errorf("nothing was started: %w", err)
+		return err
 	}
 
 	agent, err := newAgent(cfg.Agent, dir, gitDir, skill, kiro.Options{TrustTools: cfg.KiroTrustTools})
@@ -275,7 +291,7 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, every *
 		return err
 	}
 
-	if err := checkStart(cmd, tracker, agent.runtime, yes, !state.Run.Started); err != nil {
+	if err := checkStart(cmd, tracker, agent.runtime, skill.Name, yes, !state.Run.Started); err != nil {
 		return err
 	}
 
@@ -284,7 +300,7 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, every *
 			cleanText(movedFrom), cfg.Repo, dir)
 	}
 
-	_, _ = fmt.Fprint(cmd.OutOrStdout(), trustChange, skillTrustWarning(cfg))
+	_, _ = fmt.Fprint(cmd.OutOrStdout(), changes, skillTrustWarning(cfg))
 
 	hints := agent.hints
 	report := &reporter{w: cmd.OutOrStdout(), notifier: notify, hints: hints, jobNotes: agent.jobNotes, jobsDir: agent.jobsDir}
@@ -326,11 +342,11 @@ func locateNamedRun(ctx context.Context, out io.Writer, tracker *github.Tracker,
 }
 
 // settleWithLog settles cfg with run, what the log of the run recorded before, for a run in the checkout dir, and
-// prints it on out. movedFrom is the checkout that the run was moved from, empty when it was not, and trustChange what
-// to tell the user about the tools of the Kiro workers once the run goes on.
+// prints it on out. movedFrom is the checkout that the run was moved from, empty when it was not, and changes what
+// to tell the user about the tools of the Kiro workers and the skill once the run goes on.
 func settleWithLog(
 	ctx context.Context, out io.Writer, tracker *github.Tracker, cfg *runConfig, dir string, run *core.Run,
-) (movedFrom, trustChange string, err error) {
+) (movedFrom, changes string, err error) {
 	cfg.keepRecordedIDs(&run.Config)
 
 	// A recorded milestone number wins over the title: when another milestone has the run's title now, the run keeps
@@ -350,20 +366,26 @@ func settleWithLog(
 
 	// It keeps the tools its Kiro workers may use too, unless others are given now. The caller says that they
 	// change once the checks have passed: until then nothing changes.
-	cfg.KiroTrustTools, trustChange = resumedTrust(cfg, run)
+	cfg.KiroTrustTools, changes = resumedTrust(cfg, run)
+
+	// The same goes for the skill of the next workers.
+	skill, skillChange := resumedSkill(cfg, run, movedFrom)
+	cfg.ImplementSkill = skill
+	changes += skillChange
 
 	// The configuration is printed once the log has had its say, so that it shows what the run goes on with.
 	printRunConfig(out, cfg)
 
-	return movedFrom, trustChange, nil
+	return movedFrom, changes, nil
 }
 
 // checkStart makes the checks that a run needs before anything is started, and asks about metered usage unless yes
-// agrees to it. newRun tells whether the run is a new one.
-func checkStart(cmd *cobra.Command, tracker *github.Tracker, runtime workerRuntime, yes, newRun bool) error {
+// agrees to it. skill is the name of the installed skill that the workers follow, empty when they follow a file. newRun
+// tells whether the run is a new one.
+func checkStart(cmd *cobra.Command, tracker *github.Tracker, runtime workerRuntime, skill string, yes, newRun bool) error {
 	ctx := cmd.Context()
 
-	if err := preflight(ctx, tracker, runtime); err != nil {
+	if err := preflight(ctx, tracker, runtime, skill); err != nil {
 		return notStarted(ctx, err)
 	}
 
@@ -429,13 +451,20 @@ type preflightChecker interface {
 	CheckAgents(ctx context.Context) error
 	// CheckWorktrees returns an error when the worktrees of the workers could not be made where muster looks for them.
 	CheckWorktrees(ctx context.Context) error
+	// CheckSkill returns an error that names the places searched when the agent does not offer the workers an installed
+	// skill called name.
+	CheckSkill(ctx context.Context, name string) error
 }
 
 // preflight runs every check a run needs before anything is started and returns all failures together, so that they
-// can be fixed in one go.
-func preflight(ctx context.Context, auth authChecker, rt preflightChecker) error {
-	err := errors.Join(rt.CheckAgents(ctx), auth.CheckAuth(ctx), rt.CheckWorktrees(ctx))
-	if err != nil {
+// can be fixed in one go. skill is the name of the installed skill that the workers follow, empty for none.
+func preflight(ctx context.Context, auth authChecker, rt preflightChecker, skill string) error {
+	errs := []error{rt.CheckAgents(ctx), auth.CheckAuth(ctx), rt.CheckWorktrees(ctx)}
+	if skill != "" {
+		errs = append(errs, rt.CheckSkill(ctx, skill))
+	}
+
+	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("startup checks failed, nothing was started:\n%w", err)
 	}
 
@@ -455,7 +484,8 @@ func (c *runConfig) core() core.RunConfig {
 	return core.RunConfig{
 		Rounds: c.Rounds, Repo: c.Repo, Milestone: c.Milestone, RepoID: c.RepoID, MilestoneNumber: c.MilestoneNumber,
 		PermissionMode: c.PermissionMode, Checkout: c.Checkout, Agent: c.Agent, KiroTrustTools: trust,
-		Parallel: c.Parallel, UpdateEvery: c.UpdateEvery, IdleExit: c.IdleExit, NoMerge: c.NoMerge,
+		ImplementSkill: c.ImplementSkill,
+		Parallel:       c.Parallel, UpdateEvery: c.UpdateEvery, IdleExit: c.IdleExit, NoMerge: c.NoMerge,
 	}
 }
 
@@ -513,7 +543,8 @@ func loadSettings(configPath string, flagSet *pflag.FlagSet) (*viper.Viper, erro
 	v.SetEnvPrefix(envPrefix)
 	v.AutomaticEnv()
 
-	setEmptyList(v, flagSet, keyKiroTrustTools)
+	setEmpty(v, flagSet, keyKiroTrustTools, []string{})
+	setEmpty(v, flagSet, keyImplementSkill, "")
 
 	for _, key := range knownKeys {
 		if flag := flagSet.Lookup(flagName(key)); flag != nil {
@@ -526,23 +557,23 @@ func loadSettings(configPath string, flagSet *pflag.FlagSet) (*viper.Viper, erro
 	return v, nil
 }
 
-// setEmptyList makes the list setting key an empty list when it is set to nothing, which viper takes for a setting
-// that is not set: by an environment variable that is set but empty, unless a flag is set, or by a key of the config
-// file with no value (null). An empty list is never mistaken for a default then, such as trusting every tool.
-func setEmptyList(v *viper.Viper, flagSet *pflag.FlagSet, key string) {
+// setEmpty gives the setting key the value empty when it is set to nothing, which viper takes for a setting that is not
+// set: by an environment variable that is set but empty, unless a flag is set, or by a key of the config file with no
+// value (null). An empty setting is never mistaken for a default then, such as trusting every tool.
+func setEmpty(v *viper.Viper, flagSet *pflag.FlagSet, key string, empty any) {
 	if flag := flagSet.Lookup(flagName(key)); flag != nil && flag.Changed {
 		return
 	}
 
 	if raw, ok := os.LookupEnv(envPrefix + "_" + strings.ToUpper(key)); ok && raw == "" {
-		v.Set(key, []string{})
+		v.Set(key, empty)
 
 		return
 	}
 
 	// Before the flags are bound, the keys of viper are those of the config file, null ones too.
 	if v.Get(key) == nil && slices.Contains(v.AllKeys(), key) {
-		v.SetDefault(key, []string{})
+		v.SetDefault(key, empty)
 	}
 }
 
@@ -598,6 +629,12 @@ func buildRunConfig(v *viper.Viper) (*runConfig, error) {
 	if v.IsSet(keyKiroTrustTools) {
 		cfg.KiroTrustToolsSet = true
 		cfg.KiroTrustTools = trustSetting(v.Get(keyKiroTrustTools))
+	}
+
+	if v.IsSet(keyImplementSkill) {
+		if cfg.ImplementSkill, err = skillSetting(keyImplementSkill, v.GetString(keyImplementSkill)); err != nil {
+			return nil, err
+		}
 	}
 
 	noMerge := strings.TrimSpace(v.GetString(keyNoMerge))
@@ -768,6 +805,7 @@ func printRunConfig(w io.Writer, cfg *runConfig) {
 		_, _ = fmt.Fprintf(w, "kiro_trust_tools: %s\n", trustText(cfg.KiroTrustTools))
 	}
 
+	_, _ = fmt.Fprintf(w, "implement_skill: %s\n", skillText(cfg.ImplementSkill))
 	_, _ = fmt.Fprintf(w, "no_merge: %t\n", cfg.NoMerge)
 	// The command may embed a token or webhook URL, so only say whether it is set.
 	notify := "(none)"

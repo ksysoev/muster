@@ -182,3 +182,30 @@ func TestAnswer_BoundCheckoutGone(t *testing.T) {
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "belongs to the checkout")
 }
+
+// A run whose workers follow a file of the checkout goes on with that file of the checkout it moved to.
+func TestRun_BoundCheckoutGoneWithSkillFile(t *testing.T) {
+	w := newWorld(t)
+	w.failedWorkers(t)
+	w.write(t, "x", w.repo, "prompts", "x.md")
+
+	require.NoError(t, w.muster(t.Context(), io.Discard, "--implement-skill", "prompts/x.md"))
+
+	first := w.checkoutOf(t)
+	require.NoError(t, os.RemoveAll(first))
+
+	originRepo(t, "git@github.com:o/repo.git")
+
+	second, err := os.Getwd()
+	require.NoError(t, err)
+	w.write(t, "x", second, "prompts", "x.md")
+
+	var out output
+
+	require.NoError(t, w.muster(t.Context(), &out))
+	assert.Contains(t, out.String(), "The run moved from "+first)
+	assert.NotContains(t, out.String(), "implement_skill changes")
+	assert.Equal(t, []string{
+		filepath.Join(first, "prompts", "x.md"), filepath.Join(w.checkoutOf(t), "prompts", "x.md"),
+	}, w.recordedSkills(t))
+}

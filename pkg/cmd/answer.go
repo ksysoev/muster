@@ -18,6 +18,7 @@ import (
 	"github.com/ksysoev/muster/pkg/core"
 	"github.com/ksysoev/muster/pkg/engine"
 	"github.com/ksysoev/muster/pkg/runtime/kiro"
+	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 	"github.com/ksysoev/muster/pkg/store"
 	"github.com/ksysoev/muster/pkg/tracker/github"
 )
@@ -366,7 +367,7 @@ func (a *answerer) send(ctx context.Context, r *core.AnswerRequest) (err error) 
 	}
 
 	// The settings of the run are not known here: a Kiro worker is resumed with the tools trusted that its job records.
-	agent, err := newAgent(a.agent, dir, gitDir, "", kiro.Options{TrustFromJob: true})
+	agent, err := newAgent(a.agent, dir, gitDir, workfiles.Skill{}, kiro.Options{TrustFromJob: true})
 	if err != nil {
 		return err
 	}

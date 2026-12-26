@@ -13,7 +13,7 @@ import (
 func TestPrompt(t *testing.T) {
 	cmd := &core.StartWorker{Repo: "o/r", Issue: 7}
 
-	got := Prompt(cmd, "/state/skills/implement-1/SKILL.md")
+	got := Prompt(cmd, Skill{File: "/state/skills/implement-1/SKILL.md"})
 
 	assert.True(t, strings.HasPrefix(got, "Read the file `/state/skills/implement-1/SKILL.md` and follow it from start to end "+
 		"to implement the GitHub issue https://github.com/o/r/issues/7. "), got)
@@ -22,7 +22,16 @@ func TestPrompt(t *testing.T) {
 	assert.NotContains(t, got, "\n")
 
 	cmd.Rounds = new(2)
-	assert.Contains(t, Prompt(cmd, "/s/SKILL.md"), "issues/7. Review rounds: 2. ")
+	assert.Contains(t, Prompt(cmd, Skill{File: "/s/SKILL.md"}), "issues/7. Review rounds: 2. ")
+}
+
+func TestPrompt_InstalledSkill(t *testing.T) {
+	cmd := &core.StartWorker{Repo: "o/r", Issue: 7}
+
+	assert.Equal(t, "/my-skill https://github.com/o/r/issues/7", Prompt(cmd, Skill{Name: "my-skill"}))
+
+	cmd.Rounds = new(2)
+	assert.Equal(t, "/my-skill https://github.com/o/r/issues/7 2", Prompt(cmd, Skill{Name: "my-skill"}))
 }
 
 // What the contract tells a worker to write is what muster reads.
