@@ -98,14 +98,15 @@ KIRO_HOME=<work>/kiro kiro-cli chat --no-interactive --agent-engine=v3 --output-
 
 ```json
 {"name":"muster-triage","description":"...","tools":["read_file","list_directory","file_search","grep_search"],
- "permissions":{"rules":[{"capability":"fs_read","effect":"allow","match":["./**"]}]},"includeMcpJson":false}
+ "permissions":{"rules":[{"capability":"fs_read","effect":"allow","match":["./**"]},{"capability":"skill","effect":"deny","match":["*"]}]},"includeMcpJson":false}
 ```
 
 `kiro_trust_tools` is for the workers only and does not change any of this. Seen with 3.10.2 on 2026-12-26, with a Builder ID login:
 
 - **A trusted tool has no limits.** `--trust-tools=fs_read`, or the names of the four tools, let the session read any file of the user, also outside the current directory. So no tool is trusted.
 - **The agent's rule sets the limits.** With `./**` and nothing trusted, the four tools worked in the current directory; a read of an absolute path elsewhere, one through `..`, one of `<work>/kiro` and a list of the home directory were denied. Without a rule everything was denied, and with `**` everything was allowed. A link in the current directory that leads out of it was denied by a rule of Kiro's own.
-- **The agent's list of tools is kept.** The session had `read_file`, the three others, which it loads when it needs them, and `load_resource` and `tool_call` to do so: no shell, no tool that writes, no web and no other agents. Kiro's default agent has all of those. The names of skills in `~/.agents/skills` were still shown to it.
+- **The agent's list of tools is kept.** The session had `read_file`, the three others, which it loads when it needs them, and `load_resource` and `tool_call` to do so: no shell, no tool that writes, no web and no other agents. Kiro's default agent has all of those.
+- **The user's skills are hidden by a rule.** Those in `~/.agents/skills` are found whatever `KIRO_HOME` is. Without a rule for `skill` the session was told their names, which it could publish in a verdict, but could not load them; the setting `chat.disableInheritingDefaultResources` did not change that. With the rule it was told of none.
 - **The engine has to be named.** Without `--agent-engine`, and without the user's settings, kiro-cli takes another engine for a chat that does not trust all tools, and that one did not find the agent (`Mode 'muster-triage' not found`, exit 4).
 - **`KIRO_HOME`** moves settings, agents, permissions and sessions, but not the login: `kiro-cli whoami` and the chat worked with an empty one. So nothing that the user allows elsewhere applies, and the session is not in the user's list.
 - **Configuration in the repository** (`AGENTS.md`, `.kiro/steering`) was not loaded, as `repo` is below the current directory.

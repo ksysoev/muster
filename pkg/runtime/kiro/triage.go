@@ -144,13 +144,17 @@ type agentConfig struct {
 
 // writeTriageAgent writes the agent of a triage session to home, the directory for the settings of Kiro CLI. It has the
 // tools that read files and no others, no shell, no web and no other agents, and it may read what is in the current
-// directory. Anything else would have to be approved, and is denied, as nobody can be asked.
+// directory. Anything else would have to be approved, and is denied, as nobody can be asked. The skills of the user are
+// denied by a rule, as Kiro tells a session the names of those that it could ask for, and what it writes is published.
 func writeTriageAgent(home string) error {
 	data, err := json.Marshal(agentConfig{
 		Name:        triageAgent,
 		Description: "Judges new issues for muster. It can only read.",
 		Tools:       []string{"read_file", "list_directory", "file_search", "grep_search"},
-		Permissions: agentPermissions{Rules: []permissionRule{{Capability: "fs_read", Match: []string{"./**"}, Effect: "allow"}}},
+		Permissions: agentPermissions{Rules: []permissionRule{
+			{Capability: "fs_read", Match: []string{"./**"}, Effect: "allow"},
+			{Capability: "skill", Match: []string{"*"}, Effect: "deny"},
+		}},
 	})
 	if err != nil {
 		return fmt.Errorf("failed to encode the agent of the triage: %w", err)

@@ -60,7 +60,8 @@ func TestAdvisor_Triage(t *testing.T) {
 			assert.Equal(t, false, agent["includeMcpJson"])
 			assert.Equal(t, map[string]any{"rules": []any{
 				map[string]any{"capability": "fs_read", "match": []any{"./**"}, "effect": "allow"},
-			}}, agent["permissions"], "it can read its own directory only")
+				map[string]any{"capability": "skill", "match": []any{"*"}, "effect": "deny"},
+			}}, agent["permissions"], "it can read its own directory only, and is not told the skills of the user")
 
 			args = a
 
