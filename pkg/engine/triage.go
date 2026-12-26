@@ -158,8 +158,10 @@ func (e *Engine) nextVerdict(ctx context.Context) error {
 		p.Duplicate.InProgress, p.Duplicate.PullRequest = core.InProgress(&e.state, p.Duplicate.Original)
 	}
 
+	scope := core.NewVerdictScope(&e.state)
+
 	return e.spawn(ctx, verdictJob, func(jobCtx context.Context) func(context.Context) error {
-		settled, err := e.changeIssue(jobCtx, &p)
+		settled, err := e.changeIssue(jobCtx, &p, &scope)
 
 		return func(ctx context.Context) error {
 			if err := e.verdictApplied(ctx, &settled, p.Issue, started, err); err != nil {
@@ -206,9 +208,10 @@ func settledAs(p *core.ApplyVerdict, outcome core.VerdictOutcome) core.VerdictSe
 }
 
 // closeDuplicate closes the issue of p as a duplicate, where state is that issue as it was just read, and waits is true
-// while it has the label that makes it wait. An issue that is not to be closed any more is left alone.
+// while it has the label that makes it wait. An issue that is not to be closed any more, or that is not in scope, is left
+// alone. One that an earlier try closed still loses the label, whatever happened to it since.
 func (e *Engine) closeDuplicate(
-	ctx context.Context, p *core.ApplyVerdict, state *core.IssueState, waits bool,
+	ctx context.Context, p *core.ApplyVerdict, scope *core.VerdictScope, state *core.IssueState, waits bool,
 ) (core.VerdictSettled, error) {
 	switch {
 	case !state.Open && state.Commented:
@@ -222,7 +225,7 @@ func (e *Engine) closeDuplicate(
 		}
 
 		return settledAs(p, core.VerdictClosedDuplicate), nil
-	case !state.Open, !waits, state.HasPR:
+	case !state.Open, !waits, !scope.Has(state):
 		return settledAs(p, core.VerdictLeftAlone), nil
 	case state.Reopened:
 		// Whoever reopened it after an earlier try had closed it does not take it for a duplicate. The label is what that
@@ -281,8 +284,8 @@ func (e *Engine) mergeDuplicate(ctx context.Context, p *core.ApplyVerdict, comme
 	return settledAs(p, core.VerdictClosedDuplicate), nil
 }
 
-// changeIssue makes the changes of p that were not made yet.
-func (e *Engine) changeIssue(ctx context.Context, p *core.ApplyVerdict) (core.VerdictSettled, error) {
+// changeIssue makes the changes of p that were not made yet, unless the issue is not in scope any more.
+func (e *Engine) changeIssue(ctx context.Context, p *core.ApplyVerdict, scope *core.VerdictScope) (core.VerdictSettled, error) {
 	state, err := e.cfg.TriageTracker.ReadIssue(ctx, p.Repo, p.Issue, p.Marker)
 	if err != nil {
 		return core.VerdictSettled{}, err
@@ -291,14 +294,14 @@ func (e *Engine) changeIssue(ctx context.Context, p *core.ApplyVerdict) (core.Ve
 	waits := slices.ContainsFunc(state.Labels, func(l string) bool { return strings.EqualFold(l, p.RemoveLabel) })
 
 	if p.Duplicate != nil {
-		return e.closeDuplicate(ctx, p, &state, waits)
+		return e.closeDuplicate(ctx, p, scope, &state, waits)
 	}
 
 	switch {
 	case !waits && state.Commented:
 		// An earlier try got to its end and could not record it.
 		return settledAs(p, core.VerdictApplied), nil
-	case !waits, !state.Open:
+	case !waits, !state.Open, !scope.Has(&state):
 		return settledAs(p, core.VerdictLeftAlone), nil
 	}
 

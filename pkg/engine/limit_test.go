@@ -133,7 +133,7 @@ func never(int) bool { return false }
 
 // reviewed expects that the verdict reviewSeven is applied.
 func (f *limitFixture) reviewed() {
-	f.looks(waitsForTriage, nil)
+	f.looks(&waitsForTriage, nil)
 	f.changes.EXPECT().CommentIssue(mock.Anything, "o/r", 7, mock.Anything).Return(nil).Once()
 	f.changes.EXPECT().AddLabel(mock.Anything, "o/r", 7, mock.Anything).Return(nil).Once()
 	f.changes.EXPECT().RemoveLabel(mock.Anything, "o/r", 7, "needs-triage").Return(nil).Once()

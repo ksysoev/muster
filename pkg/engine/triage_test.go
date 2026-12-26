@@ -83,8 +83,8 @@ func (f *triageFixture) judges(err error, verdicts ...core.TriageVerdict) {
 }
 
 // looks expects one look at issue 7 before its verdict is applied.
-func (f *triageFixture) looks(state core.IssueState, err error) {
-	f.changes.EXPECT().ReadIssue(mock.Anything, "o/r", 7, mock.Anything).Return(state, err).Once()
+func (f *triageFixture) looks(state *core.IssueState, err error) {
+	f.changes.EXPECT().ReadIssue(mock.Anything, "o/r", 7, mock.Anything).Return(*state, err).Once()
 }
 
 // changed returns the names of the calls that changed GitHub, in order.
@@ -111,7 +111,7 @@ func TestEngine_Triage_AcceptedIssueStarts(t *testing.T) {
 	f := newTriageFixture(t)
 	f.labeled("needs-triage")
 	f.judges(nil, acceptSeven)
-	f.looks(waitsForTriage, nil)
+	f.looks(&waitsForTriage, nil)
 	f.changes.EXPECT().CommentIssue(mock.Anything, "o/r", 7, mock.Anything).Return(nil).Once()
 	f.changes.EXPECT().RemoveLabel(mock.Anything, "o/r", 7, "needs-triage").Return(nil).Once()
 	f.labeled().Times(2)
@@ -134,7 +134,7 @@ func TestEngine_Triage_AcceptedIssueOfAStranger(t *testing.T) {
 	f := newTriageFixture(t)
 	f.labeledBy(stranger, "needs-triage")
 	f.judges(nil, acceptSeven)
-	f.looks(waitsForTriage, nil)
+	f.looks(&waitsForTriage, nil)
 	f.changes.EXPECT().CommentIssue(mock.Anything, "o/r", 7, mock.MatchedBy(func(body string) bool {
 		return strings.Contains(body, "ann, is not part of the project") && strings.Contains(body, acceptSeven.Reason)
 	})).Return(nil).Once()
@@ -160,7 +160,7 @@ func TestEngine_Triage_ReviewSwapsTheLabelsLast(t *testing.T) {
 	f := newTriageFixture(t)
 	f.labeled("needs-triage")
 	f.judges(nil, reviewSeven)
-	f.looks(waitsForTriage, nil)
+	f.looks(&waitsForTriage, nil)
 	f.changes.EXPECT().CommentIssue(mock.Anything, "o/r", 7, mock.Anything).Return(nil).Once()
 	f.changes.EXPECT().AddLabel(mock.Anything, "o/r", 7, mock.MatchedBy(func(l core.Label) bool { return l.Name == "needs-review" })).
 		Return(nil).Once()
@@ -179,7 +179,7 @@ func TestEngine_Triage_ResumedAfterTheComment(t *testing.T) {
 
 	f.labeled("needs-triage")
 	f.judges(nil, reviewSeven)
-	f.looks(waitsForTriage, nil)
+	f.looks(&waitsForTriage, nil)
 
 	var marker string
 
@@ -238,14 +238,15 @@ func TestEngine_Triage_ChangeIssue(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newTriageFixture(t)
-			f.looks(tt.state, tt.read)
+			f.looks(&tt.state, tt.read)
 
 			if tt.comment != nil {
 				f.changes.EXPECT().CommentIssue(mock.Anything, "o/r", 7, "text").Return(tt.comment).Once()
 			}
 
 			e := New(Config{TriageTracker: f.changes})
-			got, err := e.changeIssue(t.Context(), &core.ApplyVerdict{Repo: "o/r", Issue: 7, Comment: "text", RemoveLabel: "needs-triage"})
+			got, err := e.changeIssue(t.Context(), &core.ApplyVerdict{Repo: "o/r", Issue: 7, Comment: "text", RemoveLabel: "needs-triage"},
+				&core.VerdictScope{})
 
 			assert.Equal(t, tt.want, got.Outcome)
 
@@ -269,8 +270,8 @@ func TestEngine_Triage_RateLimited(t *testing.T) {
 	f.labeled("needs-triage")
 	f.changes.EXPECT().ReadTriageFacts(mock.Anything, mock.Anything).Return(core.TriageFacts{}, limit(40*time.Millisecond)).Once()
 	f.judges(nil, reviewSeven)
-	f.looks(core.IssueState{}, limit(400*time.Millisecond))
-	f.looks(waitsForTriage, nil)
+	f.looks(&core.IssueState{}, limit(400*time.Millisecond))
+	f.looks(&waitsForTriage, nil)
 	f.changes.EXPECT().CommentIssue(mock.Anything, "o/r", 7, mock.Anything).Return(nil).Once()
 	f.changes.EXPECT().AddLabel(mock.Anything, "o/r", 7, mock.Anything).Return(nil).Once()
 	f.changes.EXPECT().RemoveLabel(mock.Anything, "o/r", 7, "needs-triage").Return(nil).Once()
@@ -327,7 +328,7 @@ func TestEngine_Triage_BacklogWaitsForVerdicts(t *testing.T) {
 		})
 	f.changes.EXPECT().ReadTriageFacts(mock.Anything, mock.Anything).Return(core.TriageFacts{}, nil).Once()
 	f.advisor.EXPECT().Triage(mock.Anything, mock.Anything, mock.Anything).Return([]core.TriageVerdict{reviewSeven}, nil).Once()
-	f.looks(waitsForTriage, nil)
+	f.looks(&waitsForTriage, nil)
 	f.changes.EXPECT().CommentIssue(mock.Anything, "o/r", 7, mock.Anything).
 		RunAndReturn(func(context.Context, string, int, string) error {
 			applying.Store(true)
@@ -385,8 +386,8 @@ func (f *triageFixture) changedIssues() []string {
 }
 
 // allows expects any changes of issues and the read of the original of the duplicate.
-func (f *triageFixture) allows(original core.IssueState) {
-	f.changes.EXPECT().ReadIssue(mock.Anything, "o/r", 3, mock.Anything).Return(original, nil).Maybe()
+func (f *triageFixture) allows(original *core.IssueState) {
+	f.changes.EXPECT().ReadIssue(mock.Anything, "o/r", 3, mock.Anything).Return(*original, nil).Maybe()
 	f.changes.EXPECT().CommentIssue(mock.Anything, "o/r", mock.Anything, mock.Anything).Return(nil).Maybe()
 	f.changes.EXPECT().AddLabel(mock.Anything, "o/r", 7, mock.Anything).Return(nil).Maybe()
 	f.changes.EXPECT().RemoveLabel(mock.Anything, "o/r", 7, "needs-triage").Return(nil).Maybe()
@@ -402,8 +403,8 @@ func TestEngine_Triage_DuplicateIsClosed(t *testing.T) {
 	f := newTriageFixture(t)
 	f.labeled("needs-triage")
 	f.judges(nil, duplicateSeven)
-	f.looks(waitsForTriage, nil)
-	f.allows(core.IssueState{Exists: true, Open: true})
+	f.looks(&waitsForTriage, nil)
+	f.allows(&core.IssueState{Exists: true, Open: true})
 	f.changes.EXPECT().CloseDuplicate(mock.Anything, "o/r", 7, 3).Return(nil).Once()
 	f.gone()
 
@@ -419,9 +420,9 @@ func TestEngine_Triage_OriginalWasClosed(t *testing.T) {
 	f := newTriageFixture(t)
 	f.labeled("needs-triage").Times(2)
 	f.judges(nil, duplicateSeven)
-	f.looks(waitsForTriage, nil)
-	f.looks(waitsForTriage, nil)
-	f.allows(core.IssueState{Exists: true})
+	f.looks(&waitsForTriage, nil)
+	f.looks(&waitsForTriage, nil)
+	f.allows(&core.IssueState{Exists: true})
 	f.labeled("needs-review")
 
 	require.NoError(t, f.run(t.Context()))
@@ -436,9 +437,9 @@ func TestEngine_Triage_OriginalIsInProgress(t *testing.T) {
 	f := newTriageFixture(t)
 	f.labeled("needs-triage").Times(2)
 	f.judges(nil, duplicateSeven)
-	f.looks(waitsForTriage, nil)
-	f.looks(waitsForTriage, nil)
-	f.allows(core.IssueState{Exists: true, Open: true, HasPR: true, PRURL: url})
+	f.looks(&waitsForTriage, nil)
+	f.looks(&waitsForTriage, nil)
+	f.allows(&core.IssueState{Exists: true, Open: true, HasPR: true, PRURL: url})
 	f.labeled("needs-review")
 
 	require.NoError(t, f.run(t.Context()))
@@ -579,7 +580,7 @@ func TestEngine_Triage_DuplicateSteps(t *testing.T) {
 			}
 
 			e := New(Config{TriageTracker: f.changes})
-			got, err := e.changeIssue(t.Context(), &p)
+			got, err := e.changeIssue(t.Context(), &p, &core.VerdictScope{})
 
 			assert.Equal(t, tt.want, got.Outcome)
 			assert.Equal(t, tt.wantPR, got.PullRequest)
@@ -616,8 +617,8 @@ func TestEngine_Triage_OriginalChangesWhileTheVerdictWaits(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTriageFixture(t)
-			f.looks(waitsForTriage, nil)
-			f.allows(core.IssueState{Exists: true, Open: true})
+			f.looks(&waitsForTriage, nil)
+			f.allows(&core.IssueState{Exists: true, Open: true})
 			f.changes.EXPECT().CloseDuplicate(mock.Anything, "o/r", 7, 3).Return(nil).Maybe()
 
 			verdict := duplicateSeven
@@ -645,13 +646,106 @@ func TestEngine_Triage_OriginalNotRead(t *testing.T) {
 	failure := errors.New("HTTP 502")
 
 	f := newTriageFixture(t)
-	f.looks(waitsForTriage, nil)
+	f.looks(&waitsForTriage, nil)
 	f.changes.EXPECT().ReadIssue(mock.Anything, "o/r", 3, "m3").Return(core.IssueState{}, failure).Once()
 
 	e := New(Config{TriageTracker: f.changes})
 	_, err := e.changeIssue(t.Context(), &core.ApplyVerdict{
 		Repo: "o/r", Issue: 7, RemoveLabel: "needs-triage", Duplicate: &core.DuplicateOf{Original: 3, Marker: "m3"},
-	})
+	}, &core.VerdictScope{})
 	require.ErrorIs(t, err, failure)
 	assert.Empty(t, f.changedIssues())
+}
+
+// appliedTo applies verdict to issue 7, which GitHub shows as issue, in a run of the user "me" and the milestone 4, titled v1
+// at the last read of the backlog. It returns the outcome that was recorded.
+func (f *triageFixture) appliedTo(t *testing.T, verdict *core.TriageVerdict, issue *core.IssueState) core.VerdictOutcome {
+	t.Helper()
+
+	f.looks(issue, nil)
+	f.allows(&core.IssueState{Exists: true, Open: true})
+	f.changes.EXPECT().CloseDuplicate(mock.Anything, "o/r", 7, 3).Return(nil).Maybe()
+
+	e := New(Config{Store: f.store, TriageTracker: f.changes, Clock: &tickingClock{}, inline: true})
+	e.state.Run = core.Run{Started: true, Config: core.RunConfig{Triage: true}}
+	e.state.Backlog = core.Backlog{Repo: "o/r", Viewer: "me", Milestone: "v1", MilestoneNumber: 4}
+	e.state.Triage.Issues = map[int]core.TriagedIssue{7: {Verdict: verdict, Key: "k"}}
+
+	cmd := core.ApplyVerdict{Repo: "o/r", Issue: 7, Decision: verdict.Decision, Comment: "reason", Marker: "m7", RemoveLabel: "needs-triage"}
+
+	switch verdict.Decision {
+	case core.TriageReview:
+		cmd.AddLabel = &core.Label{Name: "needs-review"}
+	case core.TriageDuplicate:
+		cmd.Duplicate = &core.DuplicateOf{Original: 3, Comment: "detail", Marker: "m3"}
+	default:
+	}
+
+	e.verdicts = []core.ApplyVerdict{cmd}
+	require.NoError(t, e.nextVerdict(t.Context()))
+
+	return e.state.Triage.Issues[7].Outcome
+}
+
+// What happened to an issue since the backlog was read stops every verdict, also one that was cut short after the comment.
+func TestEngine_Triage_IssueLeftTheScope(t *testing.T) {
+	verdicts := map[core.TriageVerdict][]string{
+		acceptSeven:    {"CommentIssue 7", "RemoveLabel 7"},
+		reviewSeven:    {"CommentIssue 7", "AddLabel 7", "RemoveLabel 7"},
+		duplicateSeven: {"CommentIssue 3", "CommentIssue 7", "CloseDuplicate 7", "RemoveLabel 7"},
+	}
+
+	for _, tt := range []struct {
+		change func(i *core.IssueState)
+		name   string
+		stays  bool
+	}{
+		{name: "nothing happened", change: func(*core.IssueState) {}, stays: true},
+		{name: "assigned to the user, too", change: func(i *core.IssueState) { i.Assignees = []string{"ann", "Me"} }, stays: true},
+		{name: "milestone renamed", change: func(i *core.IssueState) { i.Milestone = "v2" }, stays: true},
+		{name: "assigned to someone else", change: func(i *core.IssueState) { i.Assignees = []string{"ann"} }},
+		{name: "open pull request", change: func(i *core.IssueState) { i.HasPR = true }},
+		{name: "another milestone", change: func(i *core.IssueState) { i.MilestoneNumber = 5 }},
+		{name: "no milestone", change: func(i *core.IssueState) { i.Milestone, i.MilestoneNumber = "", 0 }},
+	} {
+		for verdict, changes := range verdicts {
+			t.Run(tt.name+"/"+string(verdict.Decision), func(t *testing.T) {
+				issue := core.IssueState{Exists: true, Open: true, Labels: []string{"needs-triage"}, Milestone: "v1", MilestoneNumber: 4}
+				tt.change(&issue)
+
+				f := newTriageFixture(t)
+				outcome := f.appliedTo(t, &verdict, &issue)
+
+				if tt.stays {
+					assert.NotEqual(t, core.VerdictLeftAlone, outcome)
+					assert.Equal(t, changes, f.changedIssues())
+
+					return
+				}
+
+				assert.Equal(t, core.VerdictLeftAlone, outcome)
+				assert.Empty(t, f.changedIssues())
+
+				issue.Commented = true
+				f = newTriageFixture(t)
+				assert.Equal(t, core.VerdictLeftAlone, f.appliedTo(t, &verdict, &issue), "after the comment")
+				assert.Empty(t, f.changedIssues(), "after the comment")
+
+				if verdict.Decision != core.TriageDuplicate {
+					return
+				}
+
+				reopened := issue
+				reopened.Reopened = true
+				f = newTriageFixture(t)
+				assert.Equal(t, core.VerdictLeftAlone, f.appliedTo(t, &verdict, &reopened), "reopened after the close")
+				assert.Empty(t, f.changedIssues(), "reopened after the close")
+
+				issue.Open = false
+				f = newTriageFixture(t)
+				assert.Equal(t, core.VerdictClosedDuplicate, f.appliedTo(t, &verdict, &issue), "after the close")
+				assert.Equal(t, []string{"RemoveLabel 7"}, f.changedIssues(), "after the close")
+			})
+		}
+	}
 }

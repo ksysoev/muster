@@ -145,7 +145,7 @@ func status(b *Backlog, t *TaskObserved, rules *Rules, m *matcher, item *QueueIt
 		return StatusHasPR, strings.Join(prs, ",")
 	}
 
-	if len(t.Assignees) > 0 && !containsFold(t.Assignees, b.Viewer) {
+	if assignedToOther(t.Assignees, b.Viewer) {
 		return StatusAssigned, strings.Join(t.Assignees, ",")
 	}
 
@@ -288,6 +288,11 @@ func openPRs(prs []PullRef, repo string) []string {
 	}
 
 	return out
+}
+
+// assignedToOther reports whether an issue with assignees is someone else's than viewer's, the user muster acts as.
+func assignedToOther(assignees []string, viewer string) bool {
+	return len(assignees) > 0 && !containsFold(assignees, viewer)
 }
 
 // hasLabel reports whether labels hold label, ignoring case. An empty label is never held.

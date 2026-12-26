@@ -101,7 +101,8 @@ func (r *reporter) triage(e *core.Event, s *core.State) {
 func (r *reporter) settled(issue int, outcome core.VerdictOutcome, v *core.TriageVerdict) {
 	switch outcome {
 	case core.VerdictLeftAlone:
-		r.line("#%d triage: left alone, it was closed, was reopened, got a pull request or lost the label needs-triage meanwhile", issue)
+		r.line("#%d triage: left alone, it was closed, was reopened, was assigned to someone else, got a pull request, "+
+			"left the scope of the run or lost the label needs-triage meanwhile", issue)
 	case core.VerdictClosedDuplicate:
 		r.line("#%d %s", issue, verdictText(v))
 	case core.VerdictOriginalClosed:

@@ -68,8 +68,14 @@ type Advisor interface {
 type IssueState struct {
 	// PRURL is the URL of an open pull request that closes the issue, or empty.
 	PRURL string
+	// Milestone is the title of its milestone, empty for none.
+	Milestone string
 	// Labels are the issue's label names.
 	Labels []string
+	// Assignees are the logins of the people the issue is assigned to.
+	Assignees []string
+	// MilestoneNumber is the number of its milestone, which a rename keeps, or 0 for none.
+	MilestoneNumber int
 	// Exists is true when the repository has the issue.
 	Exists bool
 	// Open is true while the issue is open.
