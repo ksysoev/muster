@@ -172,40 +172,55 @@ func closesFence(line, fence string) bool {
 // repo is the repository as "owner/repo", self the follow-up's own number and blockers its blockers as listed by
 // BuildQueue ("#n" for the same repository). The source is, in this order of preference, an issue named by a marker
 // such as "follow-up of #n", "follow-up to", "found in", "found while working on" or "source:" (case ignored, "#n"
-// or a github.com/<repo>/issues/n URL), else the first issue the body refers to ("#n" or such a URL) that is not one
-// of its blockers (those of "blockers" and every one TextBlockers finds in the body, open or not). The issue itself is
-// never its own source.
+// or a github.com/<repo>/issues/n URL), see NamedSource, else the first issue the body refers to ("#n" or such a URL)
+// that is not one of its blockers (those of "blockers" and every one TextBlockers finds in the body, open or not). The
+// issue itself is never its own source.
 func FollowUpSource(body, repo string, self int, blockers []string) int {
-	// The URL is matched ignoring case, as GitHub treats owner and repository names.
-	url := `(?i:github\.com/` + regexp.QuoteMeta(repo) + `/issues/)(\d+)`
-	// The marker must start a word, so "resource #3" names no source.
-	markerRe := regexp.MustCompile(
-		`(?i)\b(?:follow[- ]?up[- ](?:of|to|from|for)|found (?:in|while working on)|source):?\s+(?:issue\s+)?` +
-			`(?:#(\d+)|` + url + `)`)
-	anyRe := regexp.MustCompile(`(?:^|` + notWordOrSlash + `)#(\d+)|` + url)
-
-	var candidates []int
-
-	textBlockers := TextBlockers(body)
-
-	for _, m := range markerRe.FindAllStringSubmatch(body, -1) {
-		candidates = append(candidates, firstNumber(m[1:]))
+	if n := NamedSource(body, repo, self); n != 0 {
+		return n
 	}
+
+	anyRe := regexp.MustCompile(`(?:^|` + notWordOrSlash + `)#(\d+)|` + issueURL(repo))
+	textBlockers := TextBlockers(body)
 
 	for _, m := range anyRe.FindAllStringSubmatch(body, -1) {
 		n := firstNumber(m[1:])
-		if !slices.Contains(blockers, "#"+strconv.Itoa(n)) && !slices.Contains(textBlockers, n) {
-			candidates = append(candidates, n)
-		}
-	}
-
-	for _, n := range candidates {
-		if n > 0 && n != self {
+		if n > 0 && n != self && !slices.Contains(blockers, "#"+strconv.Itoa(n)) && !slices.Contains(textBlockers, n) {
 			return n
 		}
 	}
 
 	return 0
+}
+
+// NamedSource returns the issue that a marker in the body of a follow-up issue names as its source, or 0 when there is no
+// such marker. See FollowUpSource for the markers, repo and self. An issue that the body only refers to is not named.
+// The comment "<!-- follow-up-of: #n -->", which muster's own skill writes at the end of the body, comes before any other
+// marker, and the last one counts: the text above it may tell where else the problem was found, or quote such a comment.
+func NamedSource(body, repo string, self int) int {
+	commentRe := regexp.MustCompile(`(?i)<!--\s*follow-up-of:\s*#(\d+)\s*-->`)
+	// The marker must start a word, so "resource #3" names no source.
+	markerRe := regexp.MustCompile(
+		`(?i)\b(?:follow[- ]?up[- ](?:of|to|from|for)|found (?:in|while working on)|source):?\s+(?:issue\s+)?` +
+			`(?:#(\d+)|(?:https?://)?` + issueURL(repo) + `)`)
+
+	comments := commentRe.FindAllStringSubmatch(body, -1)
+	slices.Reverse(comments)
+
+	markers := slices.Concat(comments, markerRe.FindAllStringSubmatch(body, -1))
+	for _, m := range markers {
+		if n := firstNumber(m[1:]); n > 0 && n != self {
+			return n
+		}
+	}
+
+	return 0
+}
+
+// issueURL returns the expression that matches the URL of an issue of repo, whose group is the number. Case is ignored,
+// as GitHub does in owner and repository names.
+func issueURL(repo string) string {
+	return `(?i:github\.com/` + regexp.QuoteMeta(repo) + `/issues/)(\d+)`
 }
 
 // firstNumber returns the first non-empty group of a match as a number, or 0 when there is none.

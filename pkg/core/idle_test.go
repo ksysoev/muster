@@ -94,6 +94,13 @@ func TestReduce_Idle(t *testing.T) {
 	withWork.Backlog = queueState(TaskObserved{Number: 1, ClosingPRs: []PullRef{{Number: 9, Open: true}}}, TaskObserved{Number: 2}).Backlog
 	withWork.Backlog.Pending = pendingOf(withWork.Backlog.Tasks, 1, 2)
 
+	givenUp := waiting(false)
+	left := withPR(1, PullRequestOpen)
+	left.Fix.GaveUp = VerdictRed
+	givenUp.Workers = map[int]Worker{1: left}
+	givenUp.Backlog = queueState(TaskObserved{Number: 1}, followUpOf(2, 1)).Backlog
+	givenUp.Backlog.Pending = pendingOf(givenUp.Backlog.Tasks, 1, 2)
+
 	ended := func(reason string) State {
 		s := waiting(false)
 		s.Run.Finished, s.Run.FinishReason = true, reason
@@ -129,6 +136,9 @@ func TestReduce_Idle(t *testing.T) {
 			payload: `{"issue":1,"kind":"worktree_exists"}`, want: starting.Idle,
 		},
 		{name: "a pull request to wait for", in: withWork, typ: EventBacklogObserved, payload: `{"repo":"o/r","tasks":[1]}`},
+		{
+			name: "a follow-up to hold back", in: givenUp, typ: EventBacklogObserved, payload: `{"repo":"o/r","tasks":[1,2]}`, want: same,
+		},
 		{name: "a ready issue", in: withWork, typ: EventBacklogObserved, payload: `{"repo":"o/r","tasks":[2]}`, want: same},
 		{name: "an empty backlog", in: withWork, typ: EventBacklogObserved, payload: `{"repo":"o/r","tasks":[]}`, want: same},
 
@@ -162,15 +172,40 @@ func TestReduce_Idle(t *testing.T) {
 	}
 }
 
-func TestIdleOver(t *testing.T) {
-	s, none, expired := waiting(false), queueState(), waiting(true)
+// An older version started the follow-up at once and went on waiting when that failed. Its log still replays, also when the
+// run was resumed, which forgets the failed start.
+func TestReduce_IdleExpiredInOldLog(t *testing.T) {
+	for name, resumed := range map[string]bool{"same process": false, "resumed": true} {
+		t.Run(name, func(t *testing.T) {
+			left := withPR(1, PullRequestOpen)
+			left.Fix.GaveUp = VerdictRed
 
-	assert.False(t, IdleOver(&s, s.Idle.Until.Add(-time.Second)))
-	assert.True(t, IdleOver(&s, s.Idle.Until))
-	assert.False(t, IdleOver(&none, finishTime))
+			s := &story{t: t, state: waiting(false)}
+			s.state.Workers = map[int]Worker{1: left}
 
-	starting := waiting(false)
-	starting.Workers = map[int]Worker{1: {Issue: 1, Phase: PhaseStarting}}
-	assert.False(t, IdleOver(&starting, starting.Idle.Until), "new work is about to begin")
-	assert.False(t, IdleOver(&expired, expired.Idle.Until), "that is recorded already")
+			s.reads(time.Hour, TaskObserved{Number: 1}, followUpOf(2, 1))
+			s.do(time.Hour, EventWorkerStarting, WorkerStarting{Issue: 2, Name: "r-2", Worktree: "issue-2"})
+			s.do(time.Hour, EventWorkerStartFailed, WorkerStartFailed{Issue: 2, Kind: StartFailedWorktreeExists, Reason: "exists"})
+
+			if resumed {
+				s.do(2*time.Hour, EventRunResumed, RunResumed{Config: s.state.Run.Config})
+			}
+
+			s.do(2*time.Hour, EventIdleExpired, struct{}{})
+			assert.True(t, s.state.Backlog.Stale, "the backlog is read once more")
+		})
+	}
+}
+
+// A run whose wait for new work is over does not end while a follow-up waits for its source.
+func TestDecide_IdleExpiredWhileAFollowUpWaits(t *testing.T) {
+	left := withPR(1, PullRequestOpen)
+	left.Fix.GaveUp = VerdictRed
+
+	s := &story{t: t, state: waiting(true)}
+	s.state.Workers = map[int]Worker{1: left}
+
+	assert.Empty(t, s.reads(time.Hour, TaskObserved{Number: 1}, followUpOf(2, 1)))
+	s.do(2*time.Hour, EventPullRequestObserved, PullRequestObserved{Issue: 1, State: PullRequestMerged})
+	assert.Equal(t, []string{"start_worker/2"}, s.reads(2*time.Hour, followUpOf(2, 1)))
 }

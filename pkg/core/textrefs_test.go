@@ -184,3 +184,29 @@ func TestFollowUpSource(t *testing.T) {
 		})
 	}
 }
+
+// Only a marker names a source. An issue that the body merely refers to is a guess of FollowUpSource.
+func TestNamedSource(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want int
+	}{
+		{name: "comment of a worker", body: "Found it.\n\n<!-- follow-up-of: #5 -->", want: 5},
+		{name: "found while working on", body: "#1. Found while working on #8", want: 8},
+		{name: "URL", body: "Source: github.com/O/R/issues/7", want: 7},
+		{name: "URL with its scheme", body: "See #2. Follow-up from https://github.com/o/r/issues/7", want: 7},
+		{name: "URL of another repository", body: "Follow-up of https://github.com/a/b/issues/12, see #4"},
+		{name: "itself, then another", body: "Follow-up of #9, follow-up of #3", want: 3},
+		{name: "comment after other markers", body: "Found in #12 as well.\n\nFollow-up from #5\n\n<!-- follow-up-of: #5 -->", want: 5},
+		{name: "comment that quotes another", body: "Write `<!-- follow-up-of: #12 -->`.\n\n<!-- follow-up-of: #5 -->", want: 5},
+		{name: "only a reference", body: "Seen while doing #3"},
+		{name: "empty"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, NamedSource(tt.body, "o/r", 9))
+		})
+	}
+}

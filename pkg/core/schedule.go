@@ -25,7 +25,8 @@ const (
 	ActivityCleanup Activity = "cleanup"
 	// ActivityReady is an issue that can be started.
 	ActivityReady Activity = "ready"
-	// ActivityPullRequest is a pull request of the run that is neither merged nor closed.
+	// ActivityPullRequest is a pull request of the run that is neither merged nor closed, also one that muster gave up on
+	// while a follow-up waits for it.
 	ActivityPullRequest Activity = "pull_request"
 	// ActivityBlocked is a blocked issue whose blockers are all still moving in this run.
 	ActivityBlocked Activity = "blocked"
@@ -61,16 +62,18 @@ func closing(b *Backlog, w *Worker) bool {
 
 // WaitingPR is a pull request of a run that waits to be merged.
 type WaitingPR struct {
-	// PullRequest is the URL the worker reported, or "#n" when it did not report the pull request.
+	// PullRequest is the URL the worker reported, or "#n" when it did not report the pull request, several separated by
+	// commas.
 	PullRequest string
 	// Issue is the issue number.
 	Issue int
-	// ByUser is true when only the user merges it: muster does not merge, did not get the pull request from a worker or
-	// saw GitHub drop it from its merge queue.
+	// ByUser is true when only the user merges it: muster does not merge, did not get the pull request from a worker, gave
+	// up on it or saw GitHub drop it from its merge queue.
 	ByUser bool
 }
 
-// WaitingPRs returns the pull requests of the run that are neither merged nor closed, by issue number.
+// WaitingPRs returns the pull requests of the run that are neither merged nor closed, by issue number. One that muster gave
+// up on is among them only while a follow-up waits for it.
 func WaitingPRs(s *State) []WaitingPR {
 	sc := newSchedule(s)
 
@@ -82,19 +85,73 @@ func WaitingPRs(s *State) []WaitingPR {
 			continue
 		}
 
-		pr := WaitingPR{Issue: issue, ByUser: true}
+		pr := WaitingPR{Issue: issue, PullRequest: s.openPR(&w), ByUser: true}
 
 		if w.WaitsForMerge() {
-			pr.PullRequest = w.Result.PRURL
 			pr.ByUser = s.Run.Config.NoMerge || w.Merge.State == MergeDropped
-		} else if item, ok := sc.items[issue]; ok {
-			pr.PullRequest = item.Detail
 		}
 
 		prs = append(prs, pr)
 	}
 
 	return prs
+}
+
+// HeldFollowUp is a follow-up that is ready but not started, as its source still has a worker or an open pull request in
+// the run.
+type HeldFollowUp struct {
+	// Issue is the number of the follow-up.
+	Issue int
+	// Source is the issue it follows up on.
+	Source int
+}
+
+// HeldFollowUps returns the follow-ups that wait for their source, in queue order. They start in the same run once the
+// source's pull request is merged or closed, or its worker ended without one.
+func HeldFollowUps(s *State) []HeldFollowUp {
+	sc := newSchedule(s)
+
+	var held []HeldFollowUp
+
+	for i := range sc.queue {
+		if source, ok := sc.held[sc.queue[i].Number]; ok {
+			held = append(held, HeldFollowUp{Issue: sc.queue[i].Number, Source: source})
+		}
+	}
+
+	return held
+}
+
+// PullRequestsToRead returns the issues, by number, whose pull requests the run looks at: those that wait to be merged,
+// and those that muster gave up on while a follow-up waits for them.
+func PullRequestsToRead(s *State) []int {
+	var (
+		issues []int
+		sc     *schedule
+	)
+
+	for _, issue := range slices.Sorted(maps.Keys(s.Workers)) {
+		w := s.Workers[issue]
+
+		if !w.WaitsForMerge() {
+			if !w.LeftOpen() {
+				continue
+			}
+
+			// This is asked at every look, so the queue is built only when it matters.
+			if sc == nil {
+				sc = newSchedule(s)
+			}
+
+			if !sc.holding(issue) {
+				continue
+			}
+		}
+
+		issues = append(issues, issue)
+	}
+
+	return issues
 }
 
 // Left returns the issues of the queue that nobody has worked on and that wait for something: blocked ones, ones that
@@ -109,35 +166,80 @@ type schedule struct {
 	items map[int]*QueueItem
 	// moves remembers what moving found.
 	moves map[int]bool
+	// held holds the source of each follow-up that waits for it, by the number of the follow-up.
+	held  map[int]int
 	queue []QueueItem
 }
 
 // newSchedule builds the queue of s.
 func newSchedule(s *State) *schedule {
 	rules := DefaultRules()
-	sc := &schedule{state: s, queue: BuildQueue(&s.Backlog, &rules), moves: make(map[int]bool)}
+	sc := &schedule{state: s, queue: BuildQueue(&s.Backlog, &rules), moves: make(map[int]bool), held: make(map[int]int)}
 	sc.items = make(map[int]*QueueItem, len(sc.queue))
 
 	for i := range sc.queue {
-		sc.items[sc.queue[i].Number] = &sc.queue[i]
+		item := &sc.queue[i]
+		sc.items[item.Number] = item
+
+		if sc.startable(item) && item.SourceNamed && s.holdsBack(item.Source) {
+			sc.held[item.Number] = item.Source
+		}
 	}
 
 	return sc
 }
 
-// next returns the first ready issue of the queue that had no worker yet and can be started now.
+// startable reports whether item is ready, had no worker yet and can be started now, unless it is a follow-up that waits for
+// its source.
+func (sc *schedule) startable(item *QueueItem) bool {
+	// GitHub may still show an issue as open that muster closed a moment ago.
+	t := sc.state.Triage.Issues[item.Number]
+	if _, ok := sc.state.Workers[item.Number]; ok || item.Status != StatusReady || t.closedLately() {
+		return false
+	}
+
+	// One that is to be closed may be closed already, which the engine finds out first.
+	return !sc.state.closesDuplicate(item.Number) && !sc.state.awaitsDetail(item.Number)
+}
+
+// holdsBack reports whether the follow-ups of source wait for it: its worker is active, or its pull request is neither
+// merged nor closed. A source without a worker in the run holds nothing back.
+func (s *State) holdsBack(source int) bool {
+	w, ok := s.Workers[source]
+
+	return ok && (w.Active() || (w.PullRequest != PullRequestMerged && s.openPR(&w) != ""))
+}
+
+// openPR returns the pull request for the issue of w that is neither merged nor closed, or "" when there is none: the one
+// that w reported or was to fix, also when muster gave up on it, or, when w reached its end another way, those that close the issue.
+func (s *State) openPR(w *Worker) string {
+	switch {
+	case w.WaitsForMerge() || w.LeftOpen():
+		return w.PRURL()
+	case w.Phase == PhaseEnded || w.Phase == PhaseFinished:
+		return strings.Join(s.closingPRs(w.Issue), ",")
+	default:
+		return ""
+	}
+}
+
+// holding reports whether a follow-up waits for issue, its source.
+func (sc *schedule) holding(issue int) bool {
+	for _, source := range sc.held {
+		if source == issue {
+			return true
+		}
+	}
+
+	return false
+}
+
+// next returns the first ready issue of the queue that had no worker yet and can be started now. A follow-up that waits
+// for its source leaves its turn to the ones after it.
 func (sc *schedule) next() (int, bool) {
 	for i := range sc.queue {
 		number := sc.queue[i].Number
-
-		// GitHub may still show an issue as open that muster closed a moment ago.
-		t := sc.state.Triage.Issues[number]
-		if _, ok := sc.state.Workers[number]; ok || sc.queue[i].Status != StatusReady || t.closedLately() {
-			continue
-		}
-
-		// One that is to be closed may be closed already, which the engine finds out first.
-		if !sc.state.closesDuplicate(number) && !sc.state.awaitsDetail(number) {
+		if _, held := sc.held[number]; !held && sc.startable(&sc.queue[i]) {
 			return number, true
 		}
 	}
@@ -192,9 +294,10 @@ func (sc *schedule) remaining() Activity {
 }
 
 // waits reports whether a pull request for the issue of w waits to be merged: the one w reported or, when w reached its
-// end another way, one that closes the issue. One that muster gave up on is the user's, and nothing waits for it.
+// end another way, one that closes the issue. One that muster gave up on is the user's, and only a follow-up waits for it.
 func (sc *schedule) waits(w *Worker) bool {
-	if w.WaitsForMerge() {
+	// What holds a follow-up back without an active worker is an open pull request.
+	if w.WaitsForMerge() || (!w.Active() && sc.holding(w.Issue)) {
 		return true
 	}
 

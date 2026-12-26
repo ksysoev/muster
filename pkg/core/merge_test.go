@@ -530,6 +530,18 @@ func TestUnblocks(t *testing.T) {
 	assert.Empty(t, Unblocks(&s, 7))
 }
 
+// A merge also releases the follow-ups that name the issue as their source, unless they had a worker.
+func TestUnblocks_FollowUps(t *testing.T) {
+	guessed := TaskObserved{Number: 4, Labels: []string{"follow-up"}, Body: "Like #1."}
+	triage := followUpOf(5, 1)
+	triage.Labels = append(triage.Labels, "needs-triage")
+
+	s := queueState(TaskObserved{Number: 1}, followUpOf(2, 1), followUpOf(3, 1), guessed, triage, followUpOf(6, 7))
+	s.Workers = map[int]Worker{1: withPR(1, PullRequestMerged), 3: {Issue: 3, Phase: PhaseEnded}}
+
+	assert.Equal(t, []int{2}, Unblocks(&s, 1))
+}
+
 // A merged pull request that did not close its issue needs the user, and the run does not end before that is known.
 func TestAttentionChanges_NotClosed(t *testing.T) {
 	s := queueState(TaskObserved{Number: 1}, blockedBy(2, 1))

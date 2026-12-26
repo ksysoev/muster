@@ -80,6 +80,9 @@ type QueueItem struct {
 	Labels    []string `json:"labels,omitempty"`
 	Number    int      `json:"number"`
 	Source    int      `json:"source,omitempty"`
+	// SourceNamed is true when a marker in the body names Source, and false when Source is only guessed from the first
+	// issue that the body refers to. Only a source that is named holds a follow-up back.
+	SourceNamed bool `json:"source_named,omitempty"`
 }
 
 // BuildQueue derives the status of every issue in the scope of b and returns them in the order muster works them:
@@ -124,6 +127,7 @@ func buildItem(b *Backlog, t *TaskObserved, rules *Rules, m *matcher) QueueItem 
 
 	if hasLabel(t.Labels, rules.FollowUpLabel) {
 		item.Source = FollowUpSource(t.Body, b.Repo, t.Number, item.Blockers)
+		item.SourceNamed = NamedSource(t.Body, b.Repo, t.Number) != 0
 	}
 
 	item.Status, item.Detail = status(b, t, rules, m, &item)

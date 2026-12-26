@@ -350,3 +350,30 @@ func TestStatuses(t *testing.T) {
 		"skipped", "has-pr", "assigned", "tracking", "needs-triage", "needs-review", "blocked", "ready",
 	}, Statuses())
 }
+
+// A follow-up is ready whatever its source does, and the queue tells whether its body names the source.
+func TestBuildQueue_SourceNamed(t *testing.T) {
+	label := []string{"follow-up"}
+	b := backlogOf([]int{1, 2, 3, 4},
+		TaskObserved{Number: 1},
+		TaskObserved{Number: 2, Labels: label, Body: "<!-- follow-up-of: #1 -->"},
+		TaskObserved{Number: 3, Labels: label, Body: "Like #1."},
+		TaskObserved{Number: 4, Body: "Follow-up of #1"},
+	)
+	rules := DefaultRules()
+
+	type source struct {
+		number int
+		named  bool
+	}
+
+	got := make(map[int]source)
+
+	for _, item := range BuildQueue(b, &rules) {
+		assert.Equal(t, StatusReady, item.Status)
+
+		got[item.Number] = source{number: item.Source, named: item.SourceNamed}
+	}
+
+	assert.Equal(t, map[int]source{1: {}, 2: {number: 1, named: true}, 3: {number: 1}, 4: {}}, got)
+}

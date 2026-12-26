@@ -54,6 +54,12 @@ const (
 	PullRequestNone PullRequestState = "none"
 )
 
+// maybeOpen reports whether a pull request last seen in state p, empty when it was not looked at, is neither merged nor
+// closed as far as muster knows.
+func (p PullRequestState) maybeOpen() bool {
+	return p == "" || p == PullRequestOpen || p == PullRequestUnknown
+}
+
 // PullRequestObserved is the payload of EventPullRequestObserved.
 type PullRequestObserved struct {
 	// URL is the pull request.
@@ -137,9 +143,9 @@ func (w *Worker) startCleanup(cfg *RunConfig) {
 	}
 }
 
-// applyPullRequestObserved records the state of the pull request of a worker that waits for it to be merged, and takes
-// the cleanup of the worker further when it waited to know that state. It also records the head of a merged pull
-// request that was read for the removal of its worker.
+// applyPullRequestObserved records the state of the pull request of a worker that waits for it to be merged, or that muster
+// gave up on, and takes the cleanup of the worker further when it waited to know that state. It also records the head of a
+// merged pull request that was read for the removal of its worker.
 func applyPullRequestObserved(s *State, e *Event) error {
 	var p PullRequestObserved
 	if err := decodePayload(e, &p); err != nil {
@@ -159,7 +165,7 @@ func applyPullRequestObserved(s *State, e *Event) error {
 		return nil
 	}
 
-	if !ok || !w.WaitsForMerge() {
+	if !ok || (!w.WaitsForMerge() && !w.LeftOpen()) {
 		return invalidEvent(e, fmt.Sprintf("the worker of issue #%d waits for no pull request", p.Issue))
 	}
 
