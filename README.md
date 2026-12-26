@@ -68,11 +68,20 @@ When the pull request is merged, or open with `--no-merge`, muster cleans up: it
 
 Not there yet: sending a pull request that does not pass back to its worker, and progress updates. `muster run --help` describes every option; the settings for what is missing are accepted and have no effect.
 
+```sh
+muster skills list
+muster skills export <name> <dir>
+```
+
+`muster skills list` prints the name and a one-line description of each skill that muster brings. `muster skills export` copies one, with its helper files, to `<dir>/<name>/`, as the start of your own, and prints the path of its `SKILL.md`: `muster skills export implement-issue ./skills` writes the files that `muster run` of the same binary gives its workers to `./skills/implement-issue/`. Missing directories are made. When `<dir>/<name>` exists already, the command fails and changes nothing, and a name that muster does not know is refused with the valid ones. Neither command needs network access, a repository or an agent.
+
+An exported skill has the front matter (`name` and `description`) that Claude Code and Kiro CLI need to offer it as an installed skill: export it to `~/.claude/skills` or `~/.kiro/skills` to use it in your own sessions. The workers of `muster run` follow the built-in one all the same (see below).
+
 ### The skill of the workers
 
-A worker takes its issue from a fresh branch to a green pull request: it reads the issue, plans, implements, reviews its own change, tries it by hand, files what it found outside the scope as issues labelled `follow-up` and `needs-triage`, opens the pull request and waits for CI. How it does that is a skill that muster brings, [pkg/skills/implement](pkg/skills/implement/SKILL.md): plain Markdown that works with every agent.
+A worker takes its issue from a fresh branch to a green pull request: it reads the issue, plans, implements, reviews its own change, tries it by hand, files what it found outside the scope as issues labelled `follow-up` and `needs-triage`, opens the pull request and waits for CI. How it does that is a skill that muster brings, [pkg/skills/implement-issue](pkg/skills/implement-issue/SKILL.md): plain Markdown that works with every agent.
 
-`muster run` writes the skill to `muster/skills/implement-<hash>` in the state directory (`$XDG_STATE_HOME`, or `~/.local/state`) and tells each worker to read the file there. Nothing is copied into the repository or into a skill directory of an agent, and an installed skill for the same job, such as `implement-issue`, is not used. The hash is that of the content, so another version of muster writes another directory and a worker that is running keeps the files it started with. The directories are small and muster does not delete them; remove those that no worker uses when you like. When the files cannot be written, the run fails before anything starts and names the directory.
+`muster run` writes the skill to `muster/skills/implement-issue-<hash>` in the state directory (`$XDG_STATE_HOME`, or `~/.local/state`) and tells each worker to read the file there. Nothing is copied into the repository or into a skill directory of an agent, and an installed skill for the same job, such as `implement-issue`, is not used. The hash is that of the content, so another version of muster writes another directory and a worker that is running keeps the files it started with. The directories are small and muster does not delete them; remove those that no worker uses when you like. When the files cannot be written, the run fails before anything starts and names the directory.
 
 The files are outside the worktree of the worker. Claude Code workers get a permission to read that directory, and nothing else, so they do so without a prompt in every permission mode.
 

@@ -20,14 +20,14 @@ func TestInstallImplement(t *testing.T) {
 	assert.Equal(t, "SKILL.md", filepath.Base(path))
 
 	dir := filepath.Dir(path)
-	assert.Regexp(t, `^implement-[0-9a-f]{12}$`, filepath.Base(dir))
+	assert.Regexp(t, `^implement-issue-[0-9a-f]{12}$`, filepath.Base(dir))
 
-	entries, err := files.ReadDir(implementDir)
+	entries, err := files.ReadDir(implementSkill)
 	require.NoError(t, err)
 	require.Len(t, entries, 3)
 
 	for _, entry := range entries {
-		want, err := files.ReadFile(implementDir + "/" + entry.Name())
+		want, err := files.ReadFile(implementSkill + "/" + entry.Name())
 		require.NoError(t, err)
 
 		got, err := os.ReadFile(filepath.Join(dir, entry.Name()))
@@ -49,7 +49,7 @@ func TestInstallImplement(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, os.SameFile(before, after), "an intact file is not replaced")
 
-	want, err := files.ReadFile(implementDir + "/SKILL.md")
+	want, err := files.ReadFile(implementSkill + "/SKILL.md")
 	require.NoError(t, err)
 
 	got, err := os.ReadFile(path)
@@ -82,7 +82,7 @@ func TestInstallImplement_CannotWrite(t *testing.T) {
 
 		_, err := InstallImplement(home)
 
-		require.ErrorContains(t, err, "failed to write the built-in skill to "+filepath.Join(home, "muster", "skills", "implement-"))
+		require.ErrorContains(t, err, "failed to write the built-in skill to "+filepath.Join(home, "muster", "skills", "implement-issue-"))
 	})
 
 	t.Run("a directory is in the way of a file", func(t *testing.T) {
@@ -95,7 +95,7 @@ func TestInstallImplement_CannotWrite(t *testing.T) {
 
 		_, err = InstallImplement(home)
 
-		require.ErrorContains(t, err, "failed to write the built-in skill to "+filepath.Join(home, "muster", "skills", "implement-"))
+		require.ErrorContains(t, err, "failed to write the built-in skill to "+filepath.Join(home, "muster", "skills", "implement-issue-"))
 
 		left, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".tmp-*"))
 		require.NoError(t, err)
@@ -131,4 +131,142 @@ func TestContentHash(t *testing.T) {
 			assert.Equal(t, tt.same, want == got)
 		})
 	}
+}
+
+func TestList(t *testing.T) {
+	list, err := List()
+	require.NoError(t, err)
+
+	dirs, err := files.ReadDir(".")
+	require.NoError(t, err)
+	require.Len(t, list, len(dirs))
+
+	names := make([]string, 0, len(list))
+
+	for _, skill := range list {
+		names = append(names, skill.Name)
+
+		assert.NotEmpty(t, skill.Description, skill.Name)
+		assert.NotContains(t, skill.Description, "\n", skill.Name)
+	}
+
+	assert.Contains(t, names, implementSkill)
+}
+
+func TestDescription(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+		want string
+	}{
+		{name: "front matter", text: "---\nname: x\ndescription: Does it.\n---\n# X\n", want: "Does it."},
+		{name: "none in the front matter", text: "---\nname: x\n---\ndescription: no\n"},
+		{name: "no front matter", text: "# X\n\ndescription: no\n"},
+		{name: "empty file"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, description(tt.text))
+		})
+	}
+}
+
+// readDir returns the content of each file in dir by its name.
+func readDir(t *testing.T, dir string) map[string]string {
+	t.Helper()
+
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+
+	content := map[string]string{}
+
+	for _, entry := range entries {
+		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		require.NoError(t, err)
+
+		content[entry.Name()] = string(data)
+	}
+
+	return content
+}
+
+// The user gets what a worker gets.
+func TestExport(t *testing.T) {
+	installed, err := InstallImplement(t.TempDir())
+	require.NoError(t, err)
+
+	dir := filepath.Join(t.TempDir(), "missing", "skills")
+
+	path, err := Export(implementSkill, dir)
+
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(dir, "implement-issue", "SKILL.md"), path)
+	assert.Equal(t, readDir(t, filepath.Dir(installed)), readDir(t, filepath.Dir(path)))
+}
+
+func TestExport_Exists(t *testing.T) {
+	tests := []struct {
+		make func(t *testing.T, target string)
+		name string
+	}{
+		{name: "directory", make: func(t *testing.T, target string) {
+			t.Helper()
+			require.NoError(t, os.Mkdir(target, 0o750))
+		}},
+		{name: "file", make: func(t *testing.T, target string) {
+			t.Helper()
+			require.NoError(t, os.WriteFile(target, []byte("mine"), 0o600))
+		}},
+		{name: "link that leads nowhere", make: func(t *testing.T, target string) {
+			t.Helper()
+			require.NoError(t, os.Symlink(target+"-gone", target))
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			target := filepath.Join(dir, implementSkill)
+			tt.make(t, target)
+
+			before, err := os.Lstat(target)
+			require.NoError(t, err)
+
+			_, err = Export(implementSkill, dir)
+
+			require.EqualError(t, err, target+" already exists and was not changed: remove it or choose another directory")
+
+			after, err := os.Lstat(target)
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
+
+			left, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			assert.Len(t, left, 1)
+		})
+	}
+}
+
+func TestExport_UnknownName(t *testing.T) {
+	for _, name := range []string{"nope", "", ".", "../skills", "implement-issue/SKILL.md"} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "skills")
+
+			_, err := Export(name, dir)
+
+			require.ErrorContains(t, err, "unknown skill ")
+			require.ErrorContains(t, err, "must be one of implement-issue")
+			assert.NoDirExists(t, dir)
+		})
+	}
+}
+
+func TestExport_CannotWrite(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+
+	_, err := Export(implementSkill, file)
+
+	require.ErrorContains(t, err, "failed to make the directory: ")
 }
