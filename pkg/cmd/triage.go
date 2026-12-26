@@ -22,18 +22,21 @@ const leftToYou = "left to you"
 type triagePorts struct {
 	advisor core.Advisor
 	tracker core.TriageTracker
+	// skill is the name of the installed skill that a triage follows, empty for a file.
+	skill string
 }
 
 // newTriage returns the ports for the triage of the run of cfg, whose checkout is settled, none when it does not triage.
-// The triage skill is written below stateHome, and what a session reads goes to a directory in runDir, the run's own.
+// The built-in triage skill is written below stateHome when no other is chosen, and what a session reads goes to a
+// directory in runDir, the run's own.
 func newTriage(cfg *runConfig, tracker core.TriageTracker, stateHome, runDir string) (triagePorts, error) {
 	if cfg.NoTriage {
 		return triagePorts{}, nil
 	}
 
-	skill, err := skills.InstallTriage(stateHome)
+	skill, err := preparedSkill(keyTriageSkill, cfg.TriageSkill, stateHome, skills.InstallTriage)
 	if err != nil {
-		return triagePorts{}, fmt.Errorf("nothing was started: %w", err)
+		return triagePorts{}, err
 	}
 
 	advisor, err := newAdvisor(cfg.Agent, cfg.Checkout, skill, filepath.Join(runDir, "triage"))
@@ -41,7 +44,12 @@ func newTriage(cfg *runConfig, tracker core.TriageTracker, stateHome, runDir str
 		return triagePorts{}, err
 	}
 
-	return triagePorts{advisor: advisor, tracker: tracker}, nil
+	// A skill that is not installed is left to the other checks before a run, which report all that is missing together.
+	if err := advisor.CheckSkill(); err != nil {
+		return triagePorts{}, fmt.Errorf("nothing was started: invalid %s: %w", keyTriageSkill, err)
+	}
+
+	return triagePorts{advisor: advisor, tracker: tracker, skill: skill.Name}, nil
 }
 
 // triage prints the step of the triage that e records, where s is the state after e.

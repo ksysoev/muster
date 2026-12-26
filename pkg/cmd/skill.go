@@ -9,7 +9,6 @@ import (
 
 	"github.com/ksysoev/muster/pkg/core"
 	"github.com/ksysoev/muster/pkg/runtime/workfiles"
-	"github.com/ksysoev/muster/pkg/skills"
 )
 
 // skillNamePattern matches a plain skill name, which is the name of a directory and what follows the "/" of its call.
@@ -84,9 +83,10 @@ func chosenSkill(key, value string, install func() (string, error)) (workfiles.S
 	}
 }
 
-// implementSkill returns the skill that new workers follow, see chosenSkill. The built-in one is written below stateHome.
-func implementSkill(value, stateHome string) (workfiles.Skill, error) {
-	skill, err := chosenSkill(keyImplementSkill, value, func() (string, error) { return skills.InstallImplement(stateHome) })
+// preparedSkill returns the skill that value names for the setting key, see chosenSkill. install writes the built-in one
+// below stateHome.
+func preparedSkill(key, value, stateHome string, install func(stateHome string) (string, error)) (workfiles.Skill, error) {
+	skill, err := chosenSkill(key, value, func() (string, error) { return install(stateHome) })
 	if err != nil {
 		return workfiles.Skill{}, fmt.Errorf("nothing was started: %w", err)
 	}
@@ -138,29 +138,57 @@ func checkoutFile(value, checkout string) string {
 	return resolved
 }
 
-// resumedSkill returns the skill that the run's next workers follow, given the run as its log has it. A new run uses
-// cfg.ImplementSkill. A started run keeps the skill that its log records, unless one is given now. A recorded file of the
-// checkout movedFrom, which the run was moved from and which is empty when it was not, is that file of cfg.Checkout now.
-// change is the line that
-// says that the skill changes, for the caller to print once the run goes on, and empty when it does not.
-func resumedSkill(cfg *runConfig, run *core.Run, movedFrom string) (skill, change string) {
-	// A skill that is given is never empty.
-	given, recorded := checkoutFile(cfg.ImplementSkill, cfg.Checkout), run.Config.ImplementSkill
+// resumeSkills settles the skills of cfg with run, the run as its log has it: the one of the next workers and the one of the
+// triage, each as resumedSkill says. movedFrom is the checkout that the run was moved from, empty when it was not. changes
+// has a line for each skill that changes, for the caller to print once the run goes on.
+func resumeSkills(cfg *runConfig, run *core.Run, movedFrom string) (changes string) {
+	var lines []string
 
-	if movedFrom != "" && isSkillPath(recorded) {
-		if rel, err := filepath.Rel(movedFrom, recorded); err == nil && filepath.IsLocal(rel) {
-			recorded = filepath.Join(cfg.Checkout, rel)
+	for _, skill := range []struct {
+		value         *string
+		key, recorded string
+	}{
+		{key: keyImplementSkill, value: &cfg.ImplementSkill, recorded: run.Config.ImplementSkill},
+		{key: keyTriageSkill, value: &cfg.TriageSkill, recorded: run.Config.TriageSkill},
+	} {
+		given := checkoutFile(*skill.value, cfg.Checkout)
+		if !run.Started {
+			*skill.value = given
+
+			continue
 		}
+
+		var change string
+
+		*skill.value, change = resumedSkill(skill.key, given, movedFile(skill.recorded, movedFrom, cfg.Checkout))
+		lines = append(lines, change)
 	}
 
-	switch {
-	case !run.Started || given == recorded:
-		return given, ""
-	case given == "":
-		return recorded, ""
-	default:
-		return given, fmt.Sprintf("%s changes from %s to %s.\n", keyImplementSkill, skillText(recorded), skillText(given))
+	return strings.Join(lines, "")
+}
+
+// movedFile returns the path of a file in the checkout from as that file of the checkout to. Any other value, and any when
+// from is empty, is returned as it is.
+func movedFile(value, from, to string) string {
+	if from == "" || !isSkillPath(value) {
+		return value
 	}
+
+	if rel, err := filepath.Rel(from, value); err == nil && filepath.IsLocal(rel) {
+		return filepath.Join(to, rel)
+	}
+
+	return value
+}
+
+// resumedSkill returns the skill that a started run goes on with for the setting key: the recorded one unless one is given
+// now, which is never empty then. change is the line that says that the skill changes, and empty when it does not.
+func resumedSkill(key, given, recorded string) (skill, change string) {
+	if given == "" || given == recorded {
+		return recorded, ""
+	}
+
+	return given, fmt.Sprintf("%s changes from %s to %s.\n", key, skillText(recorded), skillText(given))
 }
 
 // skillText describes the skill that value names, as skillSetting returns it: empty for the built-in one.

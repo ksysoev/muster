@@ -248,6 +248,124 @@ func TestRun_TriageClosesADuplicate(t *testing.T) {
 	assert.Len(t, w.calls(t, "triage "), 1, "the verdict is known")
 }
 
+// A triage follows the skill that the user chose, with the limits and the rules for the answer that muster's own has. The
+// log records it, a resumed run keeps it unless another one is given, and the status shows it.
+func TestRun_TriageSkill(t *testing.T) {
+	w := followUpWorld(t)
+	w.write(t, reviewAnswer, w.bin, "triage-answer")
+	w.write(t, "x", w.config, "skills", "mine", "SKILL.md")
+	w.write(t, "x", w.repo, "prompts", "triage.md")
+
+	repo, err := filepath.EvalSymlinks(w.repo)
+	require.NoError(t, err)
+
+	file := filepath.Join(repo, "prompts", "triage.md")
+
+	config, err := filepath.EvalSymlinks(w.config)
+	require.NoError(t, err)
+
+	steps := []struct {
+		want       string
+		wantRead   string
+		wantChange string
+		args       []string
+	}{
+		{args: []string{"--triage-skill", "mine"}, want: "mine", wantRead: "Read the file `" + config + "/skills/mine/SKILL.md` and follow it "},
+		{want: "mine", wantRead: "/skills/mine/SKILL.md` and follow it "},
+		{
+			args: []string{"--triage-skill", "./prompts/triage.md"}, want: file, wantRead: "/triage/skill/triage.md` and follow it ",
+			wantChange: "\ntriage_skill changes from mine to " + file + ".\n",
+		},
+		{want: file, wantRead: "/triage/skill/triage.md` and follow it "},
+	}
+
+	for i, step := range steps {
+		// The label is set again, so the issue is judged again.
+		w.write(t, "needs-triage\n", w.github, "labels-31")
+
+		var out output
+
+		require.NoError(t, w.muster(t.Context(), &out, step.args...), out.String())
+		assert.Contains(t, out.messages(), "\ntriage_skill: "+step.want+"\n")
+
+		if step.wantChange == "" {
+			assert.NotContains(t, out.messages(), "triage_skill changes")
+		} else {
+			assert.Contains(t, out.messages(), step.wantChange)
+		}
+
+		sessions := w.calls(t, "triage ")
+		if i < 3 { // An issue is judged at most 3 times in a run.
+			require.Len(t, sessions, i+1, out.messages())
+			assert.Contains(t, sessions[i], step.wantRead)
+			assert.Contains(t, sessions[i], " --tools=Read,Grep,Glob ")
+			assert.Contains(t, sessions[i], "There are no other verdicts")
+		}
+
+		status, err := statusCmd(t)
+		require.NoError(t, err)
+		assert.Contains(t, status, "\ntriage_skill: "+step.want+"\n")
+	}
+
+	written, err := filepath.Glob(filepath.Join(w.home, "muster", "skills", "triage-issues-*"))
+	require.NoError(t, err)
+	assert.Empty(t, written, "the built-in skill is not written")
+}
+
+// A triage skill that is not there is refused like one of the workers, but only when the run triages.
+func TestRun_TriageSkillRefused(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		want  []string
+	}{
+		{name: "not installed", value: "gone", want: []string{
+			"startup checks failed, nothing was started", "skill not found for Claude Code: there is no gone/SKILL.md in ", ".claude/skills",
+		}},
+		{name: "no file", value: "./gone.md", want: []string{"nothing was started: invalid triage_skill: ", "/gone.md"}},
+		{name: "too large", value: "./large.md", want: []string{"nothing was started: invalid triage_skill: ", "at most 1 MiB"}},
+		{name: "in the checkout itself", value: "./SKILL.md", want: []string{"nothing was started: invalid triage_skill: ", "the checkout"}},
+		{name: "empty", want: []string{"invalid triage_skill: it is empty"}},
+		{name: "no name", value: "a b", want: []string{`invalid triage_skill "a b"`}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := followUpWorld(t)
+			w.write(t, "x", w.repo, "SKILL.md")
+			w.write(t, strings.Repeat("x", 1<<20+1), w.repo, "large.md")
+
+			var out output
+
+			err := w.muster(t.Context(), &out, "--triage-skill", tt.value)
+
+			for _, want := range tt.want {
+				require.ErrorContains(t, err, want)
+			}
+
+			assert.Empty(t, w.calls(t, "triage "))
+			assert.Empty(t, w.recordedSkills(t))
+
+			require.NoError(t, w.muster(t.Context(), &out, "--no-triage", "--triage-skill", tt.value), out.String())
+			assert.Empty(t, w.calls(t, "triage "))
+
+			status, err := statusCmd(t)
+			require.NoError(t, err)
+			assert.NotContains(t, status, "triage_skill")
+		})
+	}
+
+	t.Run("the same name for both is reported once", func(t *testing.T) {
+		w := followUpWorld(t)
+
+		var out output
+
+		err := w.muster(t.Context(), &out, "--triage-skill", "gone", "--implement-skill", "gone")
+		require.Error(t, err)
+		assert.Equal(t, 1, strings.Count(err.Error(), "skill not found"), err.Error())
+	})
+}
+
 // kiroVerdicts is the stream of a Kiro session that was denied a tool and then accepted issue 31.
 const kiroVerdicts = `{"type":"runStarted","data":{}}
 {"type":"sessionUpdate","data":{"sessionId":"sess_t","update":{"sessionUpdate":"tool_call_update","status":"failed"}}}
@@ -338,4 +456,30 @@ func TestRun_KiroTriageGivesUp(t *testing.T) {
 	assert.Contains(t, out.messages(), "triage gave no usable verdict for #31: the triage session failed: no luck, left to you\n")
 	assert.Len(t, w.triageSessions(t), 2)
 	assert.Equal(t, "follow-up\nneeds-triage\n", w.onGitHub(t, "labels-31"))
+}
+
+// A Kiro run triages with the skill that the user chose, too, and refuses one that Kiro does not find.
+func TestRun_KiroTriageSkill(t *testing.T) {
+	w := newWorld(t)
+	home := kiroWorld(t, w)
+	w.write(t, "", w.github, "closed-7")
+	w.write(t, "", w.github, "closed-8")
+	w.write(t, "follow-up\nneeds-triage\n", w.github, "labels-31")
+	w.write(t, "x", home, ".kiro", "skills", "mine", "SKILL.md")
+
+	var out output
+
+	err := w.muster(t.Context(), &out, "--agent", "kiro", "--triage-skill", "gone")
+	require.ErrorContains(t, err, "nothing was started")
+	require.ErrorContains(t, err, "skill not found for Kiro: there is no gone/SKILL.md in "+home+"/.kiro/skills")
+
+	require.NoError(t, w.muster(t.Context(), &out, "--agent", "kiro", "--triage-skill", "mine"))
+
+	sessions := w.triageSessions(t)
+	require.NotEmpty(t, sessions)
+	assert.Regexp(t, "Read the file `\\S+/triage/session/skill/SKILL.md` and follow it", sessions[0])
+
+	status, err := statusCmd(t)
+	require.NoError(t, err)
+	assert.Contains(t, status, "\ntriage_skill: mine\n")
 }

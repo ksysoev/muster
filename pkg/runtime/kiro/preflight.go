@@ -71,6 +71,41 @@ func (r *Runtime) CheckWorktrees(ctx context.Context) error {
 	return err
 }
 
+// repoSkillRoots returns the directories where Kiro finds skills in a repository, with "/". They are the same in the home
+// directory of the user.
+func repoSkillRoots() []string { return []string{".kiro/skills", ".agents/skills"} }
+
+// userSkillRoots returns the directories where Kiro finds the skills of the user.
+func userSkillRoots() ([]string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("failed to find the home directory: %w", err)
+	}
+
+	return inDir(home, repoSkillRoots()), nil
+}
+
+// inDir returns the paths roots, which have "/", in the directory dir.
+func inDir(dir string, roots []string) []string {
+	paths := make([]string, 0, len(roots))
+	for _, root := range roots {
+		paths = append(paths, filepath.Join(dir, filepath.FromSlash(root)))
+	}
+
+	return paths
+}
+
+// findSkill returns the path of the file of the skill called name in the first of roots that has it, empty for none.
+func findSkill(roots []string, name string) string {
+	for _, root := range roots {
+		if workfiles.HasSkill(root, name) {
+			return filepath.Join(root, name, workfiles.SkillFile)
+		}
+	}
+
+	return ""
+}
+
 // CheckSkill returns an error wrapping ErrNoSkill, which names the places it looked in, unless Kiro offers the skill
 // called name to the workers: from .kiro/skills or .agents/skills of the home directory, or of the default branch of
 // origin as it was last fetched, from which the worktrees of the workers are made. A skill that is in the checkout but
@@ -80,25 +115,17 @@ func (r *Runtime) CheckSkill(ctx context.Context, name string) error {
 	ctx, cancel := context.WithTimeout(ctx, preflightTimeout)
 	defer cancel()
 
-	home, err := os.UserHomeDir()
+	userRoots, err := userSkillRoots()
 	if err != nil {
-		return fmt.Errorf("failed to find the home directory: %w", err)
+		return err
 	}
 
-	// Where Kiro finds skills, in the home directory and in a repository, with "/".
-	roots := []string{".kiro/skills", ".agents/skills"}
+	if findSkill(userRoots, name) != "" {
+		return nil
+	}
+
+	roots := repoSkillRoots()
 	file := name + "/" + workfiles.SkillFile
-
-	var userRoots []string
-
-	for _, root := range roots {
-		dir := filepath.Join(home, filepath.FromSlash(root))
-		if workfiles.HasSkill(dir, name) {
-			return nil
-		}
-
-		userRoots = append(userRoots, dir)
-	}
 
 	missing := fmt.Errorf("%w: there is no %s in %s", ErrNoSkill, file, strings.Join(userRoots, " or "))
 

@@ -16,39 +16,45 @@ import (
 // ErrNoSkill is wrapped by the error of CheckSkill: Claude Code does not offer a skill to the workers.
 var ErrNoSkill = errors.New("skill not found for Claude Code")
 
-// skillRoots returns the directories where Claude Code finds skills, each in a directory named after it: the user's,
-// which come first, and those of the checkout. Skills of plugins are not among them.
-func (r *Runtime) skillRoots() []string {
-	return []string{filepath.Join(r.configDir, "skills"), filepath.Join(r.dir, ".claude", "skills")}
+// skillRoots returns the directories where Claude Code finds skills, each in a directory named after it: the user's in
+// configDir, which come first, and those of the checkout dir. Skills of plugins are not among them.
+func skillRoots(configDir, dir string) []string {
+	return []string{filepath.Join(configDir, "skills"), filepath.Join(dir, ".claude", "skills")}
 }
 
-// CheckSkill returns an error wrapping ErrNoSkill, which names the places it looked in, unless the skill called name is
-// installed for the user or in the checkout. A session in a worktree finds a skill that is in the checkout only, too.
-func (r *Runtime) CheckSkill(_ context.Context, name string) error {
-	roots := r.skillRoots()
+// skillFile returns the path of the file of skill, empty when it is the name of a skill that is in none of roots.
+func skillFile(skill workfiles.Skill, roots []string) string {
+	if skill.Name == "" {
+		return skill.File
+	}
+
 	for _, root := range roots {
-		if workfiles.HasSkill(root, name) {
-			return nil
-		}
-	}
-
-	return fmt.Errorf("%w: there is no %s in %s", ErrNoSkill, filepath.Join(name, workfiles.SkillFile), strings.Join(roots, " or "))
-}
-
-// skillPath returns the path of the file of the skill that new workers follow, empty when it is not there.
-func (r *Runtime) skillPath() string {
-	if r.skill.Name == "" {
-		return r.skill.File
-	}
-
-	for _, root := range r.skillRoots() {
-		if workfiles.HasSkill(root, r.skill.Name) {
-			return filepath.Join(root, r.skill.Name, workfiles.SkillFile)
+		if workfiles.HasSkill(root, skill.Name) {
+			return filepath.Join(root, skill.Name, workfiles.SkillFile)
 		}
 	}
 
 	return ""
 }
+
+// noSkillError returns the error, wrapping ErrNoSkill, for a skill called name that is in none of roots.
+func noSkillError(name string, roots []string) error {
+	return fmt.Errorf("%w: there is no %s in %s", ErrNoSkill, filepath.Join(name, workfiles.SkillFile), strings.Join(roots, " or "))
+}
+
+// CheckSkill returns an error wrapping ErrNoSkill, which names the places it looked in, unless the skill called name is
+// installed for the user or in the checkout. A session in a worktree finds a skill that is in the checkout only, too.
+func (r *Runtime) CheckSkill(_ context.Context, name string) error {
+	roots := skillRoots(r.configDir, r.dir)
+	if skillFile(workfiles.Skill{Name: name}, roots) == "" {
+		return noSkillError(name, roots)
+	}
+
+	return nil
+}
+
+// skillPath returns the path of the file of the skill that new workers follow, empty when it is not there.
+func (r *Runtime) skillPath() string { return skillFile(r.skill, skillRoots(r.configDir, r.dir)) }
 
 // maxSkillEntries limits how many files and directories of a skill are looked at for links.
 const maxSkillEntries = 1000

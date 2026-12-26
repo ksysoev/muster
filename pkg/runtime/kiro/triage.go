@@ -44,23 +44,23 @@ type Advisor struct {
 	runner SessionRunner
 	// dir is the main checkout of the repository.
 	dir string
-	// skill is the path of the file of the skill that a triage follows.
-	skill string
+	// skill is what a triage follows.
+	skill workfiles.Skill
 	// work is the directory for the files of a triage.
 	work string
 }
 
 // NewAdvisor returns an Advisor that runs kiro-cli through runner for the repository with the main checkout dir. A
-// triage follows the skill in the file skill. The directory work is muster's own: everything that the session may read
+// triage follows skill. The directory work is muster's own: everything that the session may read
 // is written to session in it, and kiro has the settings of Kiro CLI while the session runs.
-func NewAdvisor(runner SessionRunner, dir, skill, work string) *Advisor {
+func NewAdvisor(runner SessionRunner, dir string, skill workfiles.Skill, work string) *Advisor {
 	return &Advisor{runner: runner, dir: dir, skill: skill, work: work}
 }
 
 // Triage has one session judge the issues of cmd and returns its verdicts. It has no job directory and runs in no
 // worktree, so it is never taken for a worker. It returns an error wrapping ErrNotFound when kiro-cli is not installed,
-// context.DeadlineExceeded when the session takes longer than 20 minutes and workfiles.ErrNoVerdicts when its answer
-// cannot be read.
+// ErrNoSkill when the installed skill is gone, context.DeadlineExceeded when the session takes longer than 20 minutes and
+// workfiles.ErrNoVerdicts when its answer cannot be read.
 //
 // The session never sees the checkout itself. What it reads may tell it to publish what it finds, and a checkout has
 // files that nobody may see, such as those that git ignores.
@@ -93,7 +93,7 @@ func (a *Advisor) Triage(ctx context.Context, cmd core.RunTriage, facts *core.Tr
 		return nil, err
 	}
 
-	skill, err := copySkill(a.skill, session)
+	skill, err := a.skillFor(session, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -172,32 +172,42 @@ func writeTriageAgent(home string) error {
 	return nil
 }
 
-// copySkill copies the skill in file to the directory session, as the session can read nothing outside of it, and returns
-// the path of the copy.
-func copySkill(file, session string) (string, error) {
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return "", fmt.Errorf("failed to read the triage skill: %w", err)
+// skillFor returns the path of the skill file for a session in the directory session, which can read nothing outside of it
+// and knows no installed skills. A file, and an installed skill of the user, is copied there. An installed skill of the
+// repository is in the directory repo already, where the files of the default branch are. It returns an error wrapping
+// ErrNoSkill when an installed skill is in neither.
+func (a *Advisor) skillFor(session, repo string) (string, error) {
+	path := a.skill.File
+
+	if a.skill.Name != "" {
+		roots, err := userSkillRoots()
+		if err != nil {
+			return "", err
+		}
+
+		if path = findSkill(roots, a.skill.Name); path == "" {
+			if path = findSkill(inDir(repo, repoSkillRoots()), a.skill.Name); path != "" {
+				return path, nil
+			}
+
+			return "", fmt.Errorf("%w: %s is neither the user's nor on the default branch of origin", ErrNoSkill, a.skill.Name)
+		}
 	}
 
-	root, err := os.OpenRoot(session)
-	if err != nil {
-		return "", fmt.Errorf("failed to open the directory of the triage: %w", err)
+	return workfiles.CopySkill(path, a.dir, filepath.Join(session, "skill"))
+}
+
+// CheckSkill returns an error when no session could be given the skill, although it is there: when it is too large, or when
+// the session would see the checkout with it. An installed skill that is not the user's is no error, see Runtime.CheckSkill.
+func (a *Advisor) CheckSkill() error {
+	session := filepath.Join(a.work, "session")
+
+	_, err := a.skillFor(session, filepath.Join(session, "repo"))
+	if errors.Is(err, ErrNoSkill) {
+		err = nil
 	}
 
-	defer func() { _ = root.Close() }()
-
-	name := filepath.Join("skill", workfiles.SkillFile)
-
-	if err := root.MkdirAll(filepath.Dir(name), 0o700); err != nil {
-		return "", fmt.Errorf("failed to make the directory for the triage skill: %w", err)
-	}
-
-	if err := root.WriteFile(name, data, 0o600); err != nil {
-		return "", fmt.Errorf("failed to copy the triage skill: %w", err)
-	}
-
-	return filepath.Join(session, name), nil
+	return errors.Join(err, os.RemoveAll(filepath.Join(session, "skill")))
 }
 
 // makeEmpty makes the directory dir anew and returns its path without symbolic links, as Kiro compares paths with their

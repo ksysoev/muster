@@ -23,14 +23,14 @@ const verdictStream = `{"type":"runStarted","data":{"engine":"v3"}}
 	`"finalText":"Judged.\n{\"verdicts\":[{\"issue\":7,\"verdict\":\"accept\",\"reason\":\"A bug.\"}]}"}}
 `
 
-// triageSkill writes a skill and returns its file.
-func triageSkill(t *testing.T) string {
+// triageSkill writes a skill and returns it.
+func triageSkill(t *testing.T) workfiles.Skill {
 	t.Helper()
 
 	file := filepath.Join(t.TempDir(), "triage-issues-abc", workfiles.SkillFile)
 	writeFile(t, "Judge them.\n", file)
 
-	return file
+	return workfiles.Skill{File: file}
 }
 
 func TestAdvisor_Triage(t *testing.T) {
@@ -136,7 +136,7 @@ func TestAdvisor_Triage_NotPrepared(t *testing.T) {
 	for name, a := range map[string]*Advisor{
 		"no directory":  NewAdvisor(NewMockSessionRunner(t), repo.dir, triageSkill(t), "/dev/null/x"),
 		"no repository": NewAdvisor(NewMockSessionRunner(t), t.TempDir(), triageSkill(t), t.TempDir()),
-		"no skill":      NewAdvisor(NewMockSessionRunner(t), repo.dir, "/dev/null/SKILL.md", t.TempDir()),
+		"no skill":      NewAdvisor(NewMockSessionRunner(t), repo.dir, workfiles.Skill{File: "/dev/null/SKILL.md"}, t.TempDir()),
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := a.Triage(t.Context(), core.RunTriage{}, &core.TriageFacts{})
@@ -178,4 +178,68 @@ func TestProcesses_TriageIsNoWorker(t *testing.T) {
 
 	_, unknown := procs.unknownCwd()
 	assert.False(t, unknown)
+}
+
+// The session gets the skill that the user chose in its own directory, with the limits that it has for muster's own.
+func TestAdvisor_Triage_ChosenSkill(t *testing.T) {
+	repo, home, files := newTestRepo(t), t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	writeFile(t, "The user's.", home, ".agents", "skills", "mine", workfiles.SkillFile)
+	writeFile(t, "A guide.", home, ".agents", "skills", "mine", "guide.md")
+	writeFile(t, "The team's.", repo.dir, ".kiro", "skills", "team", workfiles.SkillFile)
+	gitIn(t, repo.dir, "add", ".")
+	gitIn(t, repo.dir, "commit", "-q", "-m", "skill")
+	gitIn(t, repo.dir, "push", "-q", "origin", "main")
+	writeFile(t, "Local.", repo.dir, ".kiro", "skills", "local", workfiles.SkillFile)
+	writeFile(t, "Alone.", files, "prompt.md")
+	writeFile(t, "secret", files, "private.md")
+
+	tests := []struct {
+		name  string
+		skill workfiles.Skill
+		file  string // in the directory of the session
+		want  string
+	}{
+		{name: "installed for the user", skill: workfiles.Skill{Name: "mine"}, file: "skill/SKILL.md", want: "The user's."},
+		{name: "in the repository", skill: workfiles.Skill{Name: "team"}, file: "repo/.kiro/skills/team/SKILL.md", want: "The team's."},
+		{name: "file", skill: workfiles.Skill{File: filepath.Join(files, "prompt.md")}, file: "skill/prompt.md", want: "Alone."},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			work := resolved(t, t.TempDir())
+			session := filepath.Join(work, "session")
+			runner := NewMockSessionRunner(t)
+
+			runner.EXPECT().RunSession(mock.Anything, session, mock.Anything, mock.Anything).
+				RunAndReturn(func(_ context.Context, _ string, args, _ []string) (Output, error) {
+					file := filepath.Join(session, filepath.FromSlash(tt.file))
+					assert.Equal(t, triageArgs(workfiles.TriagePrompt(file, filepath.Join(session, "facts"), filepath.Join(session, "repo"))), args)
+					assert.Equal(t, tt.want, readOr(file))
+					assert.NoFileExists(t, filepath.Join(session, "skill", "private.md"))
+
+					if tt.skill.Name == "mine" {
+						assert.FileExists(t, filepath.Join(session, "skill", "guide.md"))
+					}
+
+					return Output{Stdout: []byte(verdictStream)}, nil
+				}).Once()
+
+			a := NewAdvisor(runner, repo.dir, tt.skill, work)
+			require.NoError(t, a.CheckSkill())
+
+			_, err := a.Triage(t.Context(), core.RunTriage{Repo: "o/r"}, &core.TriageFacts{})
+			require.NoError(t, err)
+		})
+	}
+
+	a := NewAdvisor(NewMockSessionRunner(t), repo.dir, workfiles.Skill{Name: "local"}, t.TempDir())
+	require.NoError(t, a.CheckSkill(), "the check of the runtime finds it")
+
+	_, err := a.Triage(t.Context(), core.RunTriage{Repo: "o/r"}, &core.TriageFacts{})
+	require.ErrorIs(t, err, ErrNoSkill, "it is not on the default branch")
+
+	writeFile(t, "x", repo.dir, workfiles.SkillFile)
+	require.Error(t, NewAdvisor(nil, repo.dir, workfiles.Skill{File: filepath.Join(repo.dir, workfiles.SkillFile)}, t.TempDir()).CheckSkill(),
+		"the session would see the checkout")
 }

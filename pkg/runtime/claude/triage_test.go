@@ -2,6 +2,7 @@ package claude
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -39,7 +40,18 @@ func committedRepo(t *testing.T) string {
 	return dir
 }
 
+// triageSkill writes a skill and returns it.
+func triageSkill(t *testing.T) workfiles.Skill {
+	t.Helper()
+
+	dir := resolvePath(t.TempDir())
+	writeFile(t, "Judge them.", dir, workfiles.SkillFile)
+
+	return workfiles.Skill{File: filepath.Join(dir, workfiles.SkillFile)}
+}
+
 func TestAdvisor_Triage(t *testing.T) {
+	skill := triageSkill(t)
 	repo, work := committedRepo(t), filepath.Join(t.TempDir(), "triage")
 	facts, export := filepath.Join(work, "facts"), filepath.Join(work, "repo")
 	runner := NewMockRunner(t)
@@ -59,7 +71,7 @@ func TestAdvisor_Triage(t *testing.T) {
 			"result":"{\"verdicts\":[{\"issue\":7,\"verdict\":\"accept\",\"reason\":\"A bug.\"}]}"}`)}, nil
 	}).Once()
 
-	verdicts, err := NewAdvisor(runner, repo, "/s/triage/SKILL.md", work).
+	verdicts, err := NewAdvisor(runner, repo, "/config", skill, work).
 		Triage(t.Context(), core.RunTriage{Repo: "o/r", Tasks: []core.TriageTask{{Issue: 7}}}, &core.TriageFacts{})
 	require.NoError(t, err)
 	assert.Equal(t, []core.TriageVerdict{{Issue: 7, Decision: core.TriageAccept, Reason: "A bug."}}, verdicts)
@@ -69,10 +81,10 @@ func TestAdvisor_Triage(t *testing.T) {
 	resolved, err := filepath.EvalSymlinks(facts)
 	require.NoError(t, err)
 	require.Equal(t, "-p", args[0])
-	assert.Contains(t, args[1], "`/s/triage/SKILL.md`")
+	assert.Contains(t, args[1], "`"+skill.File+"`")
 	assert.Equal(t, []string{
 		"--output-format", "json", "--no-session-persistence", "--restricted", "--strict-mcp-config", "--permission-mode", "dontAsk",
-		"--tools=Read,Grep,Glob", "--disallowedTools=mcp__*", "--add-dir=" + resolved, "--add-dir=/s/triage",
+		"--tools=Read,Grep,Glob", "--disallowedTools=mcp__*", "--add-dir=" + resolved, "--add-dir=" + filepath.Dir(skill.File),
 	}, args[2:], "it can only read")
 }
 
@@ -105,7 +117,7 @@ func TestAdvisor_Triage_Fails(t *testing.T) {
 			runner := NewMockRunner(t)
 			runner.EXPECT().Run(mock.Anything, mock.Anything, mock.Anything).Return(Output{Stdout: []byte(tt.out)}, tt.err).Once()
 
-			_, err := NewAdvisor(runner, repo, "/s/SKILL.md", filepath.Join(t.TempDir(), "triage")).
+			_, err := NewAdvisor(runner, repo, "/config", triageSkill(t), filepath.Join(t.TempDir(), "triage")).
 				Triage(t.Context(), core.RunTriage{Repo: "o/r"}, &core.TriageFacts{})
 			require.ErrorContains(t, err, tt.want)
 
@@ -117,11 +129,93 @@ func TestAdvisor_Triage_Fails(t *testing.T) {
 }
 
 func TestAdvisor_Triage_NoFacts(t *testing.T) {
-	_, err := NewAdvisor(NewMockRunner(t), "/src/r", "/s/SKILL.md", "/dev/null/"+strings.Repeat("x", 3)).
+	_, err := NewAdvisor(NewMockRunner(t), "/src/r", "/config", triageSkill(t), "/dev/null/"+strings.Repeat("x", 3)).
 		Triage(t.Context(), core.RunTriage{}, &core.TriageFacts{})
 	require.Error(t, err, "no session starts without the facts")
 
-	_, err = NewAdvisor(NewMockRunner(t), t.TempDir(), "/s/SKILL.md", t.TempDir()).
+	_, err = NewAdvisor(NewMockRunner(t), t.TempDir(), "/config", triageSkill(t), t.TempDir()).
 		Triage(t.Context(), core.RunTriage{}, &core.TriageFacts{})
 	require.ErrorContains(t, err, "failed to find the default branch of origin", "and none without the files of the repository")
+}
+
+// The session reads a skill of the user with the same limits as muster's own, and nothing that is next to a lone file.
+func TestAdvisor_Triage_ChosenSkill(t *testing.T) {
+	repo := committedRepo(t)
+
+	config, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	writeFile(t, "Installed.", config, "skills", "mine", "SKILL.md")
+	writeFile(t, "Alone.", config, "notes", "prompt.md")
+	writeFile(t, "secret", config, "notes", "private.md")
+
+	tests := []struct {
+		name  string
+		skill workfiles.Skill
+		dir   string // of the file that the session reads, the copy when it is empty
+		file  string
+		want  string
+	}{
+		{
+			name: "installed", skill: workfiles.Skill{Name: "mine"}, dir: filepath.Join(config, "skills", "mine"), file: "SKILL.md",
+			want: "Installed.",
+		},
+		{name: "file", skill: workfiles.Skill{File: filepath.Join(config, "notes", "prompt.md")}, file: "prompt.md", want: "Alone."},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			work, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+
+			dir := tt.dir
+			if dir == "" {
+				dir = filepath.Join(work, "skill")
+			}
+
+			runner := NewMockRunner(t)
+			runner.EXPECT().Run(mock.Anything, filepath.Join(work, "repo"), mock.Anything).
+				RunAndReturn(func(_ context.Context, _ string, args ...string) (Output, error) {
+					assert.Contains(t, args[1], "Read the file `"+filepath.Join(dir, tt.file)+"` and follow it")
+					assert.Contains(t, args[1], "There are no other verdicts")
+					assert.Equal(t, []string{
+						"--output-format", "json", "--no-session-persistence", "--restricted", "--strict-mcp-config",
+						"--permission-mode", "dontAsk", "--tools=Read,Grep,Glob", "--disallowedTools=mcp__*",
+						"--add-dir=" + filepath.Join(work, "facts"), "--add-dir=" + dir,
+					}, args[2:])
+					data, err := os.ReadFile(filepath.Join(dir, tt.file))
+					require.NoError(t, err)
+					assert.Equal(t, tt.want, string(data))
+					assert.NoFileExists(t, filepath.Join(dir, "private.md"))
+
+					return Output{Stdout: []byte(`{"result":"{\"verdicts\":[]}"}`)}, nil
+				}).Once()
+
+			_, err = NewAdvisor(runner, repo, config, tt.skill, work).
+				Triage(t.Context(), core.RunTriage{Repo: "o/r"}, &core.TriageFacts{})
+			require.NoError(t, err)
+			assert.NoDirExists(t, filepath.Join(work, "skill"), "a copy is only there for the session")
+		})
+	}
+
+	_, err = NewAdvisor(NewMockRunner(t), repo, config, workfiles.Skill{Name: "gone"}, t.TempDir()).
+		Triage(t.Context(), core.RunTriage{Repo: "o/r"}, &core.TriageFacts{})
+	require.ErrorIs(t, err, ErrNoSkill, "removed after the run began")
+
+	_, err = NewAdvisor(NewMockRunner(t), repo, config, workfiles.Skill{File: filepath.Join(config, "gone.md")}, t.TempDir()).
+		Triage(t.Context(), core.RunTriage{Repo: "o/r"}, &core.TriageFacts{})
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+// CLAUDE_CONFIG_DIR may be a relative path, and the session does not run in the directory that it is meant from.
+func TestAdvisor_skillFor_RelativeConfigDir(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	t.Chdir(dir)
+	writeFile(t, "x", dir, "config", "skills", "mine", "SKILL.md")
+
+	a := NewAdvisor(NewMockRunner(t), t.TempDir(), "config", workfiles.Skill{Name: "mine"}, t.TempDir())
+	got, err := a.skillFor(filepath.Join(a.work, "skill"))
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(dir, "config", "skills", "mine", "SKILL.md"), got)
 }
