@@ -8,10 +8,21 @@ Result of the spike in issue #78. All observations are from Kiro CLI **3.10.2** 
 |---|---|---|
 | Installed | `kiro-cli --version` | `kiro-cli` is not in `PATH`: install it from https://kiro.dev/docs/cli/ |
 | Logged in | `kiro-cli whoami` | It exits non-zero or says `Not logged in` (logged in: exit 0, `Logged in with Builder ID` and the email; logged out: exit 1, `Not logged in`): run `kiro-cli login` |
-| Skill, only with `--implement-skill <name>` | `git symbolic-ref`, `git cat-file -e` | No `<name>/SKILL.md` in `~/.kiro/skills` or `~/.agents/skills`, nor in `.kiro/skills` or `.agents/skills` of the default branch of origin as last fetched; one that is only in the checkout is named, with the advice to commit and push it |
+| Skill, only with `--implement-skill <name>` | `git symbolic-ref`, `git ls-tree`, `git cat-file blob` | No `<name>/SKILL.md` in `~/.kiro/skills` or `~/.agents/skills`, nor in `.kiro/skills` or `.agents/skills` of the default branch of origin as last fetched. Links that are committed there are followed; one that leads out of the repository or to nothing is named with its target. A skill that is only in the checkout is named, with the advice to commit and push it |
 | Default branch | `git symbolic-ref --short refs/remotes/origin/HEAD` | origin has no default branch in the checkout: run `git remote set-head origin --auto` (no worker could start) |
 
-No skill has to be installed: the prompt names the file of muster's own (§2). For `--implement-skill <name>`, Kiro offered user skills from `~/.agents/skills` (seen) and `~/.kiro/skills`, and workspace skills from `.kiro/skills` (seen) and `.agents/skills` (assumed) of the checkout. A workspace skill counts only when it is on the default branch of origin, since the worktrees of the workers are made from it. No billing question is asked: the workers use the credits of the Kiro plan.
+No skill has to be installed: the prompt names the file of muster's own (§2). For `--implement-skill <name>`, Kiro offered user skills from `~/.agents/skills` (seen) and `~/.kiro/skills`, and workspace skills from `.kiro/skills` and `.agents/skills` (both seen) of the checkout. A workspace skill counts only when it is on the default branch of origin, since the worktrees of the workers are made from it (links: see below). No billing question is asked: the workers use the credits of the Kiro plan.
+
+**Skills behind symbolic links.** Tried on 2026-12-26 with Kiro CLI 3.10.2 on macOS, in detached worktrees of a throwaway repository. Each skill said to answer with a token of its own, and `kiro-cli chat --no-interactive --trust-tools=disclose_context "/<name> <url>"` could only load skills, not read files, so the token shows that Kiro found the skill:
+
+| Committed as a link | `.kiro/skills` | `.agents/skills` |
+|---|---|---|
+| The skills directory, to `../.claude/skills` | found | found |
+| The skill's directory, to `../../shared/<dir>` | found | found |
+| `SKILL.md` alone, to a file elsewhere in the repository | found | found |
+| Nothing (a skill without links, for comparison) | found | found |
+
+A name that is not there was answered with "There is no skill named ...". So the check follows links as a worktree has them (`committedFile`), one path element at a time, because `git cat-file --follow-symlinks` does not say which link is broken. A link with an absolute target, or one that goes above the root of the repository, is refused, also when it leads back into it: what it leads to is not on the branch. A bad link does not matter when the skill is found in another of the places.
 
 ## 2. Starting a worker
 
@@ -107,7 +118,7 @@ KIRO_HOME=<work>/kiro kiro-cli chat --no-interactive --agent-engine=v3 --output-
 - **The agent's rule sets the limits.** With `./**` and nothing trusted, the four tools worked in the current directory; a read of an absolute path elsewhere, one through `..`, one of `<work>/kiro` and a list of the home directory were denied. Without a rule everything was denied, and with `**` everything was allowed. A link in the current directory that leads out of it was denied by a rule of Kiro's own.
 - **The agent's list of tools is kept.** The session had `read_file`, the three others, which it loads when it needs them, and `load_resource` and `tool_call` to do so: no shell, no tool that writes, no web and no other agents. Kiro's default agent has all of those.
 - **The user's skills are hidden by a rule.** Those in `~/.agents/skills` are found whatever `KIRO_HOME` is. Without a rule for `skill` the session was told their names, which it could publish in a verdict, but could not load them; the setting `chat.disableInheritingDefaultResources` did not change that. With the rule it was told of none.
-- **A skill named with `--triage-skill`** is therefore looked up by muster and read as a file. That of the user is copied to `skill`. That of the repository is read in `repo`, which has no links, so one whose `SKILL.md` is a link there is not found and the session is not started. Copied skills, one with a second file, were read by a real session; one in `repo` was tried with a fake kiro-cli only.
+- **A skill named with `--triage-skill`** is therefore looked up by muster and read as a file. That of the user is copied to `skill`. That of the repository is read in `repo`, which has no links: muster follows those of the default branch, as in the check (§1), and names the file they lead to. Copied skills, one with a second file, were read by a real session; one in `repo` was tried with a fake kiro-cli only.
 - **The engine has to be named.** Without `--agent-engine`, and without the user's settings, kiro-cli takes another engine for a chat that does not trust all tools, and that one did not find the agent (`Mode 'muster-triage' not found`, exit 4).
 - **`KIRO_HOME`** moves settings, agents, permissions and sessions, but not the login: `kiro-cli whoami` and the chat worked with an empty one. So nothing that the user allows elsewhere applies, and the session is not in the user's list.
 - **Configuration in the repository** (`AGENTS.md`, `.kiro/steering`) was not loaded, as `repo` is below the current directory.

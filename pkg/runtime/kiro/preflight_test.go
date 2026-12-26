@@ -1,6 +1,7 @@
 package kiro
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -120,6 +121,209 @@ func TestRuntime_CheckSkill(t *testing.T) {
 			assert.Equal(t, tt.checkoutOnly, strings.Contains(err.Error(), file+" is only in the checkout"), err)
 		})
 	}
+}
+
+// linkFile makes the symbolic link at the path link in dir, with its directories, to target.
+func linkFile(t *testing.T, dir, link, target string) {
+	t.Helper()
+
+	path := filepath.Join(dir, filepath.FromSlash(link))
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	require.NoError(t, os.Symlink(target, path))
+}
+
+// pushAll commits everything in the checkout and pushes it.
+func pushAll(t *testing.T, tr *testRepo) {
+	t.Helper()
+	gitIn(t, tr.dir, "add", "-A")
+	gitIn(t, tr.dir, "commit", "-q", "-m", "skill")
+	gitIn(t, tr.dir, "push", "-q", "origin", "main")
+}
+
+// A worktree has the links of the default branch, and Kiro follows them. ROOT stands for each directory of skills.
+func TestRuntime_CheckSkill_Links(t *testing.T) {
+	const (
+		notCommitted = "is only in the checkout"
+		outside      = "which is outside the repository: link to a place inside it, or give the path of the skill file"
+	)
+
+	tests := []struct {
+		// links are the committed links and their targets.
+		links map[string]string
+		name  string
+		// unwanted is not in the error.
+		unwanted string
+		// files are the other committed files.
+		files []string
+		// local are files that are not committed.
+		local []string
+		// want is in the error. Empty means that there is none.
+		want []string
+	}{
+		{name: "skills directory", links: map[string]string{"ROOT": "../.claude/skills"}, files: []string{".claude/skills/my-skill/SKILL.md"}},
+		{name: "skill", links: map[string]string{"ROOT/my-skill": "../../shared/it"}, files: []string{"shared/it/SKILL.md"}},
+		{name: "file", links: map[string]string{"ROOT/my-skill/SKILL.md": "../../../prompt.md"}, files: []string{"prompt.md"}},
+		{
+			name:  "chain with odd elements",
+			links: map[string]string{"ROOT/my-skill": "../..//a/./b/", "a": "real", "real/b": "../shared"}, files: []string{"shared/SKILL.md"},
+		},
+		{
+			name:  "names that git takes for patterns",
+			links: map[string]string{"ROOT/my-skill": "../../:(top)[a]*"}, files: []string{":(top)[a]*/SKILL.md"},
+		},
+		{
+			name: "broken file", links: map[string]string{"ROOT/my-skill/SKILL.md": "../../../gone.md"},
+			want:     []string{`on origin/main the link "ROOT/my-skill/SKILL.md" leads to "../../../gone.md", where no file is committed`},
+			unwanted: notCommitted,
+		},
+		{
+			name: "broken skill", links: map[string]string{"ROOT/my-skill": "../../gone"},
+			want: []string{`the link "ROOT/my-skill" leads to "../../gone", where no directory is committed`}, unwanted: notCommitted,
+		},
+		{
+			name: "broken skills directory", links: map[string]string{"ROOT": "../gone/skills"},
+			want: []string{`the link "ROOT" leads to "../gone/skills", where no directory is committed`}, unwanted: notCommitted,
+		},
+		{
+			name: "broken link behind a link", links: map[string]string{"ROOT/my-skill": "../../a", "a": "gone"},
+			want: []string{`the link "a" leads to "gone", where no directory is committed`}, unwanted: "ROOT/my-skill\"",
+		},
+		{
+			name:  "missing behind a good link",
+			links: map[string]string{"ROOT/my-skill": "../../a/gone", "a": "real"}, files: []string{"real/x"},
+			want: []string{`the link "ROOT/my-skill" leads to "../../a/gone", where no directory is committed`},
+		},
+		{
+			name: "file is a directory", links: map[string]string{"ROOT/my-skill/SKILL.md": "../../../real"}, files: []string{"real/x"},
+			want: []string{`the link "ROOT/my-skill/SKILL.md" leads to "../../../real", where no file is committed`},
+		},
+		{
+			name: "skill is a file", links: map[string]string{"ROOT/my-skill": "../../README.md"},
+			want: []string{`the link "ROOT/my-skill" leads to "../../README.md", where no directory is committed`},
+		},
+		{
+			name: "circle", links: map[string]string{"ROOT/my-skill": "../../a", "a": "b", "b": "a"},
+			want: []string{"and the links go in a circle"},
+		},
+		{
+			name: "no such skill in a good directory", links: map[string]string{"ROOT": "../.claude/skills"},
+			files: []string{".claude/skills/other/SKILL.md"}, want: []string{"there is no my-skill/SKILL.md"}, unwanted: "the link",
+		},
+		{
+			name: "absolute", links: map[string]string{"ROOT/my-skill": "/OUTSIDE"},
+			want: []string{`the link "ROOT/my-skill" leads to "/OUTSIDE", ` + outside}, unwanted: notCommitted,
+		},
+		{
+			name: "above the root", links: map[string]string{"ROOT": "../../elsewhere"},
+			want: []string{`the link "ROOT" leads to "../../elsewhere", ` + outside}, unwanted: notCommitted,
+		},
+		{
+			name: "above the root and back", links: map[string]string{"ROOT": "../../repo/shared"}, files: []string{"shared/my-skill/SKILL.md"},
+			want: []string{`the link "ROOT" leads to "../../repo/shared", ` + outside}, unwanted: notCommitted,
+		},
+		{
+			name: "target not pushed", links: map[string]string{"ROOT/my-skill": "../../shared"}, local: []string{"shared/SKILL.md"},
+			want: []string{
+				`the link "ROOT/my-skill" leads to "../../shared", where no directory is committed`,
+				"ROOT/my-skill/SKILL.md " + notCommitted, "commit it and push it there",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		for _, root := range repoSkillRoots() {
+			t.Run(tt.name+" in "+root, func(t *testing.T) {
+				tr := newTestRepo(t)
+				t.Setenv("HOME", t.TempDir())
+
+				external := t.TempDir()
+				writeFile(t, "x", external, "SKILL.md")
+
+				fill := strings.NewReplacer("ROOT", root, "/OUTSIDE", external).Replace
+
+				for link, target := range tt.links {
+					linkFile(t, tr.dir, fill(link), fill(target))
+				}
+
+				for _, file := range tt.files {
+					writeFile(t, "x", tr.dir, file)
+				}
+
+				pushAll(t, tr)
+
+				for _, file := range tt.local {
+					writeFile(t, "x", tr.dir, file)
+				}
+
+				err := tr.r.CheckSkill(t.Context(), "my-skill")
+
+				if len(tt.want) == 0 {
+					require.NoError(t, err)
+
+					return
+				}
+
+				require.ErrorIs(t, err, ErrNoSkill)
+
+				for _, want := range tt.want {
+					require.ErrorContains(t, err, fill(want))
+				}
+
+				if tt.unwanted != "" {
+					assert.NotContains(t, err.Error(), fill(tt.unwanted))
+				}
+			})
+		}
+	}
+}
+
+// A link that is not on the default branch is not in the worktrees, wherever it leads.
+func TestRuntime_CheckSkill_LinkNotPushed(t *testing.T) {
+	tr := newTestRepo(t)
+	t.Setenv("HOME", t.TempDir())
+	writeFile(t, "x", tr.dir, "shared", "SKILL.md")
+	pushAll(t, tr)
+	linkFile(t, tr.dir, ".kiro/skills/my-skill", "../../shared")
+
+	check := func() {
+		err := tr.r.CheckSkill(t.Context(), "my-skill")
+
+		require.ErrorIs(t, err, ErrNoSkill)
+		require.ErrorContains(t, err, ".kiro/skills/my-skill/SKILL.md is only in the checkout")
+		assert.ErrorContains(t, err, "commit it and push it there")
+	}
+
+	check()
+	gitIn(t, tr.dir, "add", "-A")
+	gitIn(t, tr.dir, "commit", "-q", "-m", "link")
+	check()
+	gitIn(t, tr.dir, "push", "-q", "origin", "main")
+	assert.NoError(t, tr.r.CheckSkill(t.Context(), "my-skill"))
+}
+
+// A bad link in one place does not hide a skill in another.
+func TestRuntime_CheckSkill_BadLinkElsewhere(t *testing.T) {
+	for _, target := range []string{"/elsewhere", "../gone"} {
+		tr := newTestRepo(t)
+		t.Setenv("HOME", t.TempDir())
+		linkFile(t, tr.dir, ".kiro/skills", target)
+		writeFile(t, "x", tr.dir, ".agents", "skills", "my-skill", "SKILL.md")
+		pushAll(t, tr)
+
+		assert.NoError(t, tr.r.CheckSkill(t.Context(), "my-skill"), target)
+	}
+}
+
+// When git cannot read the default branch, the skill is not said to be missing there.
+func TestRuntime_CheckSkill_UnreadableBranch(t *testing.T) {
+	tr := newTestRepo(t)
+	t.Setenv("HOME", t.TempDir())
+	gitIn(t, tr.dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone")
+
+	err := tr.r.CheckSkill(t.Context(), "my-skill")
+
+	require.ErrorIs(t, err, ErrNoSkill)
+	assert.ErrorContains(t, err, "the repository was not searched: git ls-tree")
 }
 
 // Without the default branch of origin only the user's skills can be looked at.

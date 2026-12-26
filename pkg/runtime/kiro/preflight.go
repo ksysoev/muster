@@ -108,8 +108,9 @@ func findSkill(roots []string, name string) string {
 
 // CheckSkill returns an error wrapping ErrNoSkill, which names the places it looked in, unless Kiro offers the skill
 // called name to the workers: from .kiro/skills or .agents/skills of the home directory, or of the default branch of
-// origin as it was last fetched, from which the worktrees of the workers are made. A skill that is in the checkout but
-// not on that branch is not offered to them, and the error says so. When that branch is not known the error wraps
+// origin as it was last fetched, from which the worktrees of the workers are made. Links that are committed there are
+// followed, as Kiro does. The error names one that leads out of the repository or to nothing. A skill that is in the
+// checkout but not on that branch is not offered to them, and the error says so. When that branch is not known the error wraps
 // ErrNoDefaultBranch too.
 func (r *Runtime) CheckSkill(ctx context.Context, name string) error {
 	ctx, cancel := context.WithTimeout(ctx, preflightTimeout)
@@ -134,13 +135,30 @@ func (r *Runtime) CheckSkill(ctx context.Context, name string) error {
 		return fmt.Errorf("%w, and the repository was not searched: %w", missing, err)
 	}
 
+	found, linkErrs, err := r.searchCommitted(ctx, branch, file)
+	if err != nil {
+		return fmt.Errorf("%w, and the repository was not searched: %w", missing, err)
+	}
+
+	if found {
+		return nil
+	}
+
+	missing = fmt.Errorf("%w, nor in %s of %s as last fetched (git fetch origin updates it)", missing, strings.Join(roots, " or "), branch)
+
 	var checkoutOnly []string
 
 	for _, root := range roots {
-		rel := root + "/" + file
+		linkErr := linkErrs[root]
+		if linkErr != nil {
+			missing = fmt.Errorf("%w; on %s %w", missing, branch, linkErr)
+		}
 
-		if _, err := r.git(ctx, r.dir, "cat-file", "-e", branch+":"+rel); err == nil {
-			return nil
+		if linkErr != nil && linkErr.outside {
+			// Pushing does not help, also when the link leads to the skill on this machine.
+			missing = fmt.Errorf("%w: link to a place inside it, or give the path of the skill file instead of its name", missing)
+
+			continue
 		}
 
 		if dir := filepath.Join(r.dir, filepath.FromSlash(root)); workfiles.HasSkill(dir, name) {
@@ -148,14 +166,36 @@ func (r *Runtime) CheckSkill(ctx context.Context, name string) error {
 		}
 	}
 
-	missing = fmt.Errorf("%w, nor in %s of %s as last fetched (git fetch origin updates it)", missing, strings.Join(roots, " or "), branch)
-
 	if len(checkoutOnly) > 0 {
 		return fmt.Errorf("%w (%s is only in the checkout, and the workers run in worktrees made from %s: commit it and push it there)",
 			missing, strings.Join(checkoutOnly, ", "), branch)
 	}
 
 	return missing
+}
+
+// searchCommitted reports whether one of repoSkillRoots has file on branch, also through links. When none has, linkErrs
+// has the link that is to blame for each root where one is.
+func (r *Runtime) searchCommitted(ctx context.Context, branch, file string) (found bool, linkErrs map[string]*linkError, err error) {
+	git := func(ctx context.Context, args ...string) (string, error) { return r.git(ctx, r.dir, args...) }
+	linkErrs = make(map[string]*linkError)
+
+	for _, root := range repoSkillRoots() {
+		_, err := committedFile(ctx, git, branch, root+"/"+file)
+
+		var linkErr *linkError
+
+		switch {
+		case err == nil:
+			return true, nil, nil
+		case errors.As(err, &linkErr):
+			linkErrs[root] = linkErr
+		case !errors.Is(err, errNotCommitted):
+			return false, nil, err
+		}
+	}
+
+	return false, linkErrs, nil
 }
 
 // originHead returns the default branch of origin as it was last fetched, such as origin/main. It returns an error

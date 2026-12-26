@@ -187,6 +187,9 @@ func TestAdvisor_Triage_ChosenSkill(t *testing.T) {
 	writeFile(t, "The user's.", home, ".agents", "skills", "mine", workfiles.SkillFile)
 	writeFile(t, "A guide.", home, ".agents", "skills", "mine", "guide.md")
 	writeFile(t, "The team's.", repo.dir, ".kiro", "skills", "team", workfiles.SkillFile)
+	writeFile(t, "Linked.", repo.dir, "shared", "linked", workfiles.SkillFile)
+	linkFile(t, repo.dir, ".kiro/skills/linked", "../../shared/linked")
+	linkFile(t, repo.dir, ".kiro/skills/broken", "../../shared/gone")
 	gitIn(t, repo.dir, "add", ".")
 	gitIn(t, repo.dir, "commit", "-q", "-m", "skill")
 	gitIn(t, repo.dir, "push", "-q", "origin", "main")
@@ -202,6 +205,7 @@ func TestAdvisor_Triage_ChosenSkill(t *testing.T) {
 	}{
 		{name: "installed for the user", skill: workfiles.Skill{Name: "mine"}, file: "skill/SKILL.md", want: "The user's."},
 		{name: "in the repository", skill: workfiles.Skill{Name: "team"}, file: "repo/.kiro/skills/team/SKILL.md", want: "The team's."},
+		{name: "linked in the repository", skill: workfiles.Skill{Name: "linked"}, file: "repo/shared/linked/SKILL.md", want: "Linked."},
 		{name: "file", skill: workfiles.Skill{File: filepath.Join(files, "prompt.md")}, file: "skill/prompt.md", want: "Alone."},
 	}
 
@@ -238,6 +242,11 @@ func TestAdvisor_Triage_ChosenSkill(t *testing.T) {
 
 	_, err := a.Triage(t.Context(), core.RunTriage{Repo: "o/r"}, &core.TriageFacts{})
 	require.ErrorIs(t, err, ErrNoSkill, "it is not on the default branch")
+
+	_, err = NewAdvisor(NewMockSessionRunner(t), repo.dir, workfiles.Skill{Name: "broken"}, t.TempDir()).
+		Triage(t.Context(), core.RunTriage{Repo: "o/r"}, &core.TriageFacts{})
+	require.ErrorIs(t, err, ErrNoSkill)
+	require.ErrorContains(t, err, `the link ".kiro/skills/broken" leads to "../../shared/gone"`)
 
 	writeFile(t, "x", repo.dir, workfiles.SkillFile)
 	require.Error(t, NewAdvisor(nil, repo.dir, workfiles.Skill{File: filepath.Join(repo.dir, workfiles.SkillFile)}, t.TempDir()).CheckSkill(),
