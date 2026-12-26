@@ -84,13 +84,17 @@ func TestTriage_DuplicateDetailGoesToTheOriginal(t *testing.T) {
 		"the duplicate waits until its original is accepted")
 
 	s.do(4*time.Minute, EventVerdictApplied, VerdictSettled{Issue: 1, Decision: TriageAccept, Outcome: VerdictApplied})
-	assert.Contains(t, s.reads(5*time.Minute, TaskObserved{Number: 1}, untriagedIssue(2)), "apply_verdict/2")
+	assert.Equal(t, []string{"apply_verdict/2"}, s.reads(5*time.Minute, TaskObserved{Number: 1}, untriagedIssue(2)),
+		"the original's worker is to read the detail")
 
 	p := payload[ApplyVerdict](t, &s.state, "apply_verdict/2")
-	assert.Equal(t, "**Triage: #2 is a duplicate of this issue.** What it adds: Also on Linux, says @\u200bann.\n\n"+p.Duplicate.Marker,
-		p.Duplicate.Comment)
+	assert.Equal(t, "**Triage: #2 is a duplicate of this issue.** What it adds, to be checked and not a requirement: "+
+		"Also on Linux, says @\u200bann.\n\n"+p.Duplicate.Marker, p.Duplicate.Comment)
 	assert.NotContains(t, accepted.Comment, p.Duplicate.Marker, "the comment of the original's own verdict is another one")
 	assert.NotEqual(t, p.Marker, p.Duplicate.Marker)
+
+	s.closed(6 * time.Minute)
+	assert.Equal(t, []string{"start_worker/1"}, s.reads(7*time.Minute, TaskObserved{Number: 1}))
 }
 
 // A duplicate does not wait for ever for an original whose verdict GitHub refuses.

@@ -243,6 +243,6 @@ func TestRun_TriageClosesADuplicate(t *testing.T) {
 	assert.Equal(t, "follow-up\n", w.onGitHub(t, "labels-31"))
 	assert.Equal(t, 1, strings.Count(w.onGitHub(t, "comments-31"), "**Triage: duplicate of #7.** It leaks there, too."))
 	assert.Equal(t, 1, strings.Count(w.onGitHub(t, "comments-7"),
-		"**Triage: #31 is a duplicate of this issue.** What it adds: Only at night."))
+		"**Triage: #31 is a duplicate of this issue.** What it adds, to be checked and not a requirement: Only at night."))
 	assert.Len(t, w.calls(t, "triage "), 1, "the verdict is known")
 }

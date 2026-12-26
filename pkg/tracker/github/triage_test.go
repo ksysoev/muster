@@ -165,6 +165,14 @@ func TestTracker_ReadIssue(t *testing.T) {
 	hasPR := open
 	hasPR.HasPR = true
 
+	reopenedAt := func(at string) answered {
+		return page(`{"number":7,"state":"OPEN","labels":{"nodes":[{"name":"needs-triage"}]},
+			"comments":{"nodes":[{"body":"<!-- m -->","viewerDidAuthor":true,"createdAt":"2026-12-02T09:00:00Z"}]},
+			"reopened":{"nodes":[{"createdAt":"` + at + `"}]}}`)
+	}
+	reopened := commented
+	reopened.Reopened = true
+
 	tests := []struct {
 		name   string
 		answer answered
@@ -175,6 +183,8 @@ func TestTracker_ReadIssue(t *testing.T) {
 		{name: "commented", answer: issue(`{"body":"Yes <!-- m -->","viewerDidAuthor":true}`), want: commented},
 		{name: "quoted by someone else", answer: issue(`{"body":"Yes <!-- m -->","viewerDidAuthor":false}`), want: open},
 		{name: "closed", answer: page(`{"number":7,"state":"CLOSED"}`), want: core.IssueState{Exists: true, Labels: []string{}}},
+		{name: "reopened after the comment", answer: reopenedAt("2026-12-02T09:01:00Z"), want: reopened},
+		{name: "reopened before the comment", answer: reopenedAt("2026-12-01T09:00:00Z"), want: commented},
 		{name: "open pull request", answer: withPR("OPEN"), want: hasPR},
 		{name: "merged pull request", answer: withPR("MERGED"), want: open},
 		{name: "transferred", answer: page(`{"number":1,"state":"OPEN","repository":{"nameWithOwner":"o/other"}}`)},

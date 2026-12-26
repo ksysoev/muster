@@ -229,6 +229,19 @@ func VerdictWaits(s *State, issue int) bool {
 	return t.waits() && (!taken || !t.closes())
 }
 
+// awaitsDetail reports whether issue is the original of a duplicate whose detail is still to be commented on it. A worker
+// reads the comments when it starts, so it is not started before.
+func (s *State) awaitsDetail(issue int) bool {
+	for duplicate := range s.Triage.Issues {
+		t := s.Triage.Issues[duplicate]
+		if s.closesDuplicate(duplicate) && VerdictWaits(s, duplicate) && t.Verdict.Original == issue && t.Verdict.Detail != "" {
+			return true
+		}
+	}
+
+	return false
+}
+
 // closesDuplicate reports whether muster is about to close issue as a duplicate, or did so and was stopped before it could
 // record that.
 func (s *State) closesDuplicate(issue int) bool {
@@ -512,8 +525,8 @@ func (t *TriagedIssue) apply(repo string) ApplyVerdict {
 		// The verdicts of a session share their key, and the original may have a comment about its own.
 		p.Duplicate = &DuplicateOf{Original: v.Original, Marker: triageMarker(t.Key + " duplicate " + strconv.Itoa(v.Issue))}
 		if v.Detail != "" {
-			p.Duplicate.Comment = "**Triage: " + issueRef(v.Issue) + " is a duplicate of this issue.** What it adds: " + v.Detail +
-				"\n\n" + p.Duplicate.Marker
+			p.Duplicate.Comment = "**Triage: " + issueRef(v.Issue) + " is a duplicate of this issue.** What it adds, to be " +
+				"checked and not a requirement: " + v.Detail + "\n\n" + p.Duplicate.Marker
 		}
 	default:
 	}

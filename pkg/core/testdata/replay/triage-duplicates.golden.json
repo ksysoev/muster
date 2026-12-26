@@ -183,7 +183,7 @@
           "type": "apply_verdict",
           "payload": {
             "duplicate": {
-              "comment": "**Triage: #34 is a duplicate of this issue.** What it adds: It also fails on Linux.\n\n\u003c!-- muster-triage: 1797501840-13 duplicate 34 --\u003e",
+              "comment": "**Triage: #34 is a duplicate of this issue.** What it adds, to be checked and not a requirement: It also fails on Linux.\n\n\u003c!-- muster-triage: 1797501840-13 duplicate 34 --\u003e",
               "marker": "\u003c!-- muster-triage: 1797501840-13 duplicate 34 --\u003e",
               "original": 12
             },
@@ -227,17 +227,6 @@
             "marker": "\u003c!-- muster-triage: 1797501840-13 review --\u003e",
             "remove_label": "needs-triage",
             "issue": 41
-          }
-        },
-        {
-          "id": "start_worker/12",
-          "type": "start_worker",
-          "payload": {
-            "repo": "o/r",
-            "name": "r-12",
-            "worktree": "issue-12",
-            "permission_mode": "auto",
-            "issue": 12
           }
         }
       ],

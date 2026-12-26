@@ -73,7 +73,8 @@ func TestReporter_TriageLeftAlone(t *testing.T) {
 
 	r := &reporter{w: &out}
 	r.triage(&core.Event{Type: core.EventVerdictApplied, Payload: []byte(`{"issue":4,"outcome":"left_alone"}`)}, &core.State{})
-	assert.Equal(t, "#4 triage: left alone, it was closed, got a pull request or lost the label needs-triage meanwhile\n", out.String())
+	assert.Equal(t, "#4 triage: left alone, it was closed, was reopened, got a pull request or lost the label needs-triage meanwhile\n",
+		out.String())
 
 	out.Reset()
 	r.triage(&core.Event{Type: core.EventVerdictApplied, Payload: []byte(`[]`)}, &core.State{})

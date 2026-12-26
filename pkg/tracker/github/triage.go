@@ -24,6 +24,7 @@ const issueFactsQuery = `query($owner: String!, $name: String!) {
     nameWithOwner
     page: issue(number: %d) {
       repository { nameWithOwner }
+      reopened: timelineItems(last: 1, itemTypes: REOPENED_EVENT) { nodes { ... on ReopenedEvent { createdAt } } }
       openPRs: closedByPullRequestsReferences(first: 10, includeClosedPrs: false) { nodes { state } }
       number title body state createdAt closedAt
       author { login }
@@ -90,9 +91,14 @@ type factsNode struct {
 	Repository struct {
 		NameWithOwner string `json:"nameWithOwner"`
 	} `json:"repository"`
-	Title   string `json:"title"`
-	Body    string `json:"body"`
-	State   string `json:"state"`
+	Title    string `json:"title"`
+	Body     string `json:"body"`
+	State    string `json:"state"`
+	Reopened struct {
+		Nodes []struct {
+			CreatedAt time.Time `json:"createdAt"`
+		} `json:"nodes"`
+	} `json:"reopened"`
 	OpenPRs struct {
 		Nodes []struct {
 			State string `json:"state"`
@@ -276,9 +282,9 @@ func (r *repoQuery) issue(ctx context.Context, number int) (*factsNode, bool, er
 	}
 }
 
-// ReadIssue returns whether the issue numbered issue of repo is open, its labels and whether the user gh is logged in as
-// wrote one of its last 100 comments with marker in it, and whether an open pull request closes it. It returns the zero
-// value for an issue that is not there or was transferred to another repository.
+// ReadIssue returns whether the issue numbered issue of repo is open, its labels, whether the user gh is logged in as
+// wrote one of its last 100 comments with marker in it, whether it was reopened after that, and whether an open pull
+// request closes it. It returns the zero value for an issue that is not there or was transferred to another repository.
 func (t *Tracker) ReadIssue(ctx context.Context, repo string, issue int, marker string) (core.IssueState, error) {
 	r, err := t.query(repo)
 	if err != nil {
@@ -303,7 +309,15 @@ func (t *Tracker) ReadIssue(ctx context.Context, repo string, issue int, marker 
 
 	for i := range node.Comments.Nodes {
 		c := &node.Comments.Nodes[i]
-		state.Commented = state.Commented || (c.ViewerDidAuthor && strings.Contains(c.Body, marker))
+		if !c.ViewerDidAuthor || !strings.Contains(c.Body, marker) {
+			continue
+		}
+
+		state.Commented = true
+
+		for _, event := range node.Reopened.Nodes {
+			state.Reopened = event.CreatedAt.After(c.CreatedAt)
+		}
 	}
 
 	return state, nil

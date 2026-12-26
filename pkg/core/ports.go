@@ -75,6 +75,8 @@ type IssueState struct {
 	HasPR bool
 	// Commented is true when a comment that muster's user wrote contains the marker of the verdict.
 	Commented bool
+	// Reopened is true when the issue was reopened after that comment.
+	Reopened bool
 }
 
 // TriageFacts is what a triage session gets to read. None of it is recorded.

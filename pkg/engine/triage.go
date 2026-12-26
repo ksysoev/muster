@@ -208,7 +208,8 @@ func (e *Engine) closeDuplicate(
 		}
 
 		return core.VerdictClosedDuplicate, nil
-	case !state.Open, !waits, state.HasPR:
+	case !state.Open, !waits, state.HasPR, state.Reopened:
+		// Whoever reopened it after an earlier try had closed it does not take it for a duplicate.
 		return core.VerdictLeftAlone, nil
 	}
 
