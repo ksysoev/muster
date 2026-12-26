@@ -100,7 +100,9 @@ A worker does what an issue says, with your credentials, so triage never starts 
 
 - The author belongs to the project when GitHub reports them as owner, member or collaborator of the repository, or when it is the account that muster runs with, as for the follow-ups that workers file. Everyone else is outside: also past contributors, bots, members of the organization whose membership GitHub does not show, and authors whose account was deleted.
 - muster applies the rule itself, whatever the agent, the triage skill or the issue says. There is no setting for it.
-- An issue that the session calls a duplicate of one that waits for you by this rule is not closed but waits for you, too. An issue of someone outside may be closed as a duplicate of another one, as no worker starts on it.
+- An issue that the session calls a duplicate of one that the same session accepted, but that waits for you by this rule, is not closed but waits for you, too.
+- An issue of someone outside may be closed as a duplicate. What it adds is then commented on the other issue, marked as unchecked, and the worker of that issue reads it. The built-in implementation skill does not take such a comment as a requirement; [a skill of your own](#choosing-another-skill) should not either. Reopening the duplicate has it started, so look at it first.
+- A run of an older version that is resumed keeps the verdicts it has already recorded.
 - **Only `needs-triage` holds an issue back: one without the label is started whoever wrote it.** In a public repository, have the label set on new issues, for example by an issue template. An issue that is opened without the template does not get it.
 
 #### Choosing the triage skill
