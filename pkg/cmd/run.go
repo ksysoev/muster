@@ -109,6 +109,10 @@ type runConfig struct {
 	// KiroTrustToolsSet is true when the tools of the Kiro workers were given by a flag, the environment or the
 	// config file.
 	KiroTrustToolsSet bool
+	// ImplementSkillSet and TriageSkillSet are true when the skill was given in the same way, also as the built-in one,
+	// which is empty like one that was not given.
+	ImplementSkillSet bool
+	TriageSkillSet    bool
 }
 
 // runLong is the help text of the "run" subcommand.
@@ -171,7 +175,9 @@ const runLong = "Work through a repository's backlog: start a Claude Code worker
 	"~/.agents, or in .kiro or .agents on the default branch of origin. A skill that is not there is refused before\n" +
 	"anything starts. Whatever the skill, muster tells each worker what it reads back: where the notes go, how\n" +
 	"result.md reports the pull request, and the QUESTION: line. The run's log records the setting: a resumed run\n" +
-	"keeps it, and one given on resume is used for the next workers, which the run says. \"muster status\" shows it.\n\n" +
+	"keeps it, and one given on resume is used for the next workers, which the run says. The value built-in is the\n" +
+	"skill that muster brings: a resumed run goes back to it, and a new one uses it whatever the environment or the\n" +
+	"config file name. An installed skill named built-in can be given by its path. \"muster status\" shows the setting.\n\n" +
 	"--triage-skill, MUSTER_TRIAGE_SKILL or the triage_skill key choose the skill of the triage in the same way, with\n" +
 	"the same checks, unless muster does not triage. The session is told to read the file, also that of an installed\n" +
 	"skill, and runs no command that the skill has in it. Whatever the skill, muster tells the session which issues to\n" +
@@ -246,9 +252,10 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 			"a resumed run keeps its own unless one is given")
 	f.String(flagName(keyImplementSkill), "",
 		"skill that the workers follow: the name of an installed skill, or the path of a skill or prompt file, with a path "+
-			"separator or ending in .md (default: the one muster brings); a resumed run keeps its own unless one is given")
+			"separator or ending in .md, or built-in for the one muster brings (default: built-in); a resumed run keeps its own "+
+			"unless one is given")
 	f.String(flagName(keyTriageSkill), "",
-		"skill that the triage follows, a name or a path as for --implement-skill (default: the one muster brings); a resumed "+
+		"skill that the triage follows, a name, a path or built-in as for --implement-skill (default: built-in); a resumed "+
 			"run keeps its own unless one is given")
 	f.Bool(flagName(keyNoMerge), false, "do not merge pull requests that pass (default: off, passing pull requests are merged)")
 	f.Bool(flagName(keyNoTriage), false,
@@ -702,12 +709,16 @@ func (c *runConfig) readSkills(v *viper.Viper) error {
 		if c.ImplementSkill, err = skillSetting(keyImplementSkill, v.GetString(keyImplementSkill)); err != nil {
 			return err
 		}
+
+		c.ImplementSkillSet = true
 	}
 
 	if v.IsSet(keyTriageSkill) {
 		if c.TriageSkill, err = skillSetting(keyTriageSkill, v.GetString(keyTriageSkill)); err != nil && !c.NoTriage {
 			return err
 		}
+
+		c.TriageSkillSet = err == nil
 	}
 
 	return nil

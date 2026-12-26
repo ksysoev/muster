@@ -11,6 +11,9 @@ import (
 	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 )
 
+// builtInSkill is the value of a setting that chooses a skill for the one that muster brings.
+const builtInSkill = "built-in"
+
 // skillNamePattern matches a plain skill name, which is the name of a directory and what follows the "/" of its call.
 var skillNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
@@ -21,14 +24,18 @@ func isSkillPath(value string) bool {
 }
 
 // skillSetting returns the value of the setting key that chooses a skill, given as raw: the name of an installed skill,
-// or a path, made absolute from the current directory so that it means the same file wherever a run is resumed. It
-// returns an error when raw is empty or neither a path nor a plain name. Whether the skill is there is not checked.
+// or a path, made absolute from the current directory so that it means the same file wherever a run is resumed. It is
+// empty for "built-in", the skill that muster brings, so an installed skill of that name can only be given by its path.
+// It returns an error when raw is empty or neither a path nor a plain name. Whether the skill is there is not checked.
 func skillSetting(key, raw string) (string, error) {
 	value := strings.TrimSpace(raw)
 
 	switch {
 	case value == "":
-		return "", fmt.Errorf("invalid %s: it is empty, give the name of an installed skill or the path of a file", key)
+		return "", fmt.Errorf("invalid %s: it is empty, give the name of an installed skill, the path of a file, or %s for the skill that "+
+			"muster brings", key, builtInSkill)
+	case value == builtInSkill:
+		return "", nil
 	case isSkillPath(value):
 		path, err := absolutePath(value)
 		if err != nil {
@@ -139,17 +146,19 @@ func checkoutFile(value, checkout string) string {
 }
 
 // resumeSkills settles the skills of cfg with run, the run as its log has it: the one of the next workers and the one of the
-// triage, each as resumedSkill says. movedFrom is the checkout that the run was moved from, empty when it was not. changes
-// has a line for each skill that changes, for the caller to print once the run goes on.
+// triage. A started run goes on with the recorded one unless one is given now. movedFrom is the checkout that the run was
+// moved from, empty when it was not. changes has a line for each skill that changes, for the caller to print once the run
+// goes on.
 func resumeSkills(cfg *runConfig, run *core.Run, movedFrom string) (changes string) {
 	var lines []string
 
 	for _, skill := range []struct {
 		value         *string
 		key, recorded string
+		set           bool
 	}{
-		{key: keyImplementSkill, value: &cfg.ImplementSkill, recorded: run.Config.ImplementSkill},
-		{key: keyTriageSkill, value: &cfg.TriageSkill, recorded: run.Config.TriageSkill},
+		{key: keyImplementSkill, value: &cfg.ImplementSkill, set: cfg.ImplementSkillSet, recorded: run.Config.ImplementSkill},
+		{key: keyTriageSkill, value: &cfg.TriageSkill, set: cfg.TriageSkillSet, recorded: run.Config.TriageSkill},
 	} {
 		given := checkoutFile(*skill.value, cfg.Checkout)
 		if !run.Started {
@@ -158,10 +167,15 @@ func resumeSkills(cfg *runConfig, run *core.Run, movedFrom string) (changes stri
 			continue
 		}
 
-		var change string
+		recorded := movedFile(skill.recorded, movedFrom, cfg.Checkout)
+		if !skill.set {
+			*skill.value = recorded
 
-		*skill.value, change = resumedSkill(skill.key, given, movedFile(skill.recorded, movedFrom, cfg.Checkout))
-		lines = append(lines, change)
+			continue
+		}
+
+		*skill.value = given
+		lines = append(lines, skillChange(skill.key, recorded, given))
 	}
 
 	return strings.Join(lines, "")
@@ -181,14 +195,14 @@ func movedFile(value, from, to string) string {
 	return value
 }
 
-// resumedSkill returns the skill that a started run goes on with for the setting key: the recorded one unless one is given
-// now, which is never empty then. change is the line that says that the skill changes, and empty when it does not.
-func resumedSkill(key, given, recorded string) (skill, change string) {
-	if given == "" || given == recorded {
-		return recorded, ""
+// skillChange returns the line that says that the skill of the setting key changes from recorded to given, and nothing when
+// they are the same.
+func skillChange(key, recorded, given string) string {
+	if given == recorded {
+		return ""
 	}
 
-	return given, fmt.Sprintf("%s changes from %s to %s.\n", key, skillText(recorded), skillText(given))
+	return fmt.Sprintf("%s changes from %s to %s.\n", key, skillText(recorded), skillText(given))
 }
 
 // skillText describes the skill that value names, as skillSetting returns it: empty for the built-in one.

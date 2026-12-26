@@ -24,7 +24,7 @@ muster plan [owner/repo] [--milestone <title or number>] [--parallel <1-5>]
 `muster plan` reads the open issues of a repository (one milestone, or all open issues) through `gh` and prints the work queue: how many issues have each status, the ready issues in the order muster would start them and how many would run at once with `--parallel`, the blocked issues with their blockers, the issues waiting for you (`needs-triage`, `needs-review`, never started) and the issues left out and why (`has-pr`, `assigned`, `tracking`, `skipped`). It starts nothing and writes nothing. Without a repository it uses the origin remote of the current directory.
 
 ```sh
-muster run [owner/repo] [--milestone <title or number>] [--parallel <1-5>] [--rounds <n>] [--no-merge] [--idle-exit <min>] [--permission-mode <mode>] [--agent <claude|kiro>] [--kiro-trust-tools <list>] [--implement-skill <name or path>] [--triage-skill <name or path>] [--no-triage] [--yes]
+muster run [owner/repo] [--milestone <title or number>] [--parallel <1-5>] [--rounds <n>] [--no-merge] [--idle-exit <min>] [--permission-mode <mode>] [--agent <claude|kiro>] [--kiro-trust-tools <list>] [--implement-skill <name, path or built-in>] [--triage-skill <name, path or built-in>] [--no-triage] [--yes]
 ```
 
 `muster run`, started in a local clone of the repository, works through the queue: it starts a Claude Code worker on each ready issue, in the order `muster plan` shows, with at most `--parallel` at once (1 by default). A worker is a background session named `<repo>-<n>` that follows [muster's own skill](#the-skill-of-the-workers) in the worktree `.claude/worktrees/issue-<n>` (a `WorktreeCreate` hook that moves worktrees is not supported, and `muster run` refuses to start with one, see below). muster watches the workers, tells you what [needs you](#what-needs-you) and prints each one's pull request, as `#n → <url>`, or the reason there is none.
@@ -103,7 +103,7 @@ muster run --triage-skill my-triage              # a skill installed for the age
 muster run --triage-skill ./prompts/triage.md    # a skill or prompt file
 ```
 
-The value means the same, is refused with the same messages and is kept by a resumed run in the same way as [that of `--implement-skill`](#choosing-another-skill). With `--no-triage` the setting is not checked: no skill is looked for, and a value that is not valid is ignored. `muster run` prints `triage_skill` with its configuration, and `muster status` shows it for a run that triages.
+The value means the same, `built-in` for muster's own skill included, is refused with the same messages and is kept by a resumed run in the same way as [that of `--implement-skill`](#choosing-another-skill). With `--no-triage` the setting is not checked: no skill is looked for, and a value that is not valid is ignored. `muster run` prints `triage_skill` with its configuration, and `muster status` shows it for a run that triages.
 
 - The session reads the file, also that of an installed skill, and follows it. It has only tools that read and search files, so what an agent does with an installed skill beyond reading it, such as running the commands in it or its hooks, does not happen.
 - It can read everything in the directory of an installed skill or of a file named `SKILL.md`, so give that a directory of its own, without secrets. A skill whose directory or links have the checkout or a linked worktree in them, such as a `SKILL.md` at the root of the checkout, is refused. Of any other file the session gets a copy of that file alone. A skill that is or contains a clone, or has links that lead out of its directory, is copied, too, without its `.git` and with what the links lead to. A Kiro session reads nothing outside its own directory, so it always gets a copy, except of a skill on the default branch of `origin`, which is among the files of the repository there.
@@ -143,14 +143,16 @@ muster approves no command for a worker. With `--permission-mode manual` or `acc
 ```sh
 muster run --implement-skill my-skill                  # a skill installed for the agent
 muster run --implement-skill ./prompts/implement.md    # a skill or prompt file
+muster run --implement-skill built-in                  # the skill that muster brings
 ```
 
 - **A name** is a skill that is installed for the agent. The worker gets it as `/my-skill <issue url> [rounds]`. Claude Code workers find it in `skills/<name>/SKILL.md` of `~/.claude` (or `$CLAUDE_CONFIG_DIR`) or of `.claude` in the checkout, Kiro workers in `~/.kiro/skills` or `~/.agents/skills`, or in `.kiro/skills` or `.agents/skills` of the default branch of `origin` as last fetched, from which their worktrees are made. A name has letters, digits, `.`, `_` and `-`; skills of plugins (`plugin:skill`) are not supported.
 - **A path** is a value that contains a path separator or ends in `.md`. A relative path is taken from the current directory, also one of the config file or the environment, so give an absolute one there. The worker is told to read and follow the file, as with the built-in skill. A Claude Code worker may read everything in the directory of an installed skill or of a file named `SKILL.md` without asking, but of any other file only that file, so put a skill of several files in a directory of its own with a `SKILL.md`. The worker reads the file itself, not a copy: leave it in place while workers run.
+- **`built-in`** is the skill that muster brings, as when nothing is set. It is for a resumed run that was started with another skill, and for a run that is not to use the one that the config file or the environment names. It is never looked up as an installed skill: give one of that name by its path.
 
 Before anything starts, `muster run` refuses an empty value, a name that the agent does not find, with the places it searched, and a path that is missing, cannot be read or is not a regular file.
 
-The run's event log records the setting, a path as an absolute one, so a resumed run keeps it. One given on resume is used for the next workers, and the run prints one line, such as `implement_skill changes from (built-in) to my-skill.` There is no value for the built-in skill: to go back to it on a resume, export it with `muster skills export implement-issue <dir>` and give the path of the copy. A run that moves to another checkout takes the same file there. `muster run` prints the setting with its configuration and `muster status` shows it.
+The run's event log records the setting, a path as an absolute one, so a resumed run keeps it. One given on resume is used for the next workers, and the run prints one line, such as `implement_skill changes from (built-in) to my-skill.` To go back to the built-in skill, resume with `--implement-skill built-in`; later resumes without the setting stay with it. A run that moves to another checkout takes the same file there. `muster run` prints the setting with its configuration and `muster status` shows it.
 
 Your skill needs to know nothing about muster. Whatever it says, muster tells every worker its contract, which wins over the skill:
 

@@ -312,6 +312,53 @@ func TestRun_TriageSkill(t *testing.T) {
 	assert.Empty(t, written, "the built-in skill is not written")
 }
 
+// A run that triages with another skill goes back to muster's own with built-in, although a skill of that name is installed,
+// and later resumes stay with it.
+func TestRun_TriageSkillBuiltIn(t *testing.T) {
+	w := followUpWorld(t)
+	w.write(t, reviewAnswer, w.bin, "triage-answer")
+	w.write(t, "x", w.config, "skills", "mine", "SKILL.md")
+	w.write(t, "x", w.config, "skills", "built-in", "SKILL.md")
+
+	steps := []struct {
+		want       string
+		wantRead   string
+		wantChange string
+		args       []string
+	}{
+		{args: []string{"--triage-skill", "mine"}, want: "mine", wantRead: "/skills/mine/SKILL.md` and follow it "},
+		{
+			args: []string{"--triage-skill", "built-in"}, want: "(built-in)", wantRead: "/muster/skills/triage-issues-",
+			wantChange: "\ntriage_skill changes from mine to (built-in).\n",
+		},
+		{want: "(built-in)", wantRead: "/muster/skills/triage-issues-"},
+	}
+
+	for i, step := range steps {
+		// The label is set again, so the issue is judged again.
+		w.write(t, "needs-triage\n", w.github, "labels-31")
+
+		var out output
+
+		require.NoError(t, w.muster(t.Context(), &out, step.args...), out.String())
+		assert.Contains(t, out.messages(), "\ntriage_skill: "+step.want+"\n")
+
+		if step.wantChange == "" {
+			assert.NotContains(t, out.messages(), "triage_skill changes")
+		} else {
+			assert.Contains(t, out.messages(), step.wantChange)
+		}
+
+		sessions := w.calls(t, "triage ")
+		require.Len(t, sessions, i+1, out.messages())
+		assert.Contains(t, sessions[i], step.wantRead)
+
+		status, err := statusCmd(t)
+		require.NoError(t, err)
+		assert.Contains(t, status, "\ntriage_skill: "+step.want+"\n")
+	}
+}
+
 // A triage skill that is not there is refused like one of the workers, but only when the run triages.
 func TestRun_TriageSkillRefused(t *testing.T) {
 	tests := []struct {
