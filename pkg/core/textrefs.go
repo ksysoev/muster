@@ -195,13 +195,17 @@ func FollowUpSource(body, repo string, self int, blockers []string) int {
 
 // NamedSource returns the issue that a marker in the body of a follow-up issue names as its source, or 0 when there is no
 // such marker. See FollowUpSource for the markers, repo and self. An issue that the body only refers to is not named.
+// The comment "<!-- follow-up-of: #n -->", which muster's own skill writes, comes before any other marker: the text above
+// it may tell where else the problem was found.
 func NamedSource(body, repo string, self int) int {
+	commentRe := regexp.MustCompile(`(?i)<!--\s*follow-up-of:\s*#(\d+)\s*-->`)
 	// The marker must start a word, so "resource #3" names no source.
 	markerRe := regexp.MustCompile(
 		`(?i)\b(?:follow[- ]?up[- ](?:of|to|from|for)|found (?:in|while working on)|source):?\s+(?:issue\s+)?` +
 			`(?:#(\d+)|(?:https?://)?` + issueURL(repo) + `)`)
 
-	for _, m := range markerRe.FindAllStringSubmatch(body, -1) {
+	markers := slices.Concat(commentRe.FindAllStringSubmatch(body, -1), markerRe.FindAllStringSubmatch(body, -1))
+	for _, m := range markers {
 		if n := firstNumber(m[1:]); n > 0 && n != self {
 			return n
 		}

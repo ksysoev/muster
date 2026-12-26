@@ -28,6 +28,8 @@ func TestHeldFollowUps(t *testing.T) {
 	}
 	sentBack := &Worker{Issue: 1, Phase: PhaseEnded, Fix: Fix{GaveUp: GaveUpEnded, URL: "https://x/1"}}
 
+	unfixed := &Worker{Issue: 1, Phase: PhaseEnded, Fix: Fix{URL: "https://x/1"}}
+
 	tests := []struct {
 		worker *Worker // of issue 1
 		name   string
@@ -63,6 +65,7 @@ func TestHeldFollowUps(t *testing.T) {
 
 		{name: "given up on", source: hasPR, worker: gaveUp(PullRequestOpen), held: true, want: ActivityPullRequest},
 		{name: "given up on, not looked at", source: one, worker: sentBack, held: true, want: ActivityPullRequest},
+		{name: "sent back, then ended without merging", source: one, worker: unfixed, held: true, want: ActivityPullRequest},
 		{name: "given up on, then merged", source: one, worker: gaveUp(PullRequestMerged), want: ActivityReady},
 		{name: "given up on, then closed", source: one, worker: gaveUp(PullRequestClosed), want: ActivityReady},
 		{name: "given up on, then gone", source: one, worker: gaveUp(PullRequestNone), want: ActivityReady},

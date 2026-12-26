@@ -189,13 +189,17 @@ func newSchedule(s *State) *schedule {
 	return sc
 }
 
-// startable reports whether item is ready and had no worker yet.
+// startable reports whether item is ready, had no worker yet and can be started now, unless it is a follow-up that waits for
+// its source.
 func (sc *schedule) startable(item *QueueItem) bool {
-	_, taken := sc.state.Workers[item.Number]
 	// GitHub may still show an issue as open that muster closed a moment ago.
 	t := sc.state.Triage.Issues[item.Number]
+	if _, ok := sc.state.Workers[item.Number]; ok || item.Status != StatusReady || t.closedLately() {
+		return false
+	}
 
-	return !taken && item.Status == StatusReady && !t.closedLately()
+	// One that is to be closed may be closed already, which the engine finds out first.
+	return !sc.state.closesDuplicate(item.Number) && !sc.state.awaitsDetail(item.Number)
 }
 
 // holdsBack reports whether the follow-ups of source wait for it: its worker is active, or its pull request is neither
@@ -207,7 +211,7 @@ func (s *State) holdsBack(source int) bool {
 }
 
 // openPR returns the pull request for the issue of w that is neither merged nor closed, or "" when there is none: the one
-// that w reported, also when muster gave up on it, or, when w reached its end another way, those that close the issue.
+// that w reported or was to fix, also when muster gave up on it, or, when w reached its end another way, those that close the issue.
 func (s *State) openPR(w *Worker) string {
 	switch {
 	case w.WaitsForMerge() || w.LeftOpen():
@@ -235,12 +239,7 @@ func (sc *schedule) holding(issue int) bool {
 func (sc *schedule) next() (int, bool) {
 	for i := range sc.queue {
 		number := sc.queue[i].Number
-		if _, held := sc.held[number]; held || !sc.startable(&sc.queue[i]) {
-			continue
-		}
-
-		// One that is to be closed may be closed already, which the engine finds out first.
-		if !sc.state.closesDuplicate(number) && !sc.state.awaitsDetail(number) {
+		if _, held := sc.held[number]; !held && sc.startable(&sc.queue[i]) {
 			return number, true
 		}
 	}

@@ -282,7 +282,9 @@ func applyTaskObserved(s *State, e *Event) error {
 // issues in it, so issues that were closed or left the scope drop out. Every issue in scope must have been
 // observed by a task_observed event of this read, that is since the previous backlog_observed event, or be named as
 // unchanged: other facts left over from an earlier read do not count.
-// A pull request that the run has to wait for is work, so it ends the wait for new work.
+// A pull request that the run has to wait for is work, so it ends the wait for new work. While a follow-up is held back the
+// wait goes on, as it does for one that is ready: its start ends the wait, and an older log, whose run started it at once,
+// replays the same.
 func applyBacklogObserved(s *State, e *Event) error {
 	backlog := &s.Backlog
 
@@ -329,7 +331,7 @@ func applyBacklogObserved(s *State, e *Event) error {
 	sc := newSchedule(s)
 	s.settleSeen(sc.queue, s.followTriage(sc.queue))
 
-	if s.Idle != nil && sc.remaining() == ActivityPullRequest {
+	if s.Idle != nil && len(sc.held) == 0 && sc.remaining() == ActivityPullRequest {
 		s.stopWatching(e.Time)
 	}
 
