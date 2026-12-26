@@ -183,7 +183,7 @@ A session that fails at a usage limit is told from one that fails otherwise, wit
 What the runtime does with it:
 
 - A failed session ended at a limit when `api_error` says so or when its message begins like one of those above. A message that only mentions a limit does not count.
-- The reset is that of the last event with the status `rejected`, and else the one in the message. A time of day is the next one, also across midnight and when the clocks change, on the weekday if there is one. It is in the time zone that the message names. A time that cannot be read, or one that the clocks leave out, is not known.
+- The reset is the one in the last event when that has the status `rejected`, and else the one in the message. The message goes first for a spend limit that also names the reset of a limit of the plan (the event may have that of the spend limit), and for credits. A reset more than a year ahead is not believed. A time of day is the next one, or one up to 5 minutes ago, also across midnight and when the clocks change, on the weekday if there is one. It is in the time zone that the message names. A time that cannot be read, or one that the clocks leave out, is not known.
 
 ## Fixtures
 

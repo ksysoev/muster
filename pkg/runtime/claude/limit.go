@@ -18,8 +18,16 @@ const (
 	limitOverage = "overage"
 	// anyLimit is the name of a limit that Claude Code gives no name.
 	anyLimit = "usage limit"
+	// creditBalance and usageCredits are the names of credits that are used up.
+	creditBalance = "credit balance"
+	usageCredits  = "usage credits"
 	// maxLimitName is the most characters of the name of a limit that are kept.
 	maxLimitName = 60
+	// maxReset is the longest until a reset that is believed. A number of another unit than seconds is far above it.
+	maxReset = 366 * 24 * time.Hour
+	// pastReset is how long ago a time of day may be to count as the reset that just was, and not as that of the next day:
+	// messages leave out the seconds, clocks differ, and a session takes a while to fail.
+	pastReset = 5 * time.Minute
 )
 
 var (
@@ -35,6 +43,8 @@ var (
 	noBalance = regexp.MustCompile(`^Credit balance (?:is )?too low\b`)
 	// noCredits matches the message for a plan whose usage credits are used up.
 	noCredits = regexp.MustCompile(`^You['’]re out of usage credits\b`)
+	// windowReset matches the end of the message for a spend limit that says when a limit of the plan resets.
+	windowReset = regexp.MustCompile(` · your [^·\n]*\blimit resets [^·\n]+$`)
 	// resetsAt matches the reset in the last part of a message: the time, and the zone when it is in parentheses.
 	resetsAt = regexp.MustCompile(`\bresets (?:on )?([^()]+?)(?: \(([^()]+)\))?[.)]*$`)
 )
@@ -47,14 +57,14 @@ type rateLimitInfo struct {
 	OverageResetsAt int64  `json:"overageResetsAt"`
 }
 
-// reset returns when the limit resets, or the zero time when i does not say.
-func (i *rateLimitInfo) reset() time.Time {
+// reset returns when the limit resets, or the zero time when i does not say or that cannot be true at the time now.
+func (i *rateLimitInfo) reset(now time.Time) time.Time {
 	at := i.ResetsAt
 	if i.RateLimitType == limitOverage {
 		at = i.OverageResetsAt
 	}
 
-	if at <= 0 {
+	if at <= 0 || at > now.Add(maxReset).Unix() {
 		return time.Time{}
 	}
 
@@ -69,13 +79,25 @@ func (a *answer) usageLimit(now time.Time, local *time.Location) (core.UsageLimi
 		return core.UsageLimit{}, false
 	}
 
-	limit := core.UsageLimit{Name: name, ResetsAt: a.limit.reset()}
+	limit := core.UsageLimit{Name: name}
 	if !limited {
 		limit.Name = anyLimit
 	}
 
-	if limit.ResetsAt.IsZero() {
-		limit.ResetsAt = resetTime(a.result.Result, now, local)
+	written := resetTime(a.result.Result, now, local)
+
+	switch {
+	case a.limit.RateLimitType == limitOverage && !written.IsZero() && windowReset.MatchString(a.result.Result):
+		// The event has the reset of the spend limit, and there is access again before that.
+		limit.ResetsAt = written
+	case limit.Name == creditBalance || limit.Name == usageCredits:
+		// Prepaid credits do not reset, whatever an event said about the plan.
+		limit.ResetsAt = written
+	default:
+		limit.ResetsAt = a.limit.reset(now)
+		if limit.ResetsAt.IsZero() {
+			limit.ResetsAt = written
+		}
 	}
 
 	return limit, true
@@ -86,9 +108,9 @@ func (a *answer) usageLimit(now time.Time, local *time.Location) (core.UsageLimi
 func limitName(text string) (string, bool) {
 	switch {
 	case noBalance.MatchString(text):
-		return "credit balance", true
+		return creditBalance, true
 	case noCredits.MatchString(text):
-		return "usage credits", true
+		return usageCredits, true
 	}
 
 	for _, message := range []*regexp.Regexp{hitLimit, reachedLimit, exceededBudget} {
@@ -225,10 +247,10 @@ func parseWeekday(name string) *time.Weekday {
 	return nil
 }
 
-// next returns the next time at which a clock in loc shows w, or the zero time when there is none. One that is up to a
-// minute before now counts, as messages leave out the seconds. A date with a year is returned also when it is past.
+// next returns the next time at which a clock in loc shows w, or the zero time when there is none. One that is up to
+// pastReset before now counts. A date with a year is returned also when it is past.
 func (w *wallTime) next(now time.Time, loc *time.Location) time.Time {
-	from := now.Add(-time.Minute)
+	from := now.Add(-pastReset)
 	today := from.In(loc)
 
 	if w.dated {

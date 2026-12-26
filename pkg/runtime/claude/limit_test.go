@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -189,6 +190,54 @@ func TestUsageLimit_Messages(t *testing.T) {
 	}
 }
 
+// Which of the reset in the events and the one in the message counts.
+func TestUsageLimit_Reset(t *testing.T) {
+	const spend = "You've hit your monthly spend limit · raise it at https://x.example"
+
+	now := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	afternoon := time.Date(2026, 12, 17, 15, 45, 0, 0, time.UTC)
+	event := func(status, typ, field string, at int64) string {
+		return fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":%q,"rateLimitType":%q,%q:%d}}`, status, typ, field, at)
+	}
+	fiveHours := event("rejected", "five_hour", "resetsAt", now.Add(time.Hour).Unix())
+	overage := event("rejected", "overage", "overageResetsAt", now.Add(240*time.Hour).Unix())
+
+	tests := []struct {
+		want   time.Time
+		name   string
+		events string
+		text   string
+	}{
+		{name: "event", events: fiveHours, text: "You've hit your session limit · resets 3:45pm", want: now.Add(time.Hour)},
+		{name: "spend limit", events: overage, text: spend, want: now.Add(240 * time.Hour)},
+		{name: "spend limit and one of the plan", events: overage, text: spend + " · your session limit resets 3:45pm", want: afternoon},
+		{
+			name: "spend limit and a time that cannot be read", events: overage,
+			text: spend + " · your session limit resets soon", want: now.Add(240 * time.Hour),
+		},
+		{
+			name: "refused earlier", events: fiveHours + event("allowed", "five_hour", "resetsAt", now.Add(time.Hour).Unix()),
+			text: "You've hit your weekly limit",
+		},
+		{name: "credits", events: fiveHours, text: "Credit balance is too low"},
+		{
+			name: "milliseconds", events: event("rejected", "five_hour", "resetsAt", now.Add(time.Hour).UnixMilli()),
+			text: "You've hit your session limit · resets 3:45pm", want: afternoon,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a, err := parseAnswer(fmt.Appendf(nil, `%s{"type":"result","is_error":true,"result":%q}`, tt.events, tt.text))
+			require.NoError(t, err)
+
+			limit, ok := a.usageLimit(now, time.UTC)
+			require.True(t, ok)
+			assert.True(t, tt.want.Equal(limit.ResetsAt), limit.ResetsAt)
+		})
+	}
+}
+
 func TestResetTime(t *testing.T) {
 	zone := func(name string) *time.Location {
 		loc, err := time.LoadLocation(name)
@@ -225,8 +274,8 @@ func TestResetTime(t *testing.T) {
 			want: "2026-12-26 18:46:00",
 		},
 		{name: "across the end of the year", now: "2026-12-31 23:00:00", text: "resets 12:30am", want: "2027-01-01 00:30:00"},
-		{name: "this minute", now: "2026-12-17 15:45:30", text: "resets 3:45pm", want: "2026-12-17 15:45:00"},
-		{name: "the minute is over", now: "2026-12-17 15:46:30", text: "resets 3:45pm", want: "2026-12-18 15:45:00"},
+		{name: "just past", now: "2026-12-17 15:50:00", text: "resets 3:45pm", want: "2026-12-17 15:45:00"},
+		{name: "past for longer", now: "2026-12-17 15:50:01", text: "resets 3:45pm", want: "2026-12-18 15:45:00"},
 		{name: "24 hours", now: "2026-12-17 10:00:00", text: "resets 15:45", want: "2026-12-17 15:45:00"},
 
 		{name: "weekday", now: "2026-12-17 10:00:00", text: "resets Mon 12:00am", want: "2026-12-21 00:00:00"},
@@ -234,7 +283,7 @@ func TestResetTime(t *testing.T) {
 		{name: "this weekday later", now: "2026-12-17 10:00:00", text: "resets Thu 3pm", want: "2026-12-17 15:00:00"},
 		{name: "this weekday earlier", now: "2026-12-17 10:00:00", text: "resets Thu 9am", want: "2026-12-24 09:00:00"},
 		{
-			name: "weekday of the zone", local: tokyo, now: "2026-12-20 18:00:00", text: "resets Mon 3am", want: "2026-12-20 18:00:00",
+			name: "weekday of the zone", local: tokyo, now: "2026-12-20 17:00:00", text: "resets Mon 3am", want: "2026-12-20 18:00:00",
 		},
 
 		{

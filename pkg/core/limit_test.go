@@ -48,7 +48,8 @@ func TestTriageLimit_Cap(t *testing.T) {
 		{name: "just above", reset: ended + 6*time.Hour + time.Second},
 		{name: "not known"},
 		{name: "in a moment", reset: ended + time.Second, until: ended + 5*time.Minute},
-		{name: "past", reset: -time.Hour, until: ended + 5*time.Minute},
+		{name: "just past", reset: ended - 5*time.Minute, until: ended + 5*time.Minute},
+		{name: "long past", reset: ended - 5*time.Minute - time.Second},
 	}
 
 	for _, tt := range tests {

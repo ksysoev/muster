@@ -7,7 +7,7 @@ const (
 	// left to the user at once.
 	MaxLimitWait = 6 * time.Hour
 	// minLimitWait is the shortest that a run waits, so that a limit that is still reported after its reset does not start
-	// one session after the other.
+	// one session after the other. A reset that is past for longer is not believed.
 	minLimitWait = 5 * time.Minute
 )
 
@@ -63,10 +63,15 @@ func (l *TriageLimit) over(now time.Time) bool {
 }
 
 // newTriageLimit returns what follows for the triage from limit, at which a session ended at the time at: the run waits
-// for a reset within MaxLimitWait and for no other.
+// for a reset within MaxLimitWait and for no other. One that was over long before the session ended is taken as not known:
+// the limit still holds, and a run that believed it would try again for ever.
 func newTriageLimit(limit *UsageLimit, at time.Time) *TriageLimit {
 	l := &TriageLimit{Since: at, UsageLimit: *limit}
-	if limit.ResetsAt.IsZero() || limit.ResetsAt.Sub(at) > MaxLimitWait {
+	if limit.ResetsAt.Before(at.Add(-minLimitWait)) {
+		l.ResetsAt = time.Time{}
+	}
+
+	if l.ResetsAt.IsZero() || limit.ResetsAt.Sub(at) > MaxLimitWait {
 		return l
 	}
 

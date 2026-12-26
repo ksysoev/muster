@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync/atomic"
@@ -202,4 +203,35 @@ func TestEngine_TriageLimit_LeftToTheUser(t *testing.T) {
 			assert.Equal(t, "You've hit your weekly limit", f.state.Triage.Issues[7].Reason[len("triage: "):])
 		})
 	}
+}
+
+// A resumed run that waits does not know its issues before the first read, which may fail.
+func TestEngine_TriageLimit_ResumedWhileGitHubFails(t *testing.T) {
+	f := newLimitFixture(t, func(read int) bool { return read <= 2 })
+	f.session(noFailure, reviewSeven)
+	f.reviewed()
+
+	for _, e := range []struct {
+		payload any
+		typ     core.EventType
+	}{
+		{typ: core.EventRunStarted, payload: core.RunStarted{Config: testConfig()}},
+		{typ: core.EventTriageStarted, payload: core.TriageStarted{Issues: []int{7}}},
+		{typ: core.EventTriageFinished, payload: core.TriageFinished{
+			Reason: "no luck", Limit: &core.UsageLimit{Name: "session limit", ResetsAt: startTime.Add(3 * time.Hour)},
+		}},
+	} {
+		raw, err := json.Marshal(e.payload)
+		require.NoError(t, err)
+
+		_, err = f.store.Append(t.Context(), e.typ, raw)
+		require.NoError(t, err)
+	}
+
+	f.run(t, time.Nanosecond)
+
+	started := f.at(core.EventTriageStarted)
+	require.Len(t, started, 1)
+	assert.False(t, started[0].Before(startTime.Add(3*time.Hour)), "it goes on waiting")
+	assert.Contains(t, f.types(), core.EventVerdictApplied)
 }

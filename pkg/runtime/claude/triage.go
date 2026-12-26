@@ -143,7 +143,7 @@ func (*Advisor) args(skill, dir string) []string {
 type answer struct {
 	// result is the last message of the session.
 	result sessionResult
-	// limit is the last limit that a request of the session was refused at.
+	// limit is the limit that the last request of the session was refused at, empty when that was not refused.
 	limit rateLimitInfo
 	// streamed is true when there was any JSON.
 	streamed bool
@@ -210,8 +210,11 @@ func (a *answer) add(raw json.RawMessage) error {
 		}
 
 		// The message of the result tells about the limit as well, so an event that cannot be read is no failure.
-		if err := json.Unmarshal(raw, &event); err == nil && event.Info.Status == limitRejected {
-			a.limit = event.Info
+		if err := json.Unmarshal(raw, &event); err == nil {
+			a.limit = rateLimitInfo{}
+			if event.Info.Status == limitRejected {
+				a.limit = event.Info
+			}
 		}
 	}
 

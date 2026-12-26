@@ -596,6 +596,11 @@ func (e *Engine) leaveStarting(ctx context.Context, issue int, err error) error 
 // watching reports whether the run has an active worker with a session or a pull request that waits, has issues judged
 // or waits for new work or for a usage limit to reset.
 func (e *Engine) watching() bool {
+	// Which issues wait for the reset is not known before the first read of a resumed run.
+	if l, limited := core.TriageLimited(&e.state); limited && l.Waits() && !e.state.Backlog.Observed {
+		return true
+	}
+
 	return core.WaitsForWork(&e.state) || len(e.state.Triage.Judging) > 0 || len(e.activeWorkers()) > 0 ||
 		len(core.WaitingPRs(&e.state)) > 0 || len(core.WaitingForLimit(&e.state)) > 0
 }
