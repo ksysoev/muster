@@ -65,6 +65,7 @@ func initCommand(build BuildInfo, every intervals) *cobra.Command {
 	}
 
 	cmd.AddCommand(newVersionCommand(&flags))
+	cmd.AddCommand(newSkillsCommand())
 	cmd.AddCommand(newRunCommand(&flags))
 	cmd.AddCommand(newPlanCommand(&flags))
 	cmd.AddCommand(newStatusCommand(&flags))

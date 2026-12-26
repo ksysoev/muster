@@ -68,11 +68,20 @@ When the pull request is merged, or open with `--no-merge`, muster cleans up: it
 
 Not there yet: sending a pull request that does not pass back to its worker, and progress updates. `muster run --help` describes every option; the settings for what is missing are accepted and have no effect.
 
+```sh
+muster skills list
+muster skills export <name> <dir>
+```
+
+`muster skills list` prints the name and a one-line description of each skill that muster brings. `muster skills export` copies one, with its helper files, to `<dir>/<name>/`, as the start of your own, and prints the path of its `SKILL.md`: `muster skills export implement-issue ./skills` writes the files that `muster run` of the same binary gives its workers to `./skills/implement-issue/`. Missing directories are made. When `<dir>/<name>` exists already, the command fails and changes nothing, and a name that muster does not know is refused with the valid ones. Neither command needs network access, a repository or an agent.
+
+An exported skill has the front matter (`name` and `description`) that Claude Code and Kiro CLI need to offer it as an installed skill: export it to `~/.claude/skills` or `~/.kiro/skills` to have it offered in your own sessions. The skill leaves some rules to the program that starts the session, and `muster run` tells them to its workers: where the notes go, what `log.md` and `result.md` look like and how to ask you something. Nobody tells them to a session that you start yourself, so write them into the copy first. The workers of `muster run` follow the built-in one all the same, unless you [choose the copy](#choosing-another-skill).
+
 ### The skill of the workers
 
-A worker takes its issue from a fresh branch to a green pull request: it reads the issue, plans, implements, reviews its own change, tries it by hand, files what it found outside the scope as issues labelled `follow-up` and `needs-triage`, opens the pull request and waits for CI. How it does that is a skill that muster brings, [pkg/skills/implement](pkg/skills/implement/SKILL.md): plain Markdown that works with every agent.
+A worker takes its issue from a fresh branch to a green pull request: it reads the issue, plans, implements, reviews its own change, tries it by hand, files what it found outside the scope as issues labelled `follow-up` and `needs-triage`, opens the pull request and waits for CI. How it does that is a skill that muster brings, [pkg/skills/implement-issue](pkg/skills/implement-issue/SKILL.md): plain Markdown that works with every agent.
 
-`muster run` writes the skill to `muster/skills/implement-<hash>` in the state directory (`$XDG_STATE_HOME`, or `~/.local/state`) and tells each worker to read the file there. Nothing is copied into the repository or into a skill directory of an agent, and an installed skill for the same job, such as `implement-issue`, is not used unless you [ask for it](#choosing-another-skill). The hash is that of the content, so another version of muster writes another directory and a worker that is running keeps the files it started with. The directories are small and muster does not delete them; remove those that no worker uses when you like. When the files cannot be written, the run fails before anything starts and names the directory.
+`muster run` writes the skill to `muster/skills/implement-issue-<hash>` in the state directory (`$XDG_STATE_HOME`, or `~/.local/state`) and tells each worker to read the file there. Nothing is copied into the repository or into a skill directory of an agent, and an installed skill for the same job, such as `implement-issue`, is not used unless you [ask for it](#choosing-another-skill). The hash is that of the content, so another version of muster writes another directory and a worker that is running keeps the files it started with. The directories are small and muster does not delete them; remove those that no worker uses when you like. When the files cannot be written, the run fails before anything starts and names the directory.
 
 The files are outside the worktree of the worker. Claude Code workers get a permission to read that directory, and nothing else, so they do so without a prompt in every permission mode.
 
@@ -92,7 +101,7 @@ muster run --implement-skill ./prompts/implement.md    # a skill or prompt file
 
 Before anything starts, `muster run` refuses an empty value, a name that the agent does not find, with the places it searched, and a path that is missing, cannot be read or is not a regular file.
 
-The run's event log records the setting, a path as an absolute one, so a resumed run keeps it. One given on resume is used for the next workers, and the run prints one line, such as `implement_skill changes from (built-in) to my-skill.` There is no value for the built-in skill: to go back to it on a resume, give the path of its `SKILL.md`, in the state directory when a run used it before, or else in a clone of muster. A run that moves to another checkout takes the same file there. `muster run` prints the setting with its configuration and `muster status` shows it.
+The run's event log records the setting, a path as an absolute one, so a resumed run keeps it. One given on resume is used for the next workers, and the run prints one line, such as `implement_skill changes from (built-in) to my-skill.` There is no value for the built-in skill: to go back to it on a resume, export it with `muster skills export implement-issue <dir>` and give the path of the copy. A run that moves to another checkout takes the same file there. `muster run` prints the setting with its configuration and `muster status` shows it.
 
 Your skill needs to know nothing about muster. Whatever it says, muster tells every worker its contract, which wins over the skill:
 
@@ -100,7 +109,14 @@ Your skill needs to know nothing about muster. Whatever it says, muster tells ev
 - to write `result.md` there as the very last step, with a first line such as `status: pr-open <pr-url> ci=green`, `status: stopped <reason>` or `status: failed <reason>`, and the follow-up issues on the second;
 - to ask with a final message that starts with `QUESTION:`.
 
-So a file as short as this one works:
+To change only some of what the built-in skill does, export it, edit the copy and choose that:
+
+```sh
+muster skills export implement-issue ./skills
+muster run --implement-skill ./skills/implement-issue/SKILL.md
+```
+
+But a file as short as this one works too:
 
 ```markdown
 Read the issue and its comments, then implement it on a new branch from the default branch of origin.

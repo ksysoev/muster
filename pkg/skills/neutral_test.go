@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"fmt"
 	"io/fs"
 	"regexp"
 	"strings"
@@ -66,13 +67,44 @@ func TestSkills_AgentNeutral(t *testing.T) {
 
 		count++
 
-		assert.Empty(t, dependsOnAgent(string(data)), path)
+		text := string(data)
+		if strings.HasSuffix(path, "/"+skillFile) {
+			text = checkFrontMatter(t, path, text)
+		}
+
+		assert.Empty(t, dependsOnAgent(text), path)
 
 		return nil
 	})
 
 	require.NoError(t, err)
 	assert.NotZero(t, count)
+}
+
+// checkFrontMatter checks that the skill file at path, with the content text, begins with the front matter that every
+// agent needs to offer it as an installed skill, and nothing more. It returns the rest of the file.
+func checkFrontMatter(t *testing.T, path, text string) string {
+	t.Helper()
+
+	text, ok := strings.CutPrefix(text, "---\n")
+	require.True(t, ok, "%s has no front matter", path)
+
+	frontMatter, body, ok := strings.Cut(text, "\n---\n")
+	require.True(t, ok, "the front matter of %s has no end", path)
+
+	// Agents want the name of the directory, and limit the length of both.
+	name := strings.TrimSuffix(path, "/"+skillFile)
+	assert.Regexp(t, `^[a-z0-9]+(-[a-z0-9]+)*$`, name)
+	assert.LessOrEqual(t, len(name), 64)
+
+	desc := description("---\n" + frontMatter + "\n---\n")
+	assert.NotEmpty(t, desc, path)
+	assert.LessOrEqual(t, len(desc), 1024, path)
+	assert.Empty(t, dependsOnAgent(desc), path)
+
+	assert.YAMLEq(t, fmt.Sprintf("name: %q\ndescription: %q\n", name, desc), frontMatter, path)
+
+	return body
 }
 
 func TestDependsOnAgent(t *testing.T) {
@@ -118,17 +150,17 @@ var link = regexp.MustCompile(`\]\(([^)#]+)[^)]*\)`)
 
 // A skill links only to files that are written next to it.
 func TestSkills_Links(t *testing.T) {
-	entries, err := files.ReadDir(implementDir)
+	entries, err := files.ReadDir(implementSkill)
 	require.NoError(t, err)
 
 	linked := map[string]bool{}
 
 	for _, entry := range entries {
-		data, err := files.ReadFile(implementDir + "/" + entry.Name())
+		data, err := files.ReadFile(implementSkill + "/" + entry.Name())
 		require.NoError(t, err)
 
 		for _, m := range link.FindAllStringSubmatch(string(data), -1) {
-			_, err := files.ReadFile(implementDir + "/" + m[1])
+			_, err := files.ReadFile(implementSkill + "/" + m[1])
 			require.NoError(t, err, "%s links to %s", entry.Name(), m[1])
 
 			linked[m[1]] = true

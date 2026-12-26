@@ -1,3 +1,8 @@
+---
+name: implement-issue
+description: Take a GitHub issue from a fresh branch to an open pull request with green checks - plan, implement, review, try it by hand, file follow-ups and fix CI. Use it when the user gives the URL of a GitHub issue to implement.
+---
+
 # Implement a GitHub issue end to end
 
 You were given the URL of a GitHub issue, and maybe a number of review rounds. You own

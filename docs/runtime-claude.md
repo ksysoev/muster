@@ -98,7 +98,7 @@ What the runtime uses for the text of an attention item: the last assistant text
 
 ### The skill
 
-The prompt tells a worker to read and follow `<state dir>/muster/skills/implement-<hash>/SKILL.md`, which muster brings, and the contract that every worker gets (`workfiles.Contract`) is in the appended system prompt, followed by what only Claude Code needs. Seen with Claude Code **2.1.357** and the `haiku` model, for a file outside the worktree and the checkout:
+The prompt tells a worker to read and follow `<state dir>/muster/skills/implement-issue-<hash>/SKILL.md`, which muster brings, and the contract that every worker gets (`workfiles.Contract`) is in the appended system prompt, followed by what only Claude Code needs. Seen with Claude Code **2.1.357** and the `haiku` model, for a file outside the worktree and the checkout:
 
 | Started with | `auto` | `manual` | `acceptEdits` | `dontAsk` |
 |---|---|---|---|---|

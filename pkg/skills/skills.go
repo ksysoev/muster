@@ -12,16 +12,126 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
-// implementDir is the directory of the implementation skill in files.
-const implementDir = "implement"
+// implementSkill is the name of the implementation skill.
+const implementSkill = "implement-issue"
 
 // skillFile is the file of a skill that an agent is told to read. It names the others, which are next to it.
 const skillFile = "SKILL.md"
 
-//go:embed implement/*.md
+// files holds each skill in a directory with the name of the skill.
+//
+//go:embed */*.md
 var files embed.FS
+
+// Skill describes a skill that muster brings.
+type Skill struct {
+	// Name is what the skill is called, also in its front matter.
+	Name string
+	// Description says on one line what the skill does and when to use it.
+	Description string
+}
+
+// List returns the skills that muster brings, in the order of their names.
+func List() ([]Skill, error) {
+	entries, err := files.ReadDir(".")
+	if err != nil {
+		return nil, fmt.Errorf("failed to list the built-in skills: %w", err)
+	}
+
+	list := make([]Skill, 0, len(entries))
+
+	for _, entry := range entries {
+		data, err := files.ReadFile(entry.Name() + "/" + skillFile)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read the built-in skill %s: %w", entry.Name(), err)
+		}
+
+		list = append(list, Skill{Name: entry.Name(), Description: description(string(data))})
+	}
+
+	return list, nil
+}
+
+// description returns the description in the front matter of a skill file, which is on one line. It is empty when there
+// is none.
+func description(text string) string {
+	text, ok := strings.CutPrefix(text, "---\n")
+	if !ok {
+		return ""
+	}
+
+	frontMatter, _, _ := strings.Cut(text, "\n---\n")
+
+	for line := range strings.Lines(frontMatter) {
+		if value, ok := strings.CutPrefix(line, "description:"); ok {
+			return strings.TrimSpace(value)
+		}
+	}
+
+	return ""
+}
+
+// Export writes the skill called name to a new directory of that name in dir, and returns the path of its SKILL.md
+// there. The files are those that InstallImplement writes for a worker. dir is made when it is missing.
+//
+// It returns an error, and writes nothing, when muster brings no skill of that name or when dir already has something
+// of that name, whatever it is.
+func Export(name, dir string) (string, error) {
+	if err := checkName(name); err != nil {
+		return "", err
+	}
+
+	skill, err := fs.Sub(files, name)
+	if err != nil {
+		return "", fmt.Errorf("failed to read the built-in skill: %w", err)
+	}
+
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return "", fmt.Errorf("failed to make the directory: %w", err)
+	}
+
+	target := filepath.Join(dir, name)
+
+	// Mkdir fails on anything that is there, a link that leads nowhere too.
+	err = os.Mkdir(target, 0o750)
+	if errors.Is(err, fs.ErrExist) {
+		return "", fmt.Errorf("%s already exists and was not changed: remove it or choose another directory", target)
+	}
+
+	if err != nil {
+		return "", fmt.Errorf("failed to make the directory: %w", err)
+	}
+
+	if err := writeFiles(skill, target); err != nil {
+		// A part of a skill is of no use, and would be in the way of the next try.
+		return "", errors.Join(fmt.Errorf("failed to write the skill to %s: %w", target, err), os.RemoveAll(target))
+	}
+
+	return filepath.Join(target, skillFile), nil
+}
+
+// checkName returns an error that lists the valid names when muster brings no skill called name.
+func checkName(name string) error {
+	list, err := List()
+	if err != nil {
+		return err
+	}
+
+	names := make([]string, 0, len(list))
+
+	for _, skill := range list {
+		if skill.Name == name {
+			return nil
+		}
+
+		names = append(names, skill.Name)
+	}
+
+	return fmt.Errorf("unknown skill %q: must be one of %s", name, strings.Join(names, ", "))
+}
 
 // InstallImplement writes the implementation skill below stateHome, the base directory of muster's state, and returns
 // the absolute path of its SKILL.md, without symbolic links. The other files of the skill are next to it.
@@ -30,7 +140,7 @@ var files embed.FS
 // never changes the files that a running worker reads. Files that are there already are left as they are, unless their
 // content is another one: then they are replaced in one step. An error names the directory.
 func InstallImplement(stateHome string) (string, error) {
-	skill, err := fs.Sub(files, implementDir)
+	skill, err := fs.Sub(files, implementSkill)
 	if err != nil {
 		return "", fmt.Errorf("failed to read the built-in skill: %w", err)
 	}
@@ -40,7 +150,7 @@ func InstallImplement(stateHome string) (string, error) {
 		return "", err
 	}
 
-	dir := filepath.Join(stateHome, "muster", "skills", implementDir+"-"+hash)
+	dir := filepath.Join(stateHome, "muster", "skills", implementSkill+"-"+hash)
 
 	path, err := install(skill, dir)
 	if err != nil {
@@ -72,10 +182,7 @@ func install(skill fs.FS, dir string) (string, error) {
 		return "", fmt.Errorf("failed to make the directory: %w", err)
 	}
 
-	err := eachFile(skill, func(name string, data []byte) error {
-		return ensureFile(filepath.Join(dir, name), data)
-	})
-	if err != nil {
+	if err := writeFiles(skill, dir); err != nil {
 		return "", err
 	}
 
@@ -86,6 +193,13 @@ func install(skill fs.FS, dir string) (string, error) {
 	}
 
 	return filepath.Join(resolved, skillFile), nil
+}
+
+// writeFiles writes the files of skill to the directory dir, which exists.
+func writeFiles(skill fs.FS, dir string) error {
+	return eachFile(skill, func(name string, data []byte) error {
+		return ensureFile(filepath.Join(dir, name), data)
+	})
 }
 
 // eachFile calls do with the name and content of every file in skill, in the order of their names.

@@ -892,7 +892,7 @@ func TestRun_StartupChecks(t *testing.T) {
 				t.Helper()
 				w.write(t, "in the way", w.home, "muster", "skills")
 			},
-			wantErr: []string{"nothing was started: failed to write the built-in skill to ", filepath.Join("muster", "skills", "implement-")},
+			wantErr: []string{"nothing was started: failed to write the built-in skill to ", filepath.Join("muster", "skills", "implement-issue-")},
 		},
 		{
 			name: "worktree hook",
