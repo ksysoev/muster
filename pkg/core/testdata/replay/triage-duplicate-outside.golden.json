@@ -33,8 +33,7 @@
           "payload": {
             "duplicate": {
               "marker": "\u003c!-- muster-triage: 1797501840-8 duplicate 34 --\u003e",
-              "original": 12,
-              "milestone": 1
+              "original": 12
             },
             "repo": "o/r",
             "verdict": "duplicate",
@@ -51,8 +50,7 @@
             "duplicate": {
               "comment": "**Triage: #35 is a duplicate of this issue.** What it adds, to be checked and not a requirement: It also fails on Linux.\n\n\u003c!-- muster-triage: 1797501840-8 duplicate 35 --\u003e",
               "marker": "\u003c!-- muster-triage: 1797501840-8 duplicate 35 --\u003e",
-              "original": 20,
-              "milestone": 1
+              "original": 20
             },
             "repo": "o/r",
             "verdict": "duplicate",
@@ -68,8 +66,7 @@
           "payload": {
             "duplicate": {
               "marker": "\u003c!-- muster-triage: 1797501840-8 duplicate 36 --\u003e",
-              "original": 21,
-              "milestone": 1
+              "original": 21
             },
             "repo": "o/r",
             "verdict": "duplicate",

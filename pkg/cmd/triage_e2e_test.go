@@ -421,6 +421,7 @@ func TestRun_TriageAsksAboutADuplicateOfOneOutsideTheMilestone(t *testing.T) {
 			w.write(t, "", w.github, "closed-8")
 			w.write(t, "", w.github, "outside-7")
 			w.write(t, tt.fields, w.github, "fields-7")
+			w.write(t, `,"milestone":{"number":1,"title":"A"}`, w.github, "fields-31")
 			w.write(t, "follow-up\nneeds-triage\n", w.github, "labels-31")
 			w.write(t, duplicateAnswer, w.bin, "triage-answer")
 
@@ -447,6 +448,7 @@ func TestRun_TriageClosesADuplicateInARenamedMilestone(t *testing.T) {
 	w.write(t, `[{"number":1,"title":"A","dueOn":null}]`, w.github, "milestones")
 	w.write(t, "", w.github, "closed-8")
 	w.write(t, `,"labels":{"nodes":[{"name":"needs-review"}]},"milestone":{"number":1,"title":"A"}`, w.github, "fields-7")
+	w.write(t, `,"milestone":{"number":1,"title":"A"}`, w.github, "fields-31")
 	w.write(t, "", w.github, "refuse-close")
 	w.write(t, "follow-up\nneeds-triage\n", w.github, "labels-31")
 	w.write(t, duplicateAnswer, w.bin, "triage-answer")
@@ -458,6 +460,7 @@ func TestRun_TriageClosesADuplicateInARenamedMilestone(t *testing.T) {
 
 	w.write(t, `[{"number":1,"title":"B","dueOn":null}]`, w.github, "milestones")
 	w.write(t, `,"labels":{"nodes":[{"name":"needs-review"}]},"milestone":{"number":1,"title":"B"}`, w.github, "fields-7")
+	w.write(t, `,"milestone":{"number":1,"title":"B"}`, w.github, "fields-31")
 	require.NoError(t, os.Remove(filepath.Join(w.github, "refuse-close")))
 
 	var second output

@@ -403,18 +403,6 @@ func TestTriage_DetailOfAnOriginalInProgressIsAsked(t *testing.T) {
 	}
 }
 
-// The milestone of the run is told by its number, which a rename keeps, as the last read of the backlog has it.
-func TestTriage_DuplicateNamesTheMilestoneOfTheRun(t *testing.T) {
-	s := duplicateRun(t)
-	assert.Zero(t, payload[ApplyVerdict](t, &s.state, "apply_verdict/2").Duplicate.Milestone, "the run has no milestone")
-
-	s.do(5*time.Minute, EventTaskObserved, untriagedIssue(2))
-	s.do(5*time.Minute, EventBacklogObserved, BacklogObserved{
-		Repo: "o/r", Viewer: "me", Milestone: "v1", MilestoneNumber: 4, OpenIssues: []int{2, 9}, Tasks: []int{2},
-	})
-	assert.Equal(t, 4, payload[ApplyVerdict](t, &s.state, "apply_verdict/2").Duplicate.Milestone)
-}
-
 func TestTriage_OriginalOutsideTheMilestone(t *testing.T) {
 	tests := []struct {
 		name      string

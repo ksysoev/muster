@@ -118,7 +118,8 @@ esac
 // Issue 31 is there, a follow-up of issue 7 that waits for it, while the file labels-31 is, which has one label per line
 // and which adding and removing a label changes. Its author is me, or what the file author-31 says as JSON. The file
 // body-31 replaces its body, for one that names its source and does not wait for it.
-// Comments on it are added to comments-31, those on issue 7 to comments-7. The file fields-7 has more JSON fields of issue 7.
+// Comments on it are added to comments-31, those on issue 7 to comments-7. The files fields-7
+// and fields-31 have more JSON fields of these issues.
 // While the file outside-7 is there, issue 7 is not among the issues of a milestone.
 // Closing it as a duplicate is written to closes and makes closed-31, unless the file refuse-close is there.
 //
@@ -166,7 +167,8 @@ case "$1 $2" in
     exit ;;
   *"issue(number: 31)"*)
     echo '{"data":{"repository":{"nameWithOwner":"o/repo","page":{"id":"I_31","number":31,"title":"Follow-up","body":"It leaks.",
-      "state":"'"$(state 31)"'","labels":{"nodes":['"$(labels_31)"']},"comments":{"nodes":['"$(said 31)"']}}}}}'
+      "state":"'"$(state 31)"'","labels":{"nodes":['"$(labels_31)"']},
+      "comments":{"nodes":['"$(said 31)"']}'"$(cat fields-31 2>/dev/null)"'}}}}'
     exit ;;
   *"issue(number: 7)"*)
     echo '{"data":{"repository":{"nameWithOwner":"o/repo","page":{"id":"I_7","number":7,"title":"Seven",

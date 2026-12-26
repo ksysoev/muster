@@ -364,6 +364,7 @@ func TestTracker_ReadBacklog_Milestone(t *testing.T) {
 			assert.Equal(t, tt.want, got.Backlog.Milestone)
 
 			n, _ := strconv.Atoi(tt.wantVar)
+			assert.Equal(t, n, got.Backlog.MilestoneNumber)
 			assert.Equal(t, []int{n}, got.Backlog.Tasks)
 			assert.Equal(t, []int{1, 2, 3}, got.Backlog.OpenIssues)
 		})

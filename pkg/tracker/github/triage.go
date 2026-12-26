@@ -29,6 +29,7 @@ const issueFactsQuery = `query($owner: String!, $name: String!) {
       number title body state createdAt closedAt
       author { login }
       milestone { number title description }
+      assignees(first: 10) { nodes { login } }
       labels(first: 100) { nodes { name } }
       comments(last: 100) { nodes { body createdAt viewerDidAuthor author { login } } }
       closedByPullRequestsReferences(first: 10, includeClosedPrs: true) { nodes { title body state url } }
@@ -106,6 +107,9 @@ type factsNode struct {
 			URL   string `json:"url"`
 		} `json:"nodes"`
 	} `json:"openPRs"`
+	Assignees struct {
+		Nodes []login `json:"nodes"`
+	} `json:"assignees"`
 	Labels struct {
 		Nodes []struct {
 			Name string `json:"name"`
@@ -284,10 +288,9 @@ func (r *repoQuery) issue(ctx context.Context, number int) (*factsNode, bool, er
 	}
 }
 
-// ReadIssue returns whether the issue numbered issue of repo is open, its labels, whether the user gh is logged in as
-// wrote one of its last 100 comments with marker in it, whether it was reopened after that, which open pull request
-// closes it, and its milestone. It returns the zero value for an issue that is not there or was transferred to another
-// repository.
+// ReadIssue returns whether the issue numbered issue of repo is open, its labels, assignees and milestone, whether the user
+// gh is logged in as wrote one of its last 100 comments with marker in it, whether it was reopened after that, and which
+// open pull request closes it. It returns the zero value for an issue that is not there or was transferred to another repository.
 func (t *Tracker) ReadIssue(ctx context.Context, repo string, issue int, marker string) (core.IssueState, error) {
 	r, err := t.query(repo)
 	if err != nil {
@@ -308,6 +311,10 @@ func (t *Tracker) ReadIssue(ctx context.Context, repo string, issue int, marker 
 
 	if node.Milestone != nil {
 		state.Milestone, state.MilestoneNumber = node.Milestone.Title, node.Milestone.Number
+	}
+
+	for i := range node.Assignees.Nodes {
+		state.Assignees = append(state.Assignees, node.Assignees.Nodes[i].Login)
 	}
 
 	for _, pr := range node.OpenPRs.Nodes {

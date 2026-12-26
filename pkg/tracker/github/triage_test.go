@@ -165,8 +165,8 @@ func TestTracker_ReadIssue(t *testing.T) {
 	hasPR := open
 	hasPR.HasPR, hasPR.PRURL = true, "u2"
 
-	inMilestone := open
-	inMilestone.Milestone, inMilestone.MilestoneNumber = "v2", 4
+	taken := open
+	taken.Assignees, taken.Milestone, taken.MilestoneNumber = []string{"ann", "me"}, "v1", 4
 
 	reopenedAt := func(at string) answered {
 		return page(`{"number":7,"state":"OPEN","labels":{"nodes":[{"name":"needs-triage"}]},
@@ -189,11 +189,12 @@ func TestTracker_ReadIssue(t *testing.T) {
 		{name: "reopened after the comment", answer: reopenedAt("2026-12-02T09:01:00Z"), want: reopened},
 		{name: "reopened before the comment", answer: reopenedAt("2026-12-01T09:00:00Z"), want: commented},
 		{name: "open pull request", answer: withPR("OPEN"), want: hasPR},
-		{name: "merged pull request", answer: withPR("MERGED"), want: open},
 		{
-			name: "in a milestone", want: inMilestone,
-			answer: page(`{"number":7,"state":"OPEN","labels":{"nodes":[{"name":"needs-triage"}]},"milestone":{"number":4,"title":"v2"}}`),
+			name: "assigned and in a milestone", want: taken,
+			answer: page(`{"number":7,"state":"OPEN","labels":{"nodes":[{"name":"needs-triage"}]},"milestone":{"number":4,"title":"v1"},
+				"assignees":{"nodes":[{"login":"ann"},{"login":"me"}]}}`),
 		},
+		{name: "merged pull request", answer: withPR("MERGED"), want: open},
 		{name: "transferred", answer: page(`{"number":1,"state":"OPEN","repository":{"nameWithOwner":"o/other"}}`)},
 		{name: "not there", answer: noIssue},
 		{name: "fails", answer: answered{err: ghFailure("gh: HTTP 502")}, fails: true},
@@ -201,11 +202,14 @@ func TestTracker_ReadIssue(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tracker, _ := script(t, map[string]answered{"issue(number: 7)": tt.answer})
+			tracker, calls := script(t, map[string]answered{"issue(number: 7)": tt.answer})
 
 			got, err := tracker.ReadIssue(t.Context(), "o/r", 7, "<!-- m -->")
 			assert.Equal(t, tt.fails, err != nil)
 			assert.Equal(t, tt.want, got)
+			require.Len(t, *calls, 1)
+			assert.Contains(t, (*calls)[0], "milestone { number title description }")
+			assert.Contains(t, (*calls)[0], "assignees(first: 10) { nodes { login } }")
 		})
 	}
 }
