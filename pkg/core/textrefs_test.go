@@ -199,6 +199,7 @@ func TestNamedSource(t *testing.T) {
 		{name: "URL of another repository", body: "Follow-up of https://github.com/a/b/issues/12, see #4"},
 		{name: "itself, then another", body: "Follow-up of #9, follow-up of #3", want: 3},
 		{name: "comment after other markers", body: "Found in #12 as well.\n\nFollow-up from #5\n\n<!-- follow-up-of: #5 -->", want: 5},
+		{name: "comment that quotes another", body: "Write `<!-- follow-up-of: #12 -->`.\n\n<!-- follow-up-of: #5 -->", want: 5},
 		{name: "only a reference", body: "Seen while doing #3"},
 		{name: "empty"},
 	}

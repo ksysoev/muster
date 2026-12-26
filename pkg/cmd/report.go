@@ -627,7 +627,8 @@ func (r *reporter) cleanup(e *core.Event, s *core.State) error {
 		case core.PullRequestNone:
 			r.line("#%d: %s, worker %s left in place", p.Issue, p.Reason, id)
 		case core.PullRequestMerged, core.PullRequestClosed:
-			if w.Cleanup != core.CleanupSkipped {
+			// A worker without a cleanup is one that ended before it fixed its pull request.
+			if w.Cleanup != core.CleanupSkipped && w.Cleanup != "" {
 				r.line("#%d: pull request is %s", p.Issue, p.State)
 
 				return nil

@@ -94,3 +94,23 @@ func TestFinalReport_GaveUpThenMerged(t *testing.T) {
 	assert.NotContains(t, out.String(), "Given up on:")
 	assert.Contains(t, out.String(), "  #1 .claude/worktrees/issue-1: muster gave up on its pull request before it was merged, ")
 }
+
+// A worker that ended before it fixed its pull request, in a run that does not merge, stays when the user merges that, and
+// the user is told where.
+func TestReport_UnfixedThenMerged(t *testing.T) {
+	var out bytes.Buffer
+
+	s := core.State{Workers: map[int]core.Worker{1: {
+		Issue: 1, ID: "aaaa", Worktree: "issue-1", Phase: core.PhaseEnded, PullRequest: core.PullRequestMerged,
+		Fix: core.Fix{URL: "https://github.com/o/r/pull/41"},
+	}}}
+
+	(&finalReport{s: &s, hints: claude.Hints{}, jobNotes: claudeNotes("/c")}).print(&out)
+	assert.Contains(t, out.String(), "  #1 .claude/worktrees/issue-1: the worker ended before its pull request was merged, ")
+
+	out.Reset()
+
+	r := &reporter{w: &out, hints: claude.Hints{}}
+	r.event(core.Event{Type: core.EventPullRequestObserved, Payload: []byte(`{"issue":1,"state":"merged"}`)}, &s)
+	assert.Equal(t, "#1: pull request is merged, worker aaaa left in place\n", out.String())
+}

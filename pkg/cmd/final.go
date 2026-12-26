@@ -312,9 +312,10 @@ func (r *finalReport) worktrees() []string {
 			continue
 		}
 
-		// Its cleanup was cut short, and the next run goes on with it. A worker that muster gave up on is never cleaned up.
+		// Its cleanup was cut short, and the next run goes on with it. A worker that muster gave up on, or that left its
+		// pull request unfixed in a run that does not merge, is never cleaned up.
 		merged := w.PullRequest == core.PullRequestMerged || w.Merge.State == core.MergeDone
-		if merged && w.NotesFailed == "" && w.Fix.GaveUp == "" {
+		if merged && w.NotesFailed == "" && w.Fix.GaveUp == "" && w.Cleanup != "" {
 			continue
 		}
 
@@ -337,6 +338,8 @@ func worktreeReason(w *core.Worker) string {
 		return "muster gave up on its pull request before it was merged, remove it when you no longer need it"
 	case w.Fix.GaveUp != "":
 		return "muster gave up on its pull request, it is yours now"
+	case w.PullRequest == core.PullRequestMerged:
+		return "the worker ended before its pull request was merged, remove it when you no longer need it"
 	case w.Phase == core.PhaseFinished && w.Result.Status != core.ResultPROpen, w.Phase == core.PhaseEnded:
 		return "the worker did not report a pull request, look at it before you remove it"
 	case w.Cleanup == core.CleanupSkipped || w.Cleanup == core.CleanupFailed:
