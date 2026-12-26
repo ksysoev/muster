@@ -54,45 +54,47 @@ type followedLink struct {
 	after int
 }
 
+// committedPath is where a file is in a committed tree. The paths have "/" and no links in them.
+type committedPath struct {
+	// file is the path of the file itself.
+	file string
+	// dir is the directory that it was looked up in. It is not that of file when the last element was a link.
+	dir string
+}
+
 // treeWalk is the way to a file in a committed tree.
 type treeWalk struct {
 	// dir is the directory that was reached, without links. It is empty for the root.
 	dir string
+	// fileDir is the directory of the last element of the path, once that was reached.
+	fileDir string
 	// rest are the elements of the path that are still to go.
 	rest []string
 	// links are the links that were followed.
 	links []followedLink
 }
 
-// committedFile returns the path without links of file, a path with "/" in the tree of ref. Links are followed as in a
-// worktree of ref. It returns a *linkError when a link leads out of the repository or to nothing, and errNotCommitted when
-// there is no such file otherwise.
+// committedFile returns where file, a path with "/", is in the tree of ref. Links are followed as in a worktree of ref. It
+// returns a *linkError when a link leads out of the repository or to nothing, and errNotCommitted when there is no such
+// file otherwise.
 //
 // It goes one element at a time: "git cat-file --follow-symlinks" does not tell which link is broken.
-func committedFile(ctx context.Context, git gitCall, ref, file string) (string, error) {
+func committedFile(ctx context.Context, git gitCall, ref, file string) (committedPath, error) {
 	w := treeWalk{rest: strings.Split(file, "/")}
 
-	for len(w.rest) > 0 {
-		name := w.rest[0]
-		w.rest = w.rest[1:]
-
-		if name == "" || name == "." {
-			continue
+	for {
+		name, err := w.take()
+		if err != nil {
+			return committedPath{}, err
 		}
 
-		if name == ".." {
-			if w.dir == "" {
-				return "", w.outside()
-			}
-
-			w.dir = parentDir(w.dir)
-
-			continue
+		if name == "" {
+			return committedPath{}, w.missing()
 		}
 
 		entry, err := findEntry(ctx, git, ref+":"+w.dir, name)
 		if err != nil {
-			return "", err
+			return committedPath{}, err
 		}
 
 		next := path.Join(w.dir, name)
@@ -101,22 +103,48 @@ func committedFile(ctx context.Context, git gitCall, ref, file string) (string, 
 		case entry.mode == linkMode:
 			target, err := git(ctx, "cat-file", blobType, entry.id)
 			if err != nil {
-				return "", err
+				return committedPath{}, err
 			}
 
 			if err := w.follow(next, target); err != nil {
-				return "", err
+				return committedPath{}, err
 			}
 		case entry.kind == treeType:
 			w.dir = next
 		case entry.kind == blobType && len(w.rest) == 0:
-			return next, nil
+			return committedPath{file: next, dir: w.fileDir}, nil
 		default:
-			return "", w.missing()
+			return committedPath{}, w.missing()
+		}
+	}
+}
+
+// take takes the next name from the rest of the path and returns it, empty when there is none. It goes up for each ".."
+// before the name, and returns an error when that leads out of the repository.
+func (w *treeWalk) take() (string, error) {
+	for len(w.rest) > 0 {
+		name := w.rest[0]
+		w.rest = w.rest[1:]
+
+		switch name {
+		case "", ".":
+		case "..":
+			if w.dir == "" {
+				return "", w.outside()
+			}
+
+			w.dir = parentDir(w.dir)
+		default:
+			// A link as the last element adds others after it, which may be in another directory.
+			if _, linked := w.current(); len(w.rest) == 0 && !linked {
+				w.fileDir = w.dir
+			}
+
+			return name, nil
 		}
 	}
 
-	return "", w.missing()
+	return "", nil
 }
 
 // parentDir returns the directory that has dir, empty for the root.

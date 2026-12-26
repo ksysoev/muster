@@ -189,6 +189,10 @@ func TestAdvisor_Triage_ChosenSkill(t *testing.T) {
 	writeFile(t, "The team's.", repo.dir, ".kiro", "skills", "team", workfiles.SkillFile)
 	writeFile(t, "Linked.", repo.dir, "shared", "linked", workfiles.SkillFile)
 	linkFile(t, repo.dir, ".kiro/skills/linked", "../../shared/linked")
+	writeFile(t, "A prompt.", repo.dir, "prompts", "triage.md")
+	writeFile(t, "Its guide.", repo.dir, "shared", "prompt", "guide.md")
+	linkFile(t, repo.dir, "shared/prompt/SKILL.md", "../../prompts/triage.md")
+	linkFile(t, repo.dir, ".kiro/skills/prompt", "../../shared/prompt")
 	linkFile(t, repo.dir, ".kiro/skills/broken", "../../shared/gone")
 	gitIn(t, repo.dir, "add", ".")
 	gitIn(t, repo.dir, "commit", "-q", "-m", "skill")
@@ -206,6 +210,7 @@ func TestAdvisor_Triage_ChosenSkill(t *testing.T) {
 		{name: "installed for the user", skill: workfiles.Skill{Name: "mine"}, file: "skill/SKILL.md", want: "The user's."},
 		{name: "in the repository", skill: workfiles.Skill{Name: "team"}, file: "repo/.kiro/skills/team/SKILL.md", want: "The team's."},
 		{name: "linked in the repository", skill: workfiles.Skill{Name: "linked"}, file: "repo/shared/linked/SKILL.md", want: "Linked."},
+		{name: "linked file", skill: workfiles.Skill{Name: "prompt"}, file: "repo/shared/prompt/SKILL.md", want: "A prompt."},
 		{name: "file", skill: workfiles.Skill{File: filepath.Join(files, "prompt.md")}, file: "skill/prompt.md", want: "Alone."},
 	}
 
@@ -222,8 +227,8 @@ func TestAdvisor_Triage_ChosenSkill(t *testing.T) {
 					assert.Equal(t, tt.want, readOr(file))
 					assert.NoFileExists(t, filepath.Join(session, "skill", "private.md"))
 
-					if tt.skill.Name == "mine" {
-						assert.FileExists(t, filepath.Join(session, "skill", "guide.md"))
+					if tt.skill.Name == "mine" || tt.skill.Name == "prompt" {
+						assert.FileExists(t, filepath.Join(filepath.Dir(file), "guide.md"))
 					}
 
 					return Output{Stdout: []byte(verdictStream)}, nil

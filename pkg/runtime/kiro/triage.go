@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -181,7 +182,7 @@ func writeTriageAgent(home string) error {
 // and knows no installed skills. A file, and an installed skill of the user, is copied there. It returns an error wrapping
 // ErrNoSkill when an installed skill is not the user's, see committedSkill.
 func (a *Advisor) skillFor(session string) (string, error) {
-	path := a.skill.File
+	file := a.skill.File
 
 	if a.skill.Name != "" {
 		roots, err := userSkillRoots()
@@ -189,17 +190,17 @@ func (a *Advisor) skillFor(session string) (string, error) {
 			return "", err
 		}
 
-		if path = findSkill(roots, a.skill.Name); path == "" {
+		if file = findSkill(roots, a.skill.Name); file == "" {
 			return "", fmt.Errorf("%w: %s is not the user's", ErrNoSkill, a.skill.Name)
 		}
 	}
 
-	return workfiles.CopySkill(path, a.dir, filepath.Join(session, "skill"))
+	return workfiles.CopySkill(file, a.dir, filepath.Join(session, "skill"))
 }
 
 // committedSkill returns the path of the file of the installed skill in repo, which has the files of commit, that of the
-// default branch of origin. They are there without links, so the path is that of the file that the links lead to. It
-// returns an error wrapping ErrNoSkill when the skill is not there.
+// default branch of origin. They are there without links, so the path is that of what the links lead to, see
+// exportedSkill. It returns an error wrapping ErrNoSkill when the skill is not there.
 func (a *Advisor) committedSkill(ctx context.Context, repo, commit string) (string, error) {
 	call := func(ctx context.Context, args ...string) (string, error) {
 		out, err := git(ctx, a.dir, nil, args...)
@@ -210,7 +211,7 @@ func (a *Advisor) committedSkill(ctx context.Context, repo, commit string) (stri
 	errs := []error{fmt.Errorf("%w: %s is neither the user's nor on the default branch of origin", ErrNoSkill, a.skill.Name)}
 
 	for _, root := range repoSkillRoots() {
-		file, err := committedFile(ctx, call, commit, root+"/"+a.skill.Name+"/"+workfiles.SkillFile)
+		found, err := committedFile(ctx, call, commit, root+"/"+a.skill.Name+"/"+workfiles.SkillFile)
 		if err != nil {
 			if !errors.Is(err, errNotCommitted) {
 				errs = append(errs, err)
@@ -219,17 +220,50 @@ func (a *Advisor) committedSkill(ctx context.Context, repo, commit string) (stri
 			continue
 		}
 
-		path := filepath.Join(repo, filepath.FromSlash(file))
-		if _, err := os.Stat(path); err != nil {
-			errs = append(errs, fmt.Errorf("the skill was not exported: %w", err))
+		file, err := exportedSkill(repo, found)
+		if err != nil {
+			errs = append(errs, err)
 
 			continue
 		}
 
-		return path, nil
+		return file, nil
 	}
 
 	return "", errors.Join(errs...)
+}
+
+// exportedSkill returns the path of the skill file that is at found in repo. One that is a link to another directory is
+// written where the link is, as the skill may have more files there. The links themselves are not in repo.
+func exportedSkill(repo string, found committedPath) (string, error) {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return "", fmt.Errorf("failed to open the export of the repository: %w", err)
+	}
+
+	defer func() { _ = root.Close() }()
+
+	file, dir := filepath.FromSlash(found.file), filepath.FromSlash(found.dir)
+
+	data, err := root.ReadFile(file)
+	if err != nil {
+		return "", fmt.Errorf("the skill was not exported: %w", err)
+	}
+
+	if path.Dir(found.file) == found.dir {
+		return filepath.Join(repo, file), nil
+	}
+
+	if err := root.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("failed to make the directory of the skill: %w", err)
+	}
+
+	file = filepath.Join(dir, workfiles.SkillFile)
+	if err := root.WriteFile(file, data, 0o600); err != nil {
+		return "", fmt.Errorf("failed to write the skill: %w", err)
+	}
+
+	return filepath.Join(repo, file), nil
 }
 
 // CheckSkill returns an error when no session could be given the skill, although it is there: when it is too large, or when
