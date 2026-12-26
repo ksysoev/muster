@@ -283,6 +283,16 @@ type PullRef struct {
 	Open bool `json:"open"`
 }
 
+// ClosedDuplicate is an issue that was closed as a duplicate of another one.
+type ClosedDuplicate struct {
+	// Repo is the duplicate's repository as "owner/repo".
+	Repo string `json:"repo"`
+	// Original is the issue that it duplicates, which may be closed as a duplicate itself.
+	Original IssueRef `json:"original"`
+	// Number is the duplicate's issue number.
+	Number int `json:"number"`
+}
+
 // BacklogObserved is the payload of EventBacklogObserved. It closes one read of the backlog: every issue in Tasks
 // was recorded by a task_observed event of the same read or is in Unchanged, and an issue observed before but missing from Tasks is
 // no longer open or no longer in scope.
@@ -300,6 +310,9 @@ type BacklogObserved struct {
 	Tasks []int `json:"tasks"`
 	// Unchanged are those of Tasks whose facts are the same as in the read before, so they are not recorded again.
 	Unchanged []int `json:"unchanged,omitempty"`
+	// Duplicates are the blockers of the issues in scope, native ones and those named in a body, that were closed as a
+	// duplicate of an issue the tracker knows, and those of the originals that were closed as one, too.
+	Duplicates []ClosedDuplicate `json:"duplicates,omitempty"`
 }
 
 // BacklogRead is one complete read of a backlog by a Tracker: the facts of every issue in scope and the event that

@@ -59,6 +59,8 @@ type Backlog struct {
 	OpenIssues []int `json:"open_issues,omitempty"`
 	// Scope are the numbers of the issues in scope, as listed by the last backlog_observed event.
 	Scope []int `json:"scope,omitempty"`
+	// Duplicates are the closed duplicates that the blockers of the issues in scope lead to, see BacklogObserved.
+	Duplicates []ClosedDuplicate `json:"duplicates,omitempty"`
 	// Observed is true once a backlog_observed event has been reduced.
 	Observed bool `json:"observed"`
 	// Stale is true when something happened since the last read that may have changed the backlog: a worker reached its

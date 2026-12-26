@@ -51,7 +51,8 @@ func New(gh Runner) *Tracker {
 // When number is not 0 and a milestone has it, that milestone is read whatever its title is now: a run records the
 // number, so that it goes on after the milestone is renamed, and does not switch to another milestone that took the
 // title later. Without such a milestone the title is matched.
-// It also reads the login of the user gh is logged in as and the numbers of every open issue of repo. The backlog's
+// It also reads the login of the user gh is logged in as, the numbers of every open issue of repo and which blockers were
+// closed as a duplicate of what. The backlog's
 // Repo is the repository's canonical name as GitHub reports it, which may differ from repo in case or after a
 // rename or transfer.
 //
@@ -117,6 +118,11 @@ func (t *Tracker) ReadBacklog(ctx context.Context, repo, milestone string, numbe
 	slices.Sort(read.Backlog.OpenIssues)
 	read.Backlog.Tasks = slices.Compact(read.Backlog.Tasks)
 	read.Backlog.OpenIssues = slices.Compact(read.Backlog.OpenIssues)
+
+	read.Backlog.Duplicates, err = r.duplicates(ctx, issues, &read.Backlog)
+	if err != nil {
+		return core.BacklogRead{}, fmt.Errorf("failed to read the closed blockers of %s: %w", repo, err)
+	}
 
 	return read, nil
 }
@@ -366,12 +372,31 @@ func queryPage[P any](ctx context.Context, r *repoQuery, query, cursor string, v
 		args = append(args, fieldFlag, "cursor="+cursor)
 	}
 
+	data, err := runQuery[repositoryData[P]](ctx, r, args)
+	if err != nil {
+		return nil, err
+	}
+
+	if data.Repository == nil {
+		return nil, fmt.Errorf("%w: repository %s/%s not found", ErrGraphQL, r.owner, r.name)
+	}
+
+	if name := data.Repository.NameWithOwner; name != "" {
+		r.nameWithOwner = name
+	}
+
+	return &data.Repository.Page, nil
+}
+
+// runQuery runs gh with args, those of a GraphQL query, and returns the data of the answer. An answer with errors is an
+// error, also when it has data.
+func runQuery[D any](ctx context.Context, r *repoQuery, args []string) (*D, error) {
 	out, err := r.gh.Run(ctx, args...)
 	if err != nil {
 		return nil, r.queryError(err)
 	}
 
-	var resp graphQLResponse[repositoryData[P]]
+	var resp graphQLResponse[D]
 	if err := json.Unmarshal(out, &resp); err != nil {
 		return nil, fmt.Errorf("%w: bad response: %w", ErrGraphQL, err)
 	}
@@ -385,15 +410,7 @@ func queryPage[P any](ctx context.Context, r *repoQuery, query, cursor string, v
 		return nil, fmt.Errorf("%w: %s", ErrGraphQL, strings.Join(msgs, "; "))
 	}
 
-	if resp.Data.Repository == nil {
-		return nil, fmt.Errorf("%w: repository %s/%s not found", ErrGraphQL, r.owner, r.name)
-	}
-
-	if name := resp.Data.Repository.NameWithOwner; name != "" {
-		r.nameWithOwner = name
-	}
-
-	return &resp.Data.Repository.Page, nil
+	return &resp.Data, nil
 }
 
 // repoNotFoundMessage is what GitHub answers when a query names a repository that does not exist or is not visible.
@@ -506,7 +523,7 @@ const issuesQuery = `query($owner: String!, $name: String!, $cursor: String%s) {
         assignees(first: 10) { nodes { login } }
         labels(first: 100) { pageInfo { hasNextPage } nodes { name } }
         subIssuesSummary { total completed }
-        blockedBy(first: 50) { pageInfo { hasNextPage } nodes { number state repository { nameWithOwner } } }
+        blockedBy(first: 50) { pageInfo { hasNextPage } nodes { ` + blockerFields + ` } }
         closedByPullRequestsReferences(first: 10, includeClosedPrs: false) {
           pageInfo { hasNextPage }
           nodes { number state repository { nameWithOwner } }
@@ -554,16 +571,7 @@ type issueNode struct {
 		} `json:"nodes"`
 		PageInfo pageInfo `json:"pageInfo"`
 	} `json:"labels"`
-	BlockedBy struct {
-		Nodes []struct {
-			State      string `json:"state"`
-			Repository struct {
-				NameWithOwner string `json:"nameWithOwner"`
-			} `json:"repository"`
-			Number int `json:"number"`
-		} `json:"nodes"`
-		PageInfo pageInfo `json:"pageInfo"`
-	} `json:"blockedBy"`
+	BlockedBy                      connection[blockerNode] `json:"blockedBy"`
 	ClosedByPullRequestsReferences struct {
 		Nodes []struct {
 			State      string `json:"state"`
@@ -653,10 +661,8 @@ func (n *issueNode) task() (core.TaskObserved, error) {
 		t.Assignees = append(t.Assignees, a.Login)
 	}
 
-	for _, b := range n.BlockedBy.Nodes {
-		t.BlockedBy = append(t.BlockedBy, core.IssueRef{
-			Repo: b.Repository.NameWithOwner, Number: b.Number, Open: b.State == stateOpen,
-		})
+	for i := range n.BlockedBy.Nodes {
+		t.BlockedBy = append(t.BlockedBy, n.BlockedBy.Nodes[i].ref())
 	}
 
 	for _, pr := range n.ClosedByPullRequestsReferences.Nodes {

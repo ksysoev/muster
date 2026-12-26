@@ -1,0 +1,307 @@
+{
+  "steps": [
+    {
+      "commands": [
+        {
+          "id": "start_worker/12",
+          "type": "start_worker",
+          "payload": {
+            "repo": "o/r",
+            "name": "r-12",
+            "worktree": "issue-12",
+            "permission_mode": "auto",
+            "issue": 12
+          }
+        }
+      ],
+      "seq": 8
+    },
+    {
+      "commands": [
+        {
+          "id": "merge_pull_request/12",
+          "type": "merge_pull_request",
+          "payload": {
+            "repo": "o/r",
+            "url": "https://github.com/o/r/pull/41",
+            "head": "c0ffee",
+            "issue": 12
+          }
+        }
+      ],
+      "seq": 19
+    },
+    {
+      "commands": [
+        {
+          "id": "delete_branch/12",
+          "type": "delete_branch",
+          "payload": {
+            "repo": "o/r",
+            "url": "https://github.com/o/r/pull/41",
+            "issue": 12
+          }
+        },
+        {
+          "id": "keep_notes/12",
+          "type": "keep_notes",
+          "payload": {
+            "requested_at": "2026-12-17T10:01:00Z",
+            "id": "aaaa0012",
+            "worktree": "issue-12",
+            "issue": 12
+          }
+        }
+      ],
+      "seq": 21
+    },
+    {
+      "commands": [
+        {
+          "id": "remove_worker/12",
+          "type": "remove_worker",
+          "payload": {
+            "id": "aaaa0012",
+            "worktree": "issue-12",
+            "merged_head": "c0ffee",
+            "issue": 12
+          }
+        }
+      ],
+      "seq": 23
+    },
+    {
+      "commands": [
+        {
+          "id": "start_worker/40",
+          "type": "start_worker",
+          "payload": {
+            "repo": "o/r",
+            "name": "r-40",
+            "worktree": "issue-40",
+            "permission_mode": "auto",
+            "issue": 40
+          }
+        }
+      ],
+      "seq": 30
+    },
+    {
+      "commands": [
+        {
+          "id": "start_worker/41",
+          "type": "start_worker",
+          "payload": {
+            "repo": "o/r",
+            "name": "r-41",
+            "worktree": "issue-41",
+            "permission_mode": "auto",
+            "issue": 41
+          }
+        }
+      ],
+      "seq": 32
+    }
+  ],
+  "state": {
+    "workers": {
+      "12": {
+        "requested_at": "2026-12-17T10:01:00Z",
+        "started_at": "2026-12-17T10:01:00Z",
+        "merged_at": "2026-12-17T10:21:00Z",
+        "gate": {
+          "kind": "merged"
+        },
+        "result": {
+          "id": "aaaa0012",
+          "status": "pr_open",
+          "pr_url": "https://github.com/o/r/pull/41",
+          "ci": "green",
+          "issue": 12
+        },
+        "id": "aaaa0012",
+        "name": "r-12",
+        "title": "The original",
+        "notes_dir": "/r/.git/implement-issue/12",
+        "worktree": "issue-12",
+        "merged_head": "c0ffee",
+        "phase": "finished",
+        "pull_request": "merged",
+        "cleanup": "done",
+        "merge": {
+          "asked_at": "2026-12-17T10:21:00Z",
+          "state": "merged",
+          "branch_settled": true
+        },
+        "issue": 12
+      },
+      "40": {
+        "requested_at": "2026-12-17T10:22:00Z",
+        "started_at": "2026-12-17T10:22:00Z",
+        "id": "aaaa0040",
+        "name": "r-40",
+        "title": "Waits by dependency",
+        "worktree": "issue-40",
+        "phase": "started",
+        "issue": 40
+      },
+      "41": {
+        "requested_at": "2026-12-17T10:22:00Z",
+        "started_at": "2026-12-17T10:22:00Z",
+        "id": "aaaa0041",
+        "name": "r-41",
+        "title": "Waits by text, through a chain",
+        "worktree": "issue-41",
+        "phase": "started",
+        "issue": 41
+      }
+    },
+    "seen": {
+      "40": "blocked",
+      "41": "blocked",
+      "42": "blocked",
+      "43": "needs-review",
+      "44": "needs-review"
+    },
+    "backlog": {
+      "observed_at": "2026-12-17T10:22:00Z",
+      "tasks": {
+        "40": {
+          "title": "Waits by dependency",
+          "blocked_by": [
+            {
+              "repo": "o/r",
+              "number": 34,
+              "open": false
+            }
+          ],
+          "number": 40
+        },
+        "41": {
+          "title": "Waits by text, through a chain",
+          "body": "Blocked by: #33",
+          "number": 41
+        },
+        "42": {
+          "title": "Waits for another repository",
+          "blocked_by": [
+            {
+              "repo": "o/r",
+              "number": 35,
+              "open": false
+            }
+          ],
+          "number": 42
+        },
+        "43": {
+          "title": "Leads in a circle",
+          "body": "Depends on: #36",
+          "labels": [
+            "needs-review"
+          ],
+          "number": 43
+        },
+        "44": {
+          "title": "Leads to itself",
+          "labels": [
+            "needs-review"
+          ],
+          "blocked_by": [
+            {
+              "repo": "o/r",
+              "number": 38,
+              "open": false
+            }
+          ],
+          "number": 44
+        }
+      },
+      "repo": "o/r",
+      "viewer": "me",
+      "open_issues": [
+        40,
+        41,
+        42,
+        43,
+        44
+      ],
+      "scope": [
+        40,
+        41,
+        42,
+        43,
+        44
+      ],
+      "duplicates": [
+        {
+          "repo": "o/r",
+          "original": {
+            "repo": "o/r",
+            "number": 34,
+            "open": false
+          },
+          "number": 33
+        },
+        {
+          "repo": "o/r",
+          "original": {
+            "repo": "o/r",
+            "number": 12,
+            "open": false
+          },
+          "number": 34
+        },
+        {
+          "repo": "o/r",
+          "original": {
+            "repo": "a/b",
+            "number": 7,
+            "open": true
+          },
+          "number": 35
+        },
+        {
+          "repo": "o/r",
+          "original": {
+            "repo": "o/r",
+            "number": 37,
+            "open": false
+          },
+          "number": 36
+        },
+        {
+          "repo": "o/r",
+          "original": {
+            "repo": "o/r",
+            "number": 36,
+            "open": false
+          },
+          "number": 37
+        },
+        {
+          "repo": "o/r",
+          "original": {
+            "repo": "o/r",
+            "number": 44,
+            "open": true
+          },
+          "number": 38
+        }
+      ],
+      "observed": true
+    },
+    "run": {
+      "started_at": "2026-12-17T10:00:00Z",
+      "config": {
+        "repo": "o/r",
+        "permission_mode": "auto",
+        "parallel": 3,
+        "update_every": 10,
+        "idle_exit": 0,
+        "no_merge": false
+      },
+      "started": true,
+      "finished": false
+    }
+  }
+}

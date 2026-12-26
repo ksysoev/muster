@@ -1,9 +1,11 @@
 package github
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,9 +29,11 @@ type fakeGitHub struct {
 	milestones     []map[string]any
 	issues         []map[string]any
 	errors         []string
-	calls          [][]string
-	pageSize       int
-	noRepo         bool
+	// blockers are the issues that a query for blockers finds, by URL without "https://github.com/". The value is their JSON.
+	blockers map[string]string
+	calls    [][]string
+	pageSize int
+	noRepo   bool
 }
 
 // runner returns a mock Runner that answers through f.
@@ -61,6 +65,10 @@ func (f *fakeGitHub) run(_ context.Context, args ...string) ([]byte, error) {
 		return nil, f.graphQLErr
 	}
 
+	if strings.Contains(args[3], "resource(") {
+		return f.resources(args[3])
+	}
+
 	vars := map[string]string{}
 
 	for i := 2; i+1 < len(args); i += 2 {
@@ -77,6 +85,20 @@ func (f *fakeGitHub) run(_ context.Context, args ...string) ([]byte, error) {
 	}
 
 	return f.page(vars)
+}
+
+// resourceRe matches one issue that a query for blockers asks for: its alias and its URL.
+var resourceRe = regexp.MustCompile(`(\w+): resource\(url: "https://github\.com/([^"]+)"\)`)
+
+// resources answers a query for blockers, with null for an issue that is not there.
+func (f *fakeGitHub) resources(query string) ([]byte, error) {
+	data := map[string]json.RawMessage{}
+
+	for _, m := range resourceRe.FindAllStringSubmatch(query, -1) {
+		data[m[1]] = json.RawMessage(cmp.Or(f.blockers[m[2]], "null"))
+	}
+
+	return json.Marshal(map[string]any{"data": data})
 }
 
 // page returns the page of the connection the query asks for, starting at the cursor (an offset).
