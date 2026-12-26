@@ -1,0 +1,151 @@
+{
+  "steps": [
+    {
+      "commands": [
+        {
+          "id": "run_triage",
+          "type": "run_triage",
+          "payload": {
+            "closed_since": "2026-09-18T10:01:00Z",
+            "repo": "o/r",
+            "tasks": [
+              {
+                "issue": 1
+              }
+            ]
+          }
+        },
+        {
+          "id": "start_worker/4",
+          "type": "start_worker",
+          "payload": {
+            "repo": "o/r",
+            "name": "r-4",
+            "worktree": "issue-4",
+            "permission_mode": "auto",
+            "issue": 4
+          }
+        }
+      ],
+      "seq": 4
+    },
+    {
+      "commands": [
+        {
+          "id": "run_triage",
+          "type": "run_triage",
+          "payload": {
+            "closed_since": "2026-09-18T10:01:00Z",
+            "repo": "o/r",
+            "tasks": [
+              {
+                "issue": 1
+              }
+            ]
+          }
+        }
+      ],
+      "seq": 6
+    },
+    {
+      "commands": [
+        {
+          "id": "finish_run",
+          "type": "finish_run",
+          "payload": {
+            "reason": "nothing ready"
+          }
+        }
+      ],
+      "seq": 20
+    }
+  ],
+  "state": {
+    "workers": {
+      "4": {
+        "requested_at": "2026-12-17T10:01:00Z",
+        "started_at": "2026-12-17T10:01:00Z",
+        "result": {
+          "id": "aaaa0004",
+          "status": "stopped",
+          "reason": "enough",
+          "issue": 4
+        },
+        "id": "aaaa0004",
+        "name": "r-4",
+        "title": "Issue 4",
+        "worktree": "issue-4",
+        "phase": "finished",
+        "issue": 4
+      }
+    },
+    "seen": {
+      "1": "needs-triage",
+      "4": "ready"
+    },
+    "triage": {
+      "issues": {
+        "1": {
+          "reason": "the triage session failed: You've hit your weekly limit",
+          "limited": true
+        }
+      },
+      "limit": {
+        "since": "2026-12-17T10:02:00Z",
+        "resets_at": "2026-12-21T00:00:00Z",
+        "name": "weekly limit"
+      }
+    },
+    "backlog": {
+      "observed_at": "2026-12-17T10:41:00Z",
+      "tasks": {
+        "1": {
+          "title": "Issue 1",
+          "labels": [
+            "needs-triage"
+          ],
+          "number": 1
+        },
+        "2": {
+          "title": "Issue 2",
+          "labels": [
+            "needs-triage"
+          ],
+          "number": 2
+        },
+        "4": {
+          "title": "Issue 4",
+          "number": 4
+        }
+      },
+      "repo": "o/r",
+      "viewer": "me",
+      "open_issues": [
+        1,
+        2,
+        4
+      ],
+      "scope": [
+        1,
+        2,
+        4
+      ],
+      "observed": true
+    },
+    "run": {
+      "started_at": "2026-12-17T10:00:00Z",
+      "config": {
+        "repo": "o/r",
+        "permission_mode": "auto",
+        "agent": "claude",
+        "parallel": 1,
+        "update_every": 10,
+        "idle_exit": 0,
+        "no_merge": true,
+        "triage": true
+      },
+      "started": true,
+      "finished": false
+    }
+  }
+}

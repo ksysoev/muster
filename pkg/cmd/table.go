@@ -51,7 +51,7 @@ type statusTable struct {
 // buildStatusTable derives the table from s, at the time now. It reads nothing but s, so that the process that runs and
 // "muster status" show the same. The commands it names are those of hints.
 func buildStatusTable(s *core.State, now time.Time, hints core.Hints) statusTable {
-	t := statusTable{queue: queueLine(s), triage: triageLine(s)}
+	t := statusTable{queue: queueLine(s), triage: triageLine(s, now)}
 
 	for _, issue := range slices.Sorted(maps.Keys(s.Workers)) {
 		w := s.Workers[issue]
@@ -109,7 +109,7 @@ func (t *statusTable) render(w io.Writer, now time.Time) {
 	_, _ = fmt.Fprintln(w, cleanText(t.queue))
 
 	if t.triage != "" {
-		_, _ = fmt.Fprintln(w, t.triage)
+		_, _ = fmt.Fprintln(w, cleanText(t.triage))
 	}
 
 	if t.watching != "" {

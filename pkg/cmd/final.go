@@ -168,7 +168,7 @@ func leftReason(item *core.QueueItem) string {
 }
 
 // waiting returns what the run still waits for: the pull requests that are neither merged nor closed, and the issues
-// that wait for merges, or for their source.
+// that wait for merges, for their source, or for a usage limit to reset.
 func (r *finalReport) waiting() []string {
 	s := r.s
 
@@ -185,6 +185,10 @@ func (r *finalReport) waiting() []string {
 
 	for _, h := range core.HeldFollowUps(s) {
 		lines = append(lines, issueRef(h.Issue)+" "+heldText(h.Source))
+	}
+
+	if issues := core.WaitingForLimit(s); len(issues) > 0 {
+		lines = append(lines, issueRefs(issues)+": triage waits for "+limitText(s.Triage.Limit, r.now))
 	}
 
 	left := core.Left(s)

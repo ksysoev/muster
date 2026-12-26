@@ -59,7 +59,8 @@ type TriageTracker interface {
 type Advisor interface {
 	// Triage has one session judge the issues of cmd from facts and returns its verdicts as they are, also ones that make
 	// no sense. The session can read facts and the checkout, and can neither change anything nor reach the network. It
-	// returns an error when the session fails, takes too long or its answer cannot be read. Canceling ctx ends the session.
+	// returns an error when the session fails, takes too long or its answer cannot be read, and a *UsageLimitError, to be
+	// found with errors.As, when it failed because a usage limit of the agent was reached. Canceling ctx ends the session.
 	Triage(ctx context.Context, cmd RunTriage, facts *TriageFacts) ([]TriageVerdict, error)
 }
 

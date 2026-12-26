@@ -1,0 +1,176 @@
+{
+  "steps": [
+    {
+      "commands": [
+        {
+          "id": "run_triage",
+          "type": "run_triage",
+          "payload": {
+            "closed_since": "2026-09-18T10:01:00Z",
+            "repo": "o/r",
+            "tasks": [
+              {
+                "issue": 1
+              },
+              {
+                "issue": 2
+              }
+            ]
+          }
+        }
+      ],
+      "seq": 4
+    },
+    {
+      "commands": [
+        {
+          "id": "start_worker/4",
+          "type": "start_worker",
+          "payload": {
+            "repo": "o/r",
+            "name": "r-4",
+            "worktree": "issue-4",
+            "permission_mode": "auto",
+            "issue": 4
+          }
+        }
+      ],
+      "seq": 14
+    },
+    {
+      "commands": [
+        {
+          "id": "run_triage",
+          "type": "run_triage",
+          "payload": {
+            "closed_since": "2026-09-18T15:45:00Z",
+            "repo": "o/r",
+            "tasks": [
+              {
+                "issue": 1
+              },
+              {
+                "issue": 2
+              },
+              {
+                "issue": 3
+              }
+            ]
+          }
+        }
+      ],
+      "seq": 26
+    }
+  ],
+  "state": {
+    "workers": {
+      "4": {
+        "requested_at": "2026-12-17T10:30:00Z",
+        "started_at": "2026-12-17T10:31:00Z",
+        "id": "aaaa0004",
+        "name": "r-4",
+        "title": "Issue 4",
+        "worktree": "issue-4",
+        "phase": "started",
+        "issue": 4
+      }
+    },
+    "seen": {
+      "1": "needs-triage",
+      "2": "needs-triage",
+      "4": "ready"
+    },
+    "triage": {
+      "issues": {
+        "1": {
+          "verdict": {
+            "verdict": "review",
+            "reason": "Unclear.",
+            "question": "Do we want it?",
+            "issue": 1
+          },
+          "key": "1797522600-28"
+        },
+        "2": {
+          "verdict": {
+            "verdict": "review",
+            "reason": "Unclear.",
+            "question": "Do we want it?",
+            "issue": 2
+          },
+          "key": "1797522600-28"
+        },
+        "3": {
+          "verdict": {
+            "verdict": "review",
+            "reason": "Unclear.",
+            "question": "Do we want it?",
+            "issue": 3
+          },
+          "key": "1797522600-28"
+        }
+      }
+    },
+    "backlog": {
+      "observed_at": "2026-12-17T15:45:00Z",
+      "tasks": {
+        "1": {
+          "title": "Issue 1",
+          "labels": [
+            "needs-triage"
+          ],
+          "number": 1
+        },
+        "2": {
+          "title": "Issue 2",
+          "labels": [
+            "needs-triage"
+          ],
+          "number": 2
+        },
+        "3": {
+          "title": "Issue 3",
+          "labels": [
+            "needs-triage"
+          ],
+          "number": 3
+        },
+        "4": {
+          "title": "Issue 4",
+          "number": 4
+        }
+      },
+      "repo": "o/r",
+      "viewer": "me",
+      "open_issues": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "scope": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "observed": true,
+      "stale": true
+    },
+    "run": {
+      "started_at": "2026-12-17T10:00:00Z",
+      "config": {
+        "repo": "o/r",
+        "permission_mode": "auto",
+        "agent": "claude",
+        "parallel": 1,
+        "update_every": 10,
+        "idle_exit": 0,
+        "no_merge": true,
+        "triage": true
+      },
+      "started": true,
+      "finished": false
+    }
+  }
+}

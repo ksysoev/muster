@@ -1,0 +1,81 @@
+{
+  "steps": [
+    {
+      "commands": [
+        {
+          "id": "run_triage",
+          "type": "run_triage",
+          "payload": {
+            "closed_since": "2026-09-18T10:01:00Z",
+            "repo": "o/r",
+            "tasks": [
+              {
+                "issue": 1
+              }
+            ]
+          }
+        }
+      ],
+      "seq": 3
+    },
+    {
+      "commands": [
+        {
+          "id": "run_triage",
+          "type": "run_triage",
+          "payload": {
+            "closed_since": "2026-09-18T16:00:00Z",
+            "repo": "o/r",
+            "tasks": [
+              {
+                "issue": 1
+              }
+            ]
+          }
+        }
+      ],
+      "seq": 11
+    }
+  ],
+  "state": {
+    "seen": {
+      "1": "needs-triage"
+    },
+    "backlog": {
+      "observed_at": "2026-12-17T16:00:00Z",
+      "tasks": {
+        "1": {
+          "title": "Issue 1",
+          "labels": [
+            "needs-triage"
+          ],
+          "number": 1
+        }
+      },
+      "repo": "o/r",
+      "viewer": "me",
+      "open_issues": [
+        1
+      ],
+      "scope": [
+        1
+      ],
+      "observed": true
+    },
+    "run": {
+      "started_at": "2026-12-17T10:00:00Z",
+      "config": {
+        "repo": "o/r",
+        "permission_mode": "auto",
+        "agent": "claude",
+        "parallel": 1,
+        "update_every": 10,
+        "idle_exit": 0,
+        "no_merge": true,
+        "triage": true
+      },
+      "started": true,
+      "finished": false
+    }
+  }
+}

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ksysoev/muster/pkg/core"
 	"github.com/ksysoev/muster/pkg/skills"
@@ -56,6 +57,7 @@ func newTriage(cfg *runConfig, tracker core.TriageTracker, stateHome, runDir str
 func (r *reporter) triage(e *core.Event, s *core.State) {
 	// The payloads of these events have fields of the same names.
 	var p struct {
+		Limit    *core.UsageLimit     `json:"limit"`
 		Outcome  core.VerdictOutcome  `json:"outcome"`
 		Verdicts []core.TriageVerdict `json:"verdicts"`
 		Issues   []int                `json:"issues"`
@@ -73,6 +75,12 @@ func (r *reporter) triage(e *core.Event, s *core.State) {
 		r.judging = p.Issues
 		r.line("triaging %s", issueRefs(p.Issues))
 	case core.EventTriageFinished:
+		if l, limited := core.TriageLimited(s); limited && p.Limit != nil {
+			r.stopped(s, &l, e.Time.In(r.clock().Location()))
+
+			return
+		}
+
 		r.unjudged(s)
 	case core.EventVerdictApplied:
 		t := s.Triage.Issues[p.Issue]
@@ -103,6 +111,52 @@ func (r *reporter) settled(issue int, outcome core.VerdictOutcome, v *core.Triag
 	default:
 		r.line("#%d triage: %s", issue, verdictText(v))
 	}
+}
+
+// stopped prints that the session that ended at the time now stopped at the limit l, and what follows for the issues that
+// it gave no usable verdict for, where s is the state after it.
+func (r *reporter) stopped(s *core.State, l *core.TriageLimit, now time.Time) {
+	issues := slices.DeleteFunc(r.judging, func(issue int) bool { return s.Triage.Issues[issue].Verdict != nil })
+	r.judging = nil
+
+	if l.Waits() {
+		r.line("triage of %s stopped at %s, waiting until %s to try again", issueRefs(issues), limitText(l, time.Time{}), clockText(l.Until, now))
+
+		return
+	}
+
+	r.line("triage of %s stopped at %s, %s", issueRefs(issues), limitText(l, now), leftToYou)
+}
+
+// limitText names the usage limit l. Unless now is zero it also says when l resets, as far as that is known, in the time
+// zone of now.
+func limitText(l *core.TriageLimit, now time.Time) string {
+	const unnamed = "usage limit"
+
+	var parts []string
+
+	if l.Name != "" && l.Name != unnamed {
+		parts = append(parts, l.Name)
+	}
+
+	if !now.IsZero() && !l.ResetsAt.IsZero() {
+		parts = append(parts, "resets "+dayText(l.ResetsAt, now))
+	}
+
+	return "a " + unnamed + within(strings.Join(parts, ", "))
+}
+
+// dayText returns at with its day, in the time zone of now.
+func dayText(at, now time.Time) string { return at.In(now.Location()).Format("Mon 2 Jan 15:04") }
+
+// clockText returns the time of day of at in the time zone of now, with the day when that is another one than today.
+func clockText(at, now time.Time) string {
+	at = at.In(now.Location())
+	if at.YearDay() == now.YearDay() && at.Year() == now.Year() {
+		return at.Format(time.TimeOnly)
+	}
+
+	return dayText(at, now)
 }
 
 // unjudged prints which issues the session that ended gave no usable verdict for, where s is the state after it. Issues
@@ -170,12 +224,29 @@ func issueRefs(issues []int) string {
 	return strings.Join(refs, ", ")
 }
 
-// triageLine says which issues of s are being triaged and what the verdicts were, or is empty when there was no triage.
-func triageLine(s *core.State) string {
+// limitLine says until when the usage limit l keeps the triage from starting sessions, at the time now.
+func limitLine(l *core.TriageLimit, now time.Time) string {
+	switch {
+	case l.Waits():
+		return "waiting until " + clockText(l.Until, now) + " for " + limitText(l, time.Time{}) + " to reset"
+	case l.ResetsAt.IsZero():
+		return "no sessions in this run, stopped at " + limitText(l, time.Time{})
+	default:
+		return "no sessions until " + dayText(l.ResetsAt, now) + ", stopped at " + limitText(l, time.Time{})
+	}
+}
+
+// triageLine says which issues of s are being triaged, whether a usage limit keeps others from it at the time now, and
+// what the verdicts were, or is empty when there was no triage.
+func triageLine(s *core.State, now time.Time) string {
 	var parts []string
 
 	if len(s.Triage.Judging) > 0 && !s.Run.Finished {
 		parts = append(parts, "judging "+issueRefs(s.Triage.Judging))
+	}
+
+	if l, limited := core.TriageLimited(s); limited && !s.Run.Finished {
+		parts = append(parts, limitLine(&l, now))
 	}
 
 	var accepted, closed, review []int

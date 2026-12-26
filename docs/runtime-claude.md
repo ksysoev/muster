@@ -143,14 +143,14 @@ Nothing breaks: there is a way to message a worker, so the fix loop (#13) and `m
 
 ## 6. The triage session
 
-Triage runs `claude -p <prompt> --output-format json --no-session-persistence --restricted --strict-mcp-config --permission-mode dontAsk --tools=Read,Grep,Glob --disallowedTools=mcp__* --add-dir=<facts> --add-dir=<skill>` in an export of the committed files of origin's default branch as last fetched (`git ls-tree` and `git cat-file`, so without filters and attributes, and without links and files over 1 MiB), which is removed afterwards. Seen with Claude Code **2.1.357** and a subscription login:
+Triage runs `claude -p <prompt> --output-format stream-json --verbose --no-session-persistence --restricted --strict-mcp-config --permission-mode dontAsk --tools=Read,Grep,Glob --disallowedTools=mcp__* --add-dir=<facts> --add-dir=<skill>` in an export of the committed files of origin's default branch as last fetched (`git ls-tree` and `git cat-file`, so without filters and attributes, and without links and files over 1 MiB), which is removed afterwards. Seen with Claude Code **2.1.357** and a subscription login:
 
 - The session had the tools `Glob`, `Grep` and `Read`, and no others. It read files in the current directory and in the added ones. A read elsewhere was refused, as `--restricted` confines the file tools to the working directory and the added ones. It wrote no file.
 - It is not in `claude agents`, so it is not taken for a worker.
 - Asked for it, the session knew the email address of the logged-in account, the current directory and the operating system, but no memory, `CLAUDE.md` or git status. What the session writes is published, so muster removes email addresses from it.
 - An installed skill is not known there: with a skill `probe` in `.claude/skills` of the current directory, `/probe` was answered with "isn't installed in this session", and a command in the skill (``!`...` ``) did not run. So muster looks up the file for `--triage-skill <name>`, in the places of `CheckSkill`, and has the session read it.
 - A `Read` rule in `--allowedTools` does not let it read outside the added directories. A link in an added directory to a file outside was refused, and was read once the directory of that file was added as well; an added directory that is a link itself was read. So muster adds the directory of a `SKILL.md` without a `.git` or links that lead out, and else copies the skill, or the one prompt file, to `<run>/triage/skill` for the time of the session.
-- The output is one JSON object. `result` is the last message, and `is_error` says that the session failed. The runtime looks at `is_error` whatever `subtype` and the exit status are.
+- The output is a stream of JSON objects, one per line. In the one of type `result`, the last, `result` is the last message, and `is_error` says that the session failed. The runtime looks at `is_error` whatever `subtype` and the exit status are. `--output-format json` gives only that object, without when a limit resets.
 
 From the documentation, not tried:
 
@@ -159,9 +159,35 @@ From the documentation, not tried:
 
 The prompt comes first because `--tools` and `--add-dir` take several values.
 
+### Usage limits
+
+A session that fails at a usage limit is told from one that fails otherwise, with the name of the limit and its reset (`pkg/runtime/claude/limit.go`). A real limit cannot be reached on demand.
+
+**Seen** with Claude Code 2.1.357 against a local fake of the API that answered with status 429 and the headers for limits (400 for the credit balance). So the output is real, but what the real server sends is not known from this. The outputs, shortened and with another time zone, are in `testdata/limit`:
+
+- A limit of the plan: `is_error` is true, `subtype` is `success`, `api_error` is `usage_limit_reached`, `api_error_status` is 429, and the exit status is 1.
+- Before that comes `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":<unix seconds>,"rateLimitType":"five_hour",...}}`. For the type `overage` the reset is in `overageResetsAt`. Without a reset in the headers there is none in the event and in the message.
+- Such events also come with the status `allowed`, in sessions that work, and with `rejected` and no reset when the server limits requests for a moment. So an event alone does not say that a limit was reached.
+- The messages `You've hit your 5-hour limit · resets 3:46am (Asia/Tokyo)`, `... · resets 3am (Asia/Tokyo)`, `You've hit your Opus limit · resets ...`, `You've hit your weekly limit · resets Dec 31 at 4:52pm (Asia/Tokyo)`, `... · resets Jan 26, 2027 at 1:46am (Asia/Tokyo)`, `You've hit your limit · resets Jan 6, 2027 at 11:46am (Asia/Tokyo)`, `You've hit your 5-hour limit`, and `You've hit your org's monthly spend limit · ask your admin to raise it at <url> · your 5-hour limit resets 3:46am (Asia/Tokyo)`.
+- `Credit balance is too low`, with status 400 and no `api_error`.
+- No limit of the user: `API Error: Server is temporarily limiting requests (not your usage limit) · ...`, with status 429 and no `api_error`. The messages of a gateway came after the same words when the answer had no headers for limits, for example `... (not your usage limit) · spend limit reached · resets Dec 31`. They count as ordinary failures, as the session itself says that it is not the usage limit.
+
+**Only documented**, at https://code.claude.com/docs/en/errors, not seen:
+
+- `You've hit your session limit · resets 3:45pm`, `You've hit your weekly limit · resets Mon 12:00am`, `You've hit your Opus limit · resets 3:45pm`, and the same for Sonnet: no time zone, so it is taken for the local one.
+- `You've hit your monthly spend limit · raise it at <url>`, `... individual spend limit · ask your admin for a higher limit`, `... org's monthly spend limit · visit <url> to raise it`, `... team's shared budget · ask your admin to raise it at <url>`, `... channel's monthly spend limit · ...`, `... individual usage limit`. They may end in `· your session limit resets 3:45pm`, and there is access again then.
+- A gateway's `spend limit reached · resets Dec 1`, where a date alone is 00:00 UTC, `spend limit reached (daily; resets 2026-08-09 00:00 UTC)` and `This request exceeds your group's budget. Ask your organization's admins to raise it, or try again after it resets on November 1 at 00:00 UTC.`, without other words before them.
+- `Credit balance too low · Add funds: <url>` and `You're out of usage credits`.
+- No limits: `API Error: Request rejected (429) · this may be a temporary capacity issue. ...`, `API Error: Repeated 529 Overloaded errors. ...` and `API Error: Usage credits required for 1M context · ...`.
+
+What the runtime does with it:
+
+- A failed session ended at a limit when `api_error` says so or when its message begins like one of those above. A message that only mentions a limit does not count.
+- The reset is the one in the last event when that has the status `rejected`, and else the one in the message. The message goes first for a spend limit that also names the reset of a limit of the plan (the event may have that of the spend limit), and for credits. A reset more than a year ahead is not believed. A time of day is the next one, or one up to 5 minutes ago, also across midnight and when the clocks change, on the weekday if there is one. It is in the time zone that the message names. A time that cannot be read, or one that the clocks leave out, is not known.
+
 ## Fixtures
 
-All under `pkg/runtime/claude/testdata/`, from real runs of Claude Code 2.1.337, redacted: home and repository paths replaced by `/home/user` and `/work/repo`, session ids replaced by `aaaa000N` (short) and `aaaa000N-0000-4000-8000-00000000000N` (UUID), the plan-limit line removed from the logs, the worker prompt of `question-blocked` replaced by a generic one. Timestamps and `pid`s are kept.
+All under `pkg/runtime/claude/testdata/`, from real runs of Claude Code 2.1.337 unless the table says otherwise, redacted: home and repository paths replaced by `/home/user` and `/work/repo`, session ids replaced by `aaaa000N` (short) and `aaaa000N-0000-4000-8000-00000000000N` (UUID), the plan-limit line removed from the logs, the worker prompt of `question-blocked` replaced by a generic one. Timestamps and `pid`s are kept.
 
 | File | State |
 |---|---|
@@ -175,6 +201,7 @@ All under `pkg/runtime/claude/testdata/`, from real runs of Claude Code 2.1.337,
 | `state/*.json` | job `state.json` for working, permission, question-blocked, question-done, done |
 | `transcript/permission.jsonl` | ends with a `tool_use` that has no result |
 | `transcript/question-done.jsonl` | last assistant text starts with `QUESTION:` |
+| `limit/*.jsonl` | output of triage sessions that failed at a limit or were refused for a moment, from 2.1.357 and a fake API, see [Usage limits](#usage-limits); fields that are not used are left out |
 | `logs/permission.txt`, `logs/question-done.txt` | raw `claude logs` output |
 
 Session ids differ between files of one state only where they came from different runs; `agents/working.json` and `state/working.json` and `agents/done.json` and `state/done.json` are the same session (`aaaa0001`).

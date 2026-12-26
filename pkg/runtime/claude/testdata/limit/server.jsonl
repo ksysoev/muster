@@ -1,0 +1,5 @@
+{"type":"system","subtype":"init"}
+{"type":"system","subtype":"api_retry"}
+{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","isUsingOverage":false}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"API Error: Server is temporarily limiting requests (not your usage limit) · This request would exceed your account's rate limit. Please try again later."}]}}
+{"type":"result","subtype":"success","is_error":true,"num_turns":1,"api_error_status":429,"api_error_type":"rate_limit_error","result":"API Error: Server is temporarily limiting requests (not your usage limit) · This request would exceed your account's rate limit. Please try again later."}
