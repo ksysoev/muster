@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -28,15 +30,15 @@ type Advisor struct {
 	dir string
 	// skill is the path of the file of the skill that a triage follows.
 	skill string
-	// facts is the directory for the files that a triage reads.
-	facts string
+	// work is the directory for the files that a triage reads.
+	work string
 }
 
-// NewAdvisor returns an Advisor that runs claude through runner in the main checkout dir. A triage follows the skill in
-// the file skill and reads what muster knows from files that are written to the directory facts, which is muster's own:
-// what is in it is replaced.
-func NewAdvisor(runner Runner, dir, skill, facts string) *Advisor {
-	return &Advisor{runner: runner, dir: dir, skill: skill, facts: facts}
+// NewAdvisor returns an Advisor that runs claude through runner for the repository with the main checkout dir. A triage
+// follows the skill in the file skill. What it reads is written to the directory work, which is muster's own: the facts
+// that muster knows to facts, and the committed files of the repository to repo while the session runs.
+func NewAdvisor(runner Runner, dir, skill, work string) *Advisor {
+	return &Advisor{runner: runner, dir: dir, skill: skill, work: work}
 }
 
 // Triage has one session judge the issues of cmd and returns its verdicts. It is no background session, so it is never
@@ -44,9 +46,12 @@ func NewAdvisor(runner Runner, dir, skill, facts string) *Advisor {
 // context.DeadlineExceeded when the session takes longer than 20 minutes and workfiles.ErrNoVerdicts when its answer
 // cannot be read.
 //
+// The session never sees the checkout itself. What it reads may tell it to publish what it finds, and a checkout has
+// files that nobody may see, such as those that git ignores.
+//
 //nolint:gocritic // hugeParam: the signature is core.Advisor's
 func (a *Advisor) Triage(ctx context.Context, cmd core.RunTriage, facts *core.TriageFacts) ([]core.TriageVerdict, error) {
-	dir, err := workfiles.WriteFacts(a.facts, &cmd, facts)
+	dir, err := workfiles.WriteFacts(filepath.Join(a.work, "facts"), &cmd, facts)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +59,19 @@ func (a *Advisor) Triage(ctx context.Context, cmd core.RunTriage, facts *core.Tr
 	ctx, cancel := context.WithTimeout(ctx, triageTimeout)
 	defer cancel()
 
-	out, runErr := a.runner.Run(ctx, a.dir, a.args(dir)...)
+	repo := filepath.Join(a.work, "repo")
+
+	defer func() {
+		if err := os.RemoveAll(repo); err != nil {
+			slog.Warn("Export of the repository not removed", slog.Any("error", err))
+		}
+	}()
+
+	if err := exportCommitted(ctx, a.dir, repo); err != nil {
+		return nil, err
+	}
+
+	out, runErr := a.runner.Run(ctx, repo, a.args(dir)...)
 
 	answer, err := readAnswer(&out, runErr)
 	if err != nil {
@@ -65,7 +82,7 @@ func (a *Advisor) Triage(ctx context.Context, cmd core.RunTriage, facts *core.Tr
 }
 
 // args returns the arguments of a session that reads the facts in dir. It has the tools that read files and no others,
-// and --restricted keeps them inside the checkout and the directories named here. It also ignores the settings of the
+// and --restricted keeps them inside the current directory and those named here. It also ignores the settings of the
 // user and the project, so that no hook runs and no rule allows more. What is not allowed is denied, as nobody can be
 // asked.
 func (a *Advisor) args(dir string) []string {

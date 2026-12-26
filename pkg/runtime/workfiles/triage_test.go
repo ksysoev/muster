@@ -147,7 +147,11 @@ func TestParseVerdicts(t *testing.T) {
 		},
 		{name: "none", answer: "I cannot judge them.", fails: true},
 		{name: "cut short", answer: `{"verdicts":[{"issue":1,`, fails: true},
-		{name: "wrong type", answer: `{"verdicts":[{"issue":"one"}]}`, fails: true},
+		{name: "wrong type", answer: `{"verdicts":"none"}`, fails: true},
+		{
+			name:   "one that cannot be read",
+			answer: `{"verdicts":[{"issue":2,"duplicate_of":"#5"},{"issue":1,"verdict":"accept","reason":"a } b"}]}`, want: accept,
+		},
 	}
 
 	for _, tt := range tests {

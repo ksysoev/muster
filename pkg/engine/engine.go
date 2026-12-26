@@ -95,6 +95,8 @@ type Engine struct {
 	nextBacklog time.Time
 	// pending are the commands not executed yet, in order.
 	pending []core.Command
+	// verdicts are the verdicts of a triage that are to be applied, in order, without the one that is being applied.
+	verdicts []core.ApplyVerdict
 	// ended holds the issues whose worker the last look found ended.
 	ended map[int]bool
 	// jobCtx is the context of the calls that run beside the loop, canceled when work returns. It is nil outside work.
@@ -591,7 +593,8 @@ func (e *Engine) leaveStarting(ctx context.Context, issue int, err error) error 
 // watching reports whether the run has an active worker with a session or a pull request that waits, has issues judged
 // or waits for new work.
 func (e *Engine) watching() bool {
-	return core.WaitsForWork(&e.state) || len(e.state.Triage.Judging) > 0 || len(e.activeWorkers()) > 0 || len(core.WaitingPRs(&e.state)) > 0
+	return core.WaitsForWork(&e.state) || len(e.state.Triage.Judging) > 0 || len(e.activeWorkers()) > 0 ||
+		len(core.WaitingPRs(&e.state)) > 0
 }
 
 // recordStarted records the session ref of the worker for issue.
@@ -838,12 +841,18 @@ func (e *Engine) finish(ctx context.Context, reason string) error {
 // gives, and no issue is started meanwhile. A run with no worker and no pull request to watch that does not wait for new
 // work gives up at once when it has read no backlog yet, and else after maxBacklogFailures.
 func (e *Engine) observeBacklog(ctx context.Context) error {
-	wanted := (!e.state.Backlog.Observed || e.state.Backlog.Stale || core.IdleUnchecked(&e.state)) && e.backlogFailures == 0
-	if !wanted && time.Now().Before(e.nextBacklog) {
+	// A read now could show an issue whose labels are being changed, which nothing recorded explains yet.
+	if e.inflight[verdictJob] {
 		return nil
 	}
 
 	started := e.cfg.Clock.Now()
+
+	wanted := !e.state.Backlog.Observed || e.state.Backlog.Stale || core.IdleUnchecked(&e.state) || e.triageAgain(started)
+	if (!wanted || e.backlogFailures > 0) && time.Now().Before(e.nextBacklog) {
+		return nil
+	}
+
 	if !e.due(core.CallBacklog, started) {
 		return nil
 	}
@@ -875,6 +884,13 @@ func (e *Engine) backlogRead(ctx context.Context) error {
 		}
 
 		if err := e.record(ctx, core.EventIssueChanged, change); err != nil {
+			return err
+		}
+	}
+
+	// Nothing would make the call again, and so tell that it works.
+	if !core.Triaging(&e.state) {
+		if err := e.recovered(ctx, core.CallTriage); err != nil {
 			return err
 		}
 	}

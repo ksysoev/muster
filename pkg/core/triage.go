@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +15,10 @@ const (
 	MaxTriageTries = 2
 	// MaxApplyTries is how many times applying a verdict may fail before the issue is left to the user.
 	MaxApplyTries = 3
+	// MaxTriageRounds is how many verdicts on one issue a run applies, as the issue may get the triage label again and again.
+	MaxTriageRounds = 3
+	// maxTriageBatch is how many issues one session judges at most, so that it can finish in its time.
+	maxTriageBatch = 20
 	// closedWindow is how long ago an issue may have been closed to be shown to the triage session.
 	closedWindow = 90 * 24 * time.Hour
 	// maxVerdictText is the most characters of a text of a verdict that are kept. It ends up in a comment.
@@ -21,6 +26,9 @@ const (
 	// triageCommand is the ID of CommandRunTriage. Only one triage runs at a time.
 	triageCommand = "run_triage"
 )
+
+// emailPattern matches an email address.
+var emailPattern = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`)
 
 // TriageDecision is what a triage session says is to become of an issue.
 type TriageDecision string
@@ -89,10 +97,11 @@ func (v *TriageVerdict) unusable() string {
 	return ""
 }
 
-// trimmed returns v with its texts without surrounding white space and cut to maxVerdictText.
+// trimmed returns v with its texts without surrounding white space and cut to maxVerdictText. Email addresses are taken
+// out: the texts are published, and a session may know the address of the user's account.
 func (v *TriageVerdict) trimmed() TriageVerdict {
 	cut := func(s string) string {
-		s = strings.TrimSpace(s)
+		s = strings.TrimSpace(emailPattern.ReplaceAllString(s, "(email address)"))
 		if runes := []rune(s); len(runes) > maxVerdictText {
 			return string(runes[:maxVerdictText-1]) + "…"
 		}
@@ -159,6 +168,11 @@ type TriagedIssue struct {
 	Tries int `json:"tries,omitempty"`
 	// Failures is the number of times applying the verdict failed.
 	Failures int `json:"failures,omitempty"`
+	// Rounds is the number of verdicts on the issue that were applied.
+	Rounds int `json:"rounds,omitempty"`
+	// Stuck is true when the issue still had the triage label long after a verdict was applied. It is left to the user, as
+	// something else sets the label.
+	Stuck bool `json:"stuck,omitempty"`
 	// Unlabeled is true once a read of the backlog showed the issue without the triage label after Outcome was
 	// recorded. When it has the label again after that, it is triaged again.
 	Unlabeled bool `json:"unlabeled,omitempty"`
@@ -170,7 +184,14 @@ func (t *TriagedIssue) waits() bool {
 }
 
 // lags reports whether the verdict of t was applied and no read of the backlog has shown that yet.
-func (t *TriagedIssue) lags() bool { return t.Outcome != "" && !t.Unlabeled }
+func (t *TriagedIssue) lags() bool { return t.Outcome != "" && !t.Unlabeled && !t.Stuck }
+
+// VerdictWaits reports whether a verdict on issue is still to be applied.
+func VerdictWaits(s *State, issue int) bool {
+	t := s.Triage.Issues[issue]
+
+	return t.waits()
+}
 
 // TriageTask is one issue to judge.
 type TriageTask struct {
@@ -267,12 +288,25 @@ type VerdictFailed struct {
 }
 
 // TriageUnsettled reports whether GitHub is to be looked at again soon because of the triage: a verdict could not be
-// applied yet, or the backlog does not show it yet.
+// applied yet, the backlog does not show it yet, or GitHub failed the triage.
 func TriageUnsettled(s *State) bool {
 	if !s.Run.Config.Triage {
 		return false
 	}
 
+	if _, failing := s.degraded(CallTriage); failing {
+		return true
+	}
+
+	return s.verdictsOpen()
+}
+
+// Triaging reports whether the run has something to triage: a session that goes on, an issue that waits for one or a
+// verdict to be applied.
+func Triaging(s *State) bool { return s.triaging() || len(newSchedule(s).untriaged()) > 0 }
+
+// verdictsOpen reports whether a verdict is still to be applied or to be seen in the backlog.
+func (s *State) verdictsOpen() bool {
 	for issue := range s.Triage.Issues {
 		if t := s.Triage.Issues[issue]; t.waits() || t.lags() {
 			return true
@@ -332,7 +366,7 @@ func (sc *schedule) untriaged() []TriageTask {
 			continue
 		}
 
-		if t := sc.state.Triage.Issues[item.Number]; t.Verdict == nil && t.Tries < MaxTriageTries {
+		if t := sc.state.Triage.Issues[item.Number]; t.Verdict == nil && t.Tries < MaxTriageTries && t.Rounds < MaxTriageRounds {
 			tasks = append(tasks, TriageTask{Issue: item.Number, Source: item.Source})
 		}
 	}
@@ -342,10 +376,11 @@ func (sc *schedule) untriaged() []TriageTask {
 
 // triaging reports whether the run has a triage to finish: a session that goes on or a verdict to be applied.
 func (s *State) triaging() bool {
-	return len(s.Triage.Judging) > 0 || TriageUnsettled(s)
+	return len(s.Triage.Judging) > 0 || (s.Run.Config.Triage && s.verdictsOpen())
 }
 
-// triageCommands returns the command that starts a triage of the issues that wait for one, unless one goes on.
+// triageCommands returns the command that starts a triage of the issues that wait for one, the first maxTriageBatch of
+// them, unless one goes on.
 func (sc *schedule) triageCommands() ([]Command, error) {
 	s := sc.state
 
@@ -353,6 +388,8 @@ func (sc *schedule) triageCommands() ([]Command, error) {
 	if len(tasks) == 0 || len(s.Triage.Judging) > 0 {
 		return nil, nil
 	}
+
+	tasks = tasks[:min(len(tasks), maxTriageBatch)]
 
 	cmd, err := newCommand(triageCommand, CommandRunTriage, RunTriage{
 		Repo: s.Backlog.Repo, Milestone: s.Backlog.Milestone, Tasks: tasks, ClosedSince: s.Backlog.ObservedAt.Add(-closedWindow),
@@ -459,7 +496,7 @@ func applyTriageStarted(s *State, e *Event) error {
 }
 
 // applyTriageFinished records the verdicts that can be used, and a try for each judged issue without one. The session may
-// have taken long, so nothing else is decided before the backlog is read again.
+// have taken long, so nothing is decided and no verdict applied before the backlog is read again.
 func applyTriageFinished(s *State, e *Event) error {
 	if len(s.Triage.Judging) == 0 {
 		return invalidEvent(e, "no triage goes on")
@@ -544,6 +581,7 @@ func applyVerdictApplied(s *State, e *Event) error {
 	switch p.Outcome {
 	case VerdictApplied:
 		s.Triage.Verdicts = append(slices.Clone(s.Triage.Verdicts), *t.Verdict)
+		t.Rounds++
 	case VerdictLeftAlone:
 	default:
 		return invalidEvent(e, fmt.Sprintf("unknown outcome %q", p.Outcome))
@@ -572,36 +610,67 @@ func applyVerdictFailed(s *State, e *Event) error {
 	t.Reason = p.Reason
 	s.setTriaged(p.Issue, &t)
 
+	if t.Failures >= MaxApplyTries {
+		// The issue needs the user now, who is told of it after another read and not with the end of the run.
+		s.Backlog.Stale = true
+	}
+
 	return nil
 }
 
 // followTriage compares the triage with queue, the backlog that was just read: an issue that lost the triage label is
-// settled, and one that has it again is triaged anew. It returns the issues whose label muster itself removed since the
-// last read, which are no news to the user.
+// settled, one that has it again is triaged anew, and the verdict on one that is not the run's any more is dropped. It
+// returns the issues whose label muster itself removed since the last read, which are no news to the user.
 func (s *State) followTriage(queue []QueueItem) (settled []int) {
-	label := DefaultRules().TriageLabel
+	items := make(map[int]*QueueItem, len(queue))
+	for i := range queue {
+		items[queue[i].Number] = &queue[i]
+	}
 
 	for _, issue := range slices.Sorted(maps.Keys(s.Triage.Issues)) {
 		t := s.Triage.Issues[issue]
-		labeled := slices.ContainsFunc(queue, func(q QueueItem) bool { return q.Number == issue && hasLabel(q.Labels, label) })
 
-		switch {
-		case t.lags() && !labeled:
-			t.Unlabeled = true
-			s.setTriaged(issue, &t)
-
-			if t.Outcome == VerdictApplied {
-				settled = append(settled, issue)
-			}
-		case t.waits(), t.Unlabeled && !labeled, t.lags() && s.Backlog.ObservedAt.Sub(t.SettledAt) < closeGrace,
-			t.Outcome == "" && labeled:
-			// It goes on as it is. GitHub may show an old label for a moment.
-		default:
-			s.dropTriaged(func(n int, _ *TriagedIssue) bool { return n == issue })
+		next := t.after(items[issue], s.Backlog.ObservedAt)
+		if next.Unlabeled && !t.Unlabeled && t.Outcome == VerdictApplied {
+			settled = append(settled, issue)
 		}
+
+		s.setTriaged(issue, &next)
 	}
 
+	s.dropTriaged(func(_ int, t *TriagedIssue) bool { return *t == TriagedIssue{} })
+
 	return settled
+}
+
+// after returns t as it is once a read of the backlog at the time now showed the issue as item, nil when it is not in
+// scope or closed. The number of rounds is kept whatever happens.
+func (t *TriagedIssue) after(item *QueueItem, now time.Time) TriagedIssue {
+	next, anew := *t, TriagedIssue{Rounds: t.Rounds}
+	labeled := item != nil && hasLabel(item.Labels, DefaultRules().TriageLabel)
+
+	switch {
+	case t.waits():
+		// Whether an issue without the label was changed by an earlier try is found out when the verdict is applied.
+		if item == nil || (labeled && item.Status != StatusNeedsTriage) {
+			return anew
+		}
+	case t.Outcome != "" && !labeled:
+		next.Unlabeled = true
+	case t.Unlabeled:
+		return anew
+	case t.lags() && now.Sub(t.SettledAt) >= closeGrace:
+		// GitHub may show an old label for a moment, but not for so long.
+		if t.Outcome == VerdictLeftAlone {
+			return anew
+		}
+
+		next.Stuck = true
+	case t.Outcome == "" && !labeled:
+		return anew
+	}
+
+	return next
 }
 
 // triageHolds reports whether the triage of issue, which has the triage label, is muster's to finish, so that it does not

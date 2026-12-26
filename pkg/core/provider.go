@@ -29,6 +29,8 @@ const (
 	// CallPullRequests is the read of the pull requests of finished workers from GitHub, for their state and the merge
 	// gate.
 	CallPullRequests = "gh pull requests"
+	// CallTriage is what the triage reads and changes on GitHub, a refusal of a single change aside.
+	CallTriage = "gh triage"
 )
 
 // The names of the provider and call of the agent's sessions in logs written before they were agent-neutral. Such logs

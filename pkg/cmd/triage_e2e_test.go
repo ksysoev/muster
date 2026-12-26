@@ -19,11 +19,22 @@ const (
 		`{\"issue\":31,\"verdict\":\"review\",\"question\":\"Do we care?\",\"reason\":\"It is rare.\"}]}"}`
 )
 
+// committedWorld is a world whose checkout has a commit, which a triage session gets the files of.
+func committedWorld(t *testing.T) *world {
+	t.Helper()
+
+	w := newWorld(t)
+	git(t, w.repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
+		"commit", "--quiet", "--allow-empty", "-m", "first")
+
+	return w
+}
+
 // followUpWorld is a world where issue 31, a follow-up, is all there is to do.
 func followUpWorld(t *testing.T) *world {
 	t.Helper()
 
-	w := newWorld(t)
+	w := committedWorld(t)
 	for _, name := range []string{"closed-7", "closed-8"} {
 		w.write(t, "", w.github, name)
 	}
@@ -47,7 +58,7 @@ func (w *world) onGitHub(t *testing.T, name string) string {
 
 // A worker files a follow-up. It is triaged while the worker goes on, and started once the issue it waits for is closed.
 func TestRun_TriageStartsAFollowUp(t *testing.T) {
-	w := newWorld(t)
+	w := committedWorld(t)
 	w.write(t, "", w.github, "closed-8")
 	w.write(t, acceptAnswer, w.bin, "triage-answer")
 
@@ -85,7 +96,7 @@ func TestRun_TriageStartsAFollowUp(t *testing.T) {
 	assert.Equal(t, "follow-up\n", w.onGitHub(t, "labels-31"))
 	assert.Contains(t, w.onGitHub(t, "comments-31"), "**Triage: accepted.** It leaks indeed.\n\n<!-- muster-triage: ")
 
-	facts := regexp.MustCompile("`(\\S+/triage/triage\\.md)`").FindStringSubmatch(sessions[0])
+	facts := regexp.MustCompile("`(\\S+/triage/facts/triage\\.md)`").FindStringSubmatch(sessions[0])
 	require.Len(t, facts, 2)
 
 	data, err := os.ReadFile(facts[1])

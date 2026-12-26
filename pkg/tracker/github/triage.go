@@ -300,7 +300,9 @@ func (t *Tracker) AddLabel(ctx context.Context, repo string, issue int, label co
 func (t *Tracker) RemoveLabel(ctx context.Context, repo string, issue int, name string) error {
 	err := t.request(ctx, repo, "remove the label "+name+" from issue #"+strconv.Itoa(issue), "DELETE",
 		issuePath(issue, "labels", url.PathEscape(name)))
-	if hasStatus(err, "HTTP 404") {
+
+	// GitHub also answers with 404 when the account may not change the issue, in other words.
+	if hasStatus(err, "Label does not exist") {
 		return nil
 	}
 
@@ -312,11 +314,11 @@ func issuePath(issue int, elem ...string) string {
 	return "issues/" + strconv.Itoa(issue) + "/" + strings.Join(elem, "/")
 }
 
-// hasStatus reports whether err is from a call that GitHub answered with status, such as "HTTP 404".
-func hasStatus(err error, status string) bool {
+// hasStatus reports whether err is from a call that GitHub answered with text, a status such as "HTTP 404" or a message.
+func hasStatus(err error, text string) bool {
 	var cmdErr *CommandError
 
-	return errors.As(err, &cmdErr) && strings.Contains(cmdErr.Stderr, status)
+	return errors.As(err, &cmdErr) && strings.Contains(cmdErr.Stderr, text)
 }
 
 // request sends a request with method to path below repo in GitHub's REST API, with the fields as gh takes them. what

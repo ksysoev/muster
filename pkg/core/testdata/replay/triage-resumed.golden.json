@@ -38,28 +38,6 @@
           }
         }
       ],
-      "seq": 5
-    },
-    {
-      "commands": [
-        {
-          "id": "apply_verdict/1",
-          "type": "apply_verdict",
-          "payload": {
-            "add_label": {
-              "name": "needs-review",
-              "color": "d93f0b",
-              "description": "Waits for a person to decide"
-            },
-            "repo": "o/r",
-            "verdict": "review",
-            "comment": "**Triage: needs review.** Do we want it?\n\nA product decision.\n\n\u003c!-- muster-triage: 1797501780-5 --\u003e",
-            "marker": "\u003c!-- muster-triage: 1797501780-5 --\u003e",
-            "remove_label": "needs-triage",
-            "issue": 1
-          }
-        }
-      ],
       "seq": 8
     },
     {
@@ -120,6 +98,11 @@
       "1": "needs-review"
     },
     "triage": {
+      "issues": {
+        "1": {
+          "rounds": 1
+        }
+      },
       "verdicts": [
         {
           "verdict": "review",

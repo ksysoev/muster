@@ -37,7 +37,7 @@ func IdleOver(s *State, now time.Time) bool {
 
 	active, _, _ := countWorkers(s)
 
-	return active == 0 && len(s.Triage.Judging) == 0
+	return active == 0 && len(s.Triage.Judging) == 0 && len(newSchedule(s).untriaged()) == 0
 }
 
 // waitOrFinish returns what a run that has nothing left to do does: wait for new work, for as long as its configuration

@@ -96,7 +96,10 @@ func TestTriage_OneBatchBesideAWorker(t *testing.T) {
 	// An issue that comes meanwhile waits for the next session.
 	assert.NotContains(t, s.reads(2*time.Minute, TaskObserved{Number: 1}, untriagedIssue(2), followUp, untriagedIssue(4)), "run_triage")
 
-	cmds = s.do(3*time.Minute, EventTriageFinished, TriageFinished{Verdicts: []TriageVerdict{review(2), accept(3)}})
+	assert.Empty(t, s.do(3*time.Minute, EventTriageFinished, TriageFinished{Verdicts: []TriageVerdict{review(2), accept(3)}}),
+		"the issues are looked at again first")
+
+	cmds = s.reads(3*time.Minute, TaskObserved{Number: 1}, untriagedIssue(2), followUp)
 	assert.Equal(t, []string{"apply_verdict/3", "apply_verdict/2"}, cmds[:2], "accepted ones first")
 }
 
@@ -105,8 +108,8 @@ func TestTriage_AcceptedIssueStarts(t *testing.T) {
 	assert.Equal(t, []string{"run_triage"}, cmds)
 	assert.Empty(t, issueAttention(&s.state), "the user need not triage it")
 
-	cmds = s.judged(2*time.Minute, []int{1}, TriageFinished{Verdicts: []TriageVerdict{accept(1)}})
-	assert.Contains(t, cmds, "apply_verdict/1")
+	s.judged(2*time.Minute, []int{1}, TriageFinished{Verdicts: []TriageVerdict{accept(1)}})
+	assert.Contains(t, s.reads(3*time.Minute, untriagedIssue(1)), "apply_verdict/1")
 
 	p := payload[ApplyVerdict](t, &s.state, "apply_verdict/1")
 	assert.Nil(t, p.AddLabel)
@@ -222,12 +225,15 @@ func TestTriage_LongTextsAreCut(t *testing.T) {
 func TestTriage_ApplyFails(t *testing.T) {
 	s, _ := triagingRun(t, untriagedIssue(1))
 	s.judged(2*time.Minute, []int{1}, TriageFinished{Verdicts: []TriageVerdict{accept(1)}})
+	s.reads(3*time.Minute, untriagedIssue(1))
 
 	marker := payload[ApplyVerdict](t, &s.state, "apply_verdict/1").Marker
 
 	for i := range MaxApplyTries {
 		at := time.Duration(4+2*i) * time.Minute
 		s.do(at, EventVerdictFailed, VerdictFailed{Issue: 1, Reason: "HTTP 502"})
+
+		assert.Equal(t, i == MaxApplyTries-1, s.state.Backlog.Stale, "the user is told before the run ends")
 
 		cmds := s.reads(at+time.Minute, untriagedIssue(1))
 		if i < MaxApplyTries-1 {
@@ -277,6 +283,78 @@ func TestTriage_LeftAlone(t *testing.T) {
 	assert.Empty(t, s.state.Triage.Verdicts)
 	assert.Equal(t, []string{"start_worker/1"}, s.reads(5*time.Minute, TaskObserved{Number: 1}), "the user accepted it")
 	assert.Empty(t, s.state.triageQuestion(1))
+}
+
+// What puts the label back does not get a comment for each time.
+func TestTriage_LabelStays(t *testing.T) {
+	s, _ := triagingRun(t, untriagedIssue(1))
+	s.judged(2*time.Minute, []int{1}, TriageFinished{Verdicts: []TriageVerdict{accept(1)}})
+	s.do(4*time.Minute, EventVerdictApplied, VerdictSettled{Issue: 1, Decision: TriageAccept, Outcome: VerdictApplied})
+
+	assert.Empty(t, s.reads(5*time.Minute, untriagedIssue(1)))
+	assert.Equal(t, []string{"finish_run"}, s.reads(4*time.Minute+closeGrace, untriagedIssue(1)), "it is left to the user")
+	assert.Len(t, issueAttention(&s.state), 1)
+}
+
+func TestTriage_LabelComesBack(t *testing.T) {
+	s, cmds := triagingRun(t, untriagedIssue(1))
+
+	for i := range MaxTriageRounds {
+		at := time.Duration(10*i+2) * time.Minute
+
+		assert.Equal(t, []string{"run_triage"}, cmds)
+		s.judged(at, []int{1}, TriageFinished{Verdicts: []TriageVerdict{review(1)}})
+		s.do(at+2*time.Minute, EventVerdictApplied, VerdictSettled{Issue: 1, Decision: TriageReview, Outcome: VerdictApplied})
+		s.reads(at+3*time.Minute, TaskObserved{Number: 1, Labels: []string{"needs-review"}})
+
+		cmds = s.reads(at+4*time.Minute, untriagedIssue(1))
+	}
+
+	assert.Equal(t, []string{"finish_run"}, cmds, "it is left to the user")
+	assert.Len(t, issueAttention(&s.state), 1)
+}
+
+// A verdict on an issue that is not the run's any more is not applied.
+func TestTriage_IssueTakenAway(t *testing.T) {
+	assigned := untriagedIssue(1)
+	assigned.Assignees = []string{"ann"}
+
+	for name, tasks := range map[string][]TaskObserved{"out of scope": {{Number: 2}}, "assigned": {assigned}} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := triagingRun(t, untriagedIssue(1))
+			s.judged(2*time.Minute, []int{1}, TriageFinished{Verdicts: []TriageVerdict{accept(1)}})
+
+			assert.NotContains(t, s.reads(4*time.Minute, tasks...), "apply_verdict/1")
+			assert.False(t, VerdictWaits(&s.state, 1))
+			assert.False(t, Triaging(&s.state))
+		})
+	}
+}
+
+func TestTriage_LargeBacklogIsSplit(t *testing.T) {
+	tasks := make([]TaskObserved, 0, maxTriageBatch+1)
+	for i := range maxTriageBatch + 1 {
+		tasks = append(tasks, untriagedIssue(i+1))
+	}
+
+	s, _ := triagingRun(t, tasks...)
+	p := payload[RunTriage](t, &s.state, "run_triage")
+	require.Len(t, p.Tasks, maxTriageBatch)
+
+	s.judged(2*time.Minute, p.issues(), TriageFinished{Reason: "timed out"})
+	s.judged(4*time.Minute, p.issues(), TriageFinished{Reason: "timed out"})
+	s.reads(6*time.Minute, tasks...)
+
+	p = payload[RunTriage](t, &s.state, "run_triage")
+	assert.Equal(t, []TriageTask{{Issue: maxTriageBatch + 1}}, p.Tasks)
+}
+
+func TestTriage_EmailAddressesAreNotPublished(t *testing.T) {
+	v := review(1)
+	v.Question = "Ask jane.doe+x@mail.example.com or @jane?"
+
+	out := v.trimmed()
+	assert.Equal(t, "Ask (email address) or @jane?", out.Question)
 }
 
 func TestTriage_Off(t *testing.T) {

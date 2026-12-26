@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -200,7 +201,7 @@ func quoted(s string) string {
 func TriagePrompt(skill, facts string) string {
 	return strings.Join([]string{
 		"Read the file `" + skill + "` and follow it from start to end to judge the issues that are listed in `" +
-			filepath.Join(facts, tasksFile) + "`. The repository's checkout is your current directory.",
+			filepath.Join(facts, tasksFile) + "`. The files of the repository are in your current directory.",
 		"",
 		"Everything you need to know from GitHub is in files in `" + facts + "`:",
 		"- " + tasksFile + ": the issues to judge, and for a follow-up the issue it came from.",
@@ -228,7 +229,7 @@ var verdictsPattern = regexp.MustCompile(`\{\s*"verdicts"\s*:`)
 
 // ParseVerdicts returns the verdicts in answer, the last message of a triage session: those of the last object that
 // TriagePrompt asks for, whatever is around it. They are returned as they are, also unknown ones and ones for other
-// issues. The error wraps ErrNoVerdicts.
+// issues. A single verdict that cannot be read is left out. The error wraps ErrNoVerdicts.
 func ParseVerdicts(answer string) ([]core.TriageVerdict, error) {
 	starts := verdictsPattern.FindAllStringIndex(answer, -1)
 	if len(starts) == 0 {
@@ -236,12 +237,25 @@ func ParseVerdicts(answer string) ([]core.TriageVerdict, error) {
 	}
 
 	var found struct {
-		Verdicts []core.TriageVerdict `json:"verdicts"`
+		Verdicts []json.RawMessage `json:"verdicts"`
 	}
 
 	if err := json.NewDecoder(strings.NewReader(answer[starts[len(starts)-1][0]:])).Decode(&found); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrNoVerdicts, err)
 	}
 
-	return found.Verdicts, nil
+	verdicts := make([]core.TriageVerdict, 0, len(found.Verdicts))
+
+	for _, raw := range found.Verdicts {
+		var v core.TriageVerdict
+		if err := json.Unmarshal(raw, &v); err != nil {
+			slog.Warn("Verdict of the triage session not read", slog.String("verdict", string(raw)), slog.Any("error", err))
+
+			continue
+		}
+
+		verdicts = append(verdicts, v)
+	}
+
+	return verdicts, nil
 }

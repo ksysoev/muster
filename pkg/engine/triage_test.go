@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +23,8 @@ type triageFixture struct {
 	advisor *mocks.MockAdvisor
 	changes *mocks.MockTriageTracker
 	inline  bool
+	// backlogEvery is the interval between reads of the backlog, the default when zero.
+	backlogEvery time.Duration
 }
 
 func newTriageFixture(t *testing.T) *triageFixture {
@@ -40,7 +43,8 @@ func (f *triageFixture) run(ctx context.Context) error {
 
 	return New(Config{
 		Store: f.store, Tracker: f.tracker, Forge: f.forge, Runtime: f.runtime, Advisor: f.advisor, TriageTracker: f.changes,
-		PollInterval: time.Millisecond, PullRequestInterval: time.Nanosecond, Clock: &tickingClock{}, Hints: claude.Hints{},
+		PollInterval: time.Millisecond, PullRequestInterval: time.Nanosecond, BacklogInterval: f.backlogEvery,
+		Clock: &tickingClock{}, Hints: claude.Hints{},
 		inline: f.inline,
 		OnEvent: func(e core.Event, s *core.State) {
 			f.events = append(f.events, e)
@@ -64,6 +68,11 @@ func (f *triageFixture) judges(err error, verdicts ...core.TriageVerdict) {
 
 	f.changes.EXPECT().ReadTriageFacts(mock.Anything, seven).Return(facts, nil).Once()
 	f.advisor.EXPECT().Triage(mock.Anything, seven, &facts).Return(verdicts, err).Once()
+
+	// The issue is looked at again before a verdict is applied.
+	if len(verdicts) > 0 {
+		f.labeled("needs-triage")
+	}
 }
 
 // looks expects one look at issue 7 before its verdict is applied.
@@ -212,18 +221,93 @@ func TestEngine_Triage_ChangeIssue(t *testing.T) {
 	}
 }
 
+// GitHub refuses the calls of the triage for a while: that is no try of a session and no failure of a verdict.
+func TestEngine_Triage_RateLimited(t *testing.T) {
+	// The clock of the engine moves on by a millisecond with each look at it.
+	limit := func(reset time.Duration) error {
+		return &core.RateLimitError{Err: errors.New("secondary rate limit"), Reset: startTime.Add(reset)}
+	}
+
+	f := newTriageFixture(t)
+	f.labeled("needs-triage")
+	f.changes.EXPECT().ReadTriageFacts(mock.Anything, mock.Anything).Return(core.TriageFacts{}, limit(40*time.Millisecond)).Once()
+	f.judges(nil, reviewSeven)
+	f.looks(core.IssueState{}, limit(400*time.Millisecond))
+	f.looks(waitsForTriage, nil)
+	f.changes.EXPECT().CommentIssue(mock.Anything, "o/r", 7, mock.Anything).Return(nil).Once()
+	f.changes.EXPECT().AddLabel(mock.Anything, "o/r", 7, mock.Anything).Return(nil).Once()
+	f.changes.EXPECT().RemoveLabel(mock.Anything, "o/r", 7, "needs-triage").Return(nil).Once()
+	f.labeled("needs-triage").Times(2)
+	f.labeled("needs-review")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	require.NoError(t, f.run(ctx))
+	require.NoError(t, ctx.Err())
+	assert.Contains(t, f.types(), core.EventProviderDegraded)
+	assert.NotContains(t, f.types(), core.EventVerdictFailed)
+	assert.Empty(t, f.state.Degraded)
+	assert.Zero(t, f.state.Triage.Issues[7].Tries)
+	assert.Equal(t, core.VerdictApplied, f.state.Triage.Issues[7].Outcome)
+}
+
 // Whatever goes wrong with the session, the issue is judged once more and then left to the user.
 func TestEngine_Triage_SessionFails(t *testing.T) {
 	f := newTriageFixture(t)
-	f.labeled("needs-triage").Times(3)
+	f.labeled("needs-triage").Times(0) // any number
 	f.judges(errors.New("no luck"))
-	f.changes.EXPECT().ReadTriageFacts(mock.Anything, mock.Anything).Return(core.TriageFacts{}, errors.New("HTTP 502")).Once()
+	f.changes.EXPECT().ReadTriageFacts(mock.Anything, mock.Anything).Return(core.TriageFacts{}, errors.New("HTTP 502")).
+		Times(maxFactsFailures)
 
 	require.NoError(t, f.run(t.Context()))
 	assert.Equal(t, core.ReasonNothingReady, f.state.Run.FinishReason)
 	assert.Equal(t, 2, f.state.Triage.Issues[7].Tries)
-	assert.Equal(t, "HTTP 502", f.state.Triage.Issues[7].Reason)
+	assert.Equal(t, "HTTP 502", f.state.Triage.Issues[7].Reason, "a read that fails again and again counts as well")
 	assert.Empty(t, f.changed())
+}
+
+// While a verdict is applied beside the loop the backlog is not read: it could show the issue halfway.
+func TestEngine_Triage_BacklogWaitsForVerdicts(t *testing.T) {
+	f := newTriageFixture(t)
+	f.inline, f.backlogEvery = false, time.Nanosecond
+
+	applying := atomic.Bool{}
+
+	f.tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "", 0).
+		RunAndReturn(func(context.Context, string, string, int) (core.BacklogRead, error) {
+			assert.False(t, applying.Load())
+
+			label := "needs-triage"
+			if len(f.state.Triage.Verdicts) > 0 {
+				label = "needs-review"
+			}
+
+			return core.BacklogRead{
+				Backlog: core.BacklogObserved{Repo: "o/r", Viewer: "me", OpenIssues: []int{7}, Tasks: []int{7}},
+				Tasks:   []core.TaskObserved{{Number: 7, Title: "Issue", Labels: []string{label}}},
+			}, nil
+		})
+	f.changes.EXPECT().ReadTriageFacts(mock.Anything, mock.Anything).Return(core.TriageFacts{}, nil).Once()
+	f.advisor.EXPECT().Triage(mock.Anything, mock.Anything, mock.Anything).Return([]core.TriageVerdict{reviewSeven}, nil).Once()
+	f.looks(waitsForTriage, nil)
+	f.changes.EXPECT().CommentIssue(mock.Anything, "o/r", 7, mock.Anything).
+		RunAndReturn(func(context.Context, string, int, string) error {
+			applying.Store(true)
+			time.Sleep(30 * time.Millisecond)
+			applying.Store(false)
+
+			return nil
+		}).Once()
+	f.changes.EXPECT().AddLabel(mock.Anything, "o/r", 7, mock.Anything).Return(nil).Once()
+	f.changes.EXPECT().RemoveLabel(mock.Anything, "o/r", 7, "needs-triage").Return(nil).Once()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	require.NoError(t, f.run(ctx))
+	require.NoError(t, ctx.Err())
+	assert.Equal(t, core.ReasonNothingReady, f.state.Run.FinishReason)
 }
 
 // The run is interrupted while a session goes on beside the loop. That is no try, and the next run starts a new one.

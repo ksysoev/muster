@@ -239,6 +239,7 @@ func TestTracker_RemoveLabel(t *testing.T) {
 	}{
 		"there":     {},
 		"not there": {err: ghFailure("gh: Label does not exist (HTTP 404)")},
+		"no access": {err: ghFailure("gh: Not Found (HTTP 404)"), fails: true},
 		"fails":     {err: ghFailure("gh: HTTP 502"), fails: true},
 	} {
 		t.Run(name, func(t *testing.T) {
