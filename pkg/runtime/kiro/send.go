@@ -275,7 +275,7 @@ func (r *Runtime) resume(dir string, j *job, trust, text string) (int, error) {
 	defer func() { _ = stderr.Close() }()
 
 	// The session id comes right after --resume-id and is followed by another argument, as processes.kiro looks for it.
-	args := []string{"chat", "--resume-id", j.SessionID, "--no-interactive", "--output-format", "stream-json", trust, text}
+	args := []string{chatCommand, "--resume-id", j.SessionID, noInteractive, outputFormat, streamJSON, trust, text}
 
 	env := append(os.Environ(), jobEnv+"="+dir)
 

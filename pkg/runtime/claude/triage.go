@@ -9,9 +9,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/proc"
 	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 )
 
@@ -67,7 +69,7 @@ func (a *Advisor) Triage(ctx context.Context, cmd core.RunTriage, facts *core.Tr
 		}
 	}()
 
-	if err := exportCommitted(ctx, a.dir, repo); err != nil {
+	if err := workfiles.ExportCommitted(ctx, git, a.dir, repo); err != nil {
 		return nil, err
 	}
 
@@ -87,7 +89,7 @@ func (a *Advisor) Triage(ctx context.Context, cmd core.RunTriage, facts *core.Tr
 // asked.
 func (a *Advisor) args(dir string) []string {
 	return []string{
-		"-p", workfiles.TriagePrompt(a.skill, dir), "--output-format", "json", "--no-session-persistence",
+		"-p", workfiles.TriagePrompt(a.skill, dir, ""), "--output-format", "json", "--no-session-persistence",
 		"--restricted", "--strict-mcp-config", "--permission-mode", "dontAsk", "--tools=Read,Grep,Glob", "--disallowedTools=mcp__*",
 		"--add-dir=" + dir, "--add-dir=" + filepath.Dir(a.skill),
 	}
@@ -119,4 +121,18 @@ func readAnswer(out *Output, runErr error) (string, error) {
 	default:
 		return result.Result, nil
 	}
+}
+
+// git runs git with args in the directory dir and returns its standard output. stdin is what it reads. A call takes at most
+// two minutes, also when ctx has more time.
+func git(ctx context.Context, dir string, stdin []byte, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, defaultCallTimeout)
+	defer cancel()
+
+	out, f := proc.Run(ctx, proc.Command{Path: "git", Dir: dir, Args: args, Stdin: stdin, Group: proc.GroupOwn})
+	if f == nil {
+		return out.Stdout, nil
+	}
+
+	return nil, fmt.Errorf("git %s: %w: %s", args[0], cmp.Or(f.CtxErr, f.Err), strings.TrimSpace(string(out.Stderr)))
 }

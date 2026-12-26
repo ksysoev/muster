@@ -34,6 +34,8 @@ type Command struct {
 	Dir string
 	// Args are the arguments of the program.
 	Args []string
+	// Env are variables, as NAME=value, that are set in addition to those of muster itself, and win over them.
+	Env []string
 	// Stdin is what the program reads from its standard input, nothing when empty.
 	Stdin []byte
 	// Timeout limits the run only when the context has no deadline; 0 adds no limit.
@@ -87,6 +89,10 @@ func Run(ctx context.Context, c Command) (Output, *Failure) { //nolint:gocritic 
 	cmd.Stderr = &stderr
 	cmd.WaitDelay = waitDelay
 	setGroup(cmd, c.Group)
+
+	if len(c.Env) > 0 {
+		cmd.Env = append(cmd.Environ(), c.Env...)
+	}
 
 	if len(c.Stdin) > 0 {
 		cmd.Stdin = bytes.NewReader(c.Stdin)

@@ -202,12 +202,18 @@ func quoted(s string) string {
 }
 
 // TriagePrompt returns the prompt of a triage session: to follow the skill in the file skill for the issues in the
-// directory facts, which WriteFacts wrote, and how to answer. The format of the answer is what ParseVerdicts reads, so
-// it is told here and holds whatever the skill says.
-func TriagePrompt(skill, facts string) string {
+// directory facts, which WriteFacts wrote, and how to answer. The files of the repository are in the directory repo, the
+// current one when it is empty. The format of the answer is what ParseVerdicts reads, so it is told here and holds
+// whatever the skill says.
+func TriagePrompt(skill, facts, repo string) string {
+	where := "your current directory"
+	if repo != "" {
+		where = "`" + repo + "`"
+	}
+
 	return strings.Join([]string{
 		"Read the file `" + skill + "` and follow it from start to end to judge the issues that are listed in `" +
-			filepath.Join(facts, tasksFile) + "`. The files of the repository are in your current directory.",
+			filepath.Join(facts, tasksFile) + "`. The files of the repository are in " + where + ".",
 		"",
 		"Everything you need to know from GitHub is in files in `" + facts + "`:",
 		"- " + tasksFile + ": the issues to judge, and for a follow-up the issue it came from.",
