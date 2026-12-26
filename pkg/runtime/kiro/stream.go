@@ -17,6 +17,8 @@ import (
 
 // Event types of the stream of kiro-cli chat --output-format stream-json. Any other type is ignored.
 const (
+	// eventRunStarted is the first event of a run. It names the engine.
+	eventRunStarted = "runStarted"
 	// eventRunFinished is the last event of a run: the turn ended.
 	eventRunFinished = "runFinished"
 	// statusSuccess is the status of a run that ended its turn normally.
@@ -32,7 +34,7 @@ const (
 	// tailSize is how much of a stream is read first, from its end, to find how the run finished. Streams can be large
 	// and are read at every poll.
 	tailSize = 1 << 20
-	// headSize is how much of a stream is read to find its session id. It is in the first few events.
+	// headSize is how much of a stream is read to find its engine and its session id. They are in the first few events.
 	headSize = 1 << 20
 	// maxAsk is the most characters of what a worker asks that are kept.
 	maxAsk = 2000
@@ -52,6 +54,7 @@ type event struct {
 		StopReason string `json:"stopReason"`
 		FinalText  string `json:"finalText"`
 		Message    string `json:"message"`
+		Engine     string `json:"engine"`
 		Update     struct {
 			Meta struct {
 				Kiro struct {
@@ -91,13 +94,35 @@ func (f *finish) question() string {
 // readSessionID returns the session id of the first event in the stream at path that has one, or "" when there is none
 // yet. A missing stream has none.
 func readSessionID(path string) (string, error) {
+	e, err := firstEvent(path, func(e *event) bool { return e.Data.SessionID != "" })
+	if err != nil {
+		return "", fmt.Errorf("failed to look for the session id: %w", err)
+	}
+
+	return e.Data.SessionID, nil
+}
+
+// readEngine returns the engine that the first run in the stream at path ran on, such as engineV3, or "" when the stream
+// does not say. The session stays with that engine. A missing stream says nothing.
+func readEngine(path string) (string, error) {
+	e, err := firstEvent(path, func(e *event) bool { return e.Type == eventRunStarted })
+	if err != nil {
+		return "", fmt.Errorf("failed to look for the engine: %w", err)
+	}
+
+	return e.Data.Engine, nil
+}
+
+// firstEvent returns the first event for which match is true in the first headSize bytes of the stream at path, the
+// zero event when there is none. A missing stream has none.
+func firstEvent(path string, match func(e *event) bool) (event, error) {
 	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
+		return event{}, nil
 	}
 
 	if err != nil {
-		return "", fmt.Errorf("failed to open the stream: %w", err)
+		return event{}, fmt.Errorf("failed to open the stream: %w", err)
 	}
 
 	defer func() { _ = f.Close() }()
@@ -109,17 +134,17 @@ func readSessionID(path string) (string, error) {
 		var e event
 
 		// A line that is not JSON, such as the last one while it is written, is skipped.
-		if json.Unmarshal(sc.Bytes(), &e) == nil && e.Data.SessionID != "" {
-			return e.Data.SessionID, nil
+		if json.Unmarshal(sc.Bytes(), &e) == nil && match(&e) {
+			return e, nil
 		}
 	}
 
-	// A line longer than headSize says nothing about the session id either.
+	// A line longer than headSize is not one of the first events that muster looks for.
 	if err := sc.Err(); err != nil && !errors.Is(err, bufio.ErrTooLong) {
-		return "", fmt.Errorf("failed to look for the session id: %w", err)
+		return event{}, fmt.Errorf("failed to read the stream: %w", err)
 	}
 
-	return "", nil
+	return event{}, nil
 }
 
 // resumed is what a run that resumes a session wrote to the stream.
@@ -261,13 +286,19 @@ func lastLine(path string) string {
 	}
 
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	line := strings.Map(func(r rune) rune {
+
+	return clean(lines[len(lines)-1])
+}
+
+// clean returns line without control characters and surrounding space, cut to maxWhy characters, to be quoted.
+func clean(line string) string {
+	line = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '
 		}
 
 		return r
-	}, lines[len(lines)-1])
+	}, line)
 
 	return shorten(strings.TrimSpace(line), maxWhy)
 }

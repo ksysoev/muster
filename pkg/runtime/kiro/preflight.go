@@ -30,8 +30,9 @@ const preflightTimeout = 30 * time.Second
 // billingReminder is printed when a new run starts.
 const billingReminder = "Reminder: Kiro workers use the credits of your Kiro plan."
 
-// CheckAgents returns an error when kiro-cli is not installed, wrapping ErrNotFound, or not logged in, wrapping
-// ErrNotLoggedIn: workers could not start then.
+// CheckAgents returns an error when kiro-cli is not installed, wrapping ErrNotFound, does not know the engine of the
+// workers, wrapping ErrNoEngine, or is not logged in, wrapping ErrNotLoggedIn: workers could not start then. Whether the
+// engine works shows only when a worker is started.
 func (r *Runtime) CheckAgents(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, preflightTimeout)
 	defer cancel()
@@ -44,9 +45,21 @@ func (r *Runtime) CheckAgents(ctx context.Context) error {
 		return fmt.Errorf("kiro-cli does not work: %w", err)
 	}
 
-	out, err := r.runner.Run(ctx, r.dir, kiroCLI, []string{"whoami"})
-
 	var exitErr *CommandError
+
+	// With --help nothing is started: kiro-cli only reads its arguments, and refuses those that it does not know.
+	_, err := r.runner.Run(ctx, r.dir, kiroCLI, []string{chatCommand, engineFlag, "--help"})
+
+	switch {
+	case errors.As(err, &exitErr) && refusesEngine(exitErr.Message):
+		why, _, _ := strings.Cut(exitErr.Message, "\n")
+
+		return fmt.Errorf("%w (%s)", ErrNoEngine, clean(why))
+	case err != nil:
+		return fmt.Errorf("failed to check that kiro-cli knows its %s engine: %w", engineV3, err)
+	}
+
+	out, err := r.runner.Run(ctx, r.dir, kiroCLI, []string{"whoami"})
 
 	switch {
 	case errors.As(err, &exitErr):

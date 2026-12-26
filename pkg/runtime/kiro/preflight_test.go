@@ -18,11 +18,17 @@ func TestRuntime_CheckAgents(t *testing.T) {
 		want      error
 		name      string
 		path      string
+		says      string
 		loggedOut bool
+		noEngine  bool
 	}{
 		{name: "installed and logged in"},
-		{name: "not installed", path: "muster-test-no-such-kiro-cli", want: ErrNotFound},
-		{name: "logged out", loggedOut: true, want: ErrNotLoggedIn},
+		{name: "not installed", path: "muster-test-no-such-kiro-cli", want: ErrNotFound, says: "kiro-cli login"},
+		{name: "logged out", loggedOut: true, want: ErrNotLoggedIn, says: "kiro-cli login"},
+		{
+			name: "does not know the engine", noEngine: true, want: ErrNoEngine,
+			says: "update Kiro CLI with kiro-cli update (error: unexpected argument '--agent-engine' found)",
+		},
 	}
 
 	for _, tt := range tests {
@@ -37,6 +43,10 @@ func TestRuntime_CheckAgents(t *testing.T) {
 				t.Setenv("FAKE_LOGGED_OUT", "1")
 			}
 
+			if tt.noEngine {
+				t.Setenv("FAKE_NO_ENGINE", "1")
+			}
+
 			err := tr.r.CheckAgents(t.Context())
 
 			if tt.want == nil {
@@ -46,9 +56,20 @@ func TestRuntime_CheckAgents(t *testing.T) {
 			}
 
 			require.ErrorIs(t, err, tt.want)
-			assert.ErrorContains(t, err, "kiro-cli login", "the message says what to do")
+			assert.ErrorContains(t, err, tt.says, "the message says what to do")
 		})
 	}
+}
+
+// A check of the engine that fails for another reason does not send the user to update Kiro CLI.
+func TestRuntime_CheckAgents_ChatFails(t *testing.T) {
+	tr := newTestRepo(t)
+	writeFile(t, "#!/bin/sh\n[ \"$1\" != chat ] || { echo 'error: bad settings' >&2; exit 1; }\n", tr.fake)
+
+	err := tr.r.CheckAgents(t.Context())
+
+	require.NotErrorIs(t, err, ErrNoEngine)
+	require.ErrorContains(t, err, "error: bad settings")
 }
 
 func TestRuntime_CheckSkill(t *testing.T) {

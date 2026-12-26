@@ -174,13 +174,23 @@ func (r *Runtime) deliver(ctx context.Context, dir string, j *job, text string) 
 
 	var before streamState
 
+	// The run writes to the end of the error file: what is there before says nothing about it.
+	if info, err := os.Stat(filepath.Join(dir, stderrFile)); err == nil {
+		before.stderrSize = info.Size()
+	}
+
 	info, err := os.Stat(stream)
 
 	switch {
 	case err == nil:
-		before = streamState{size: info.Size(), modTime: info.ModTime(), existed: true}
+		before.size, before.modTime, before.existed = info.Size(), info.ModTime(), true
 	case !errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("%w: failed to read %s: %w", core.ErrNotSent, stream, err)
+	}
+
+	before.engine, err = readEngine(stream)
+	if err != nil {
+		return fmt.Errorf("%w: %w", core.ErrNotSent, err)
 	}
 
 	trust, err := r.resumeTrust(j)
@@ -188,7 +198,7 @@ func (r *Runtime) deliver(ctx context.Context, dir string, j *job, text string) 
 		return fmt.Errorf("%w: %w", core.ErrNotSent, err)
 	}
 
-	pid, err := r.resume(dir, j, trust, text)
+	pid, err := r.resume(dir, j, before.engine, trust, text)
 	if err != nil {
 		return fmt.Errorf("%w: %w", core.ErrNotSent, err)
 	}
@@ -258,8 +268,9 @@ func validName(name string) bool {
 }
 
 // resume starts kiro-cli chat --resume-id with text for the job j in the job directory dir, detached in its worktree,
-// and returns its process id.
-func (r *Runtime) resume(dir string, j *job, trust, text string) (int, error) {
+// and returns its process id. engine is the one that the worker runs on, which is named only when it is
+// engineV3.
+func (r *Runtime) resume(dir string, j *job, engine, trust, text string) (int, error) {
 	stdout, err := os.OpenFile(filepath.Join(dir, streamFile), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
 		return 0, fmt.Errorf("failed to open the stream file: %w", err)
@@ -275,7 +286,14 @@ func (r *Runtime) resume(dir string, j *job, trust, text string) (int, error) {
 	defer func() { _ = stderr.Close() }()
 
 	// The session id comes right after --resume-id and is followed by another argument, as processes.kiro looks for it.
-	args := []string{chatCommand, "--resume-id", j.SessionID, noInteractive, outputFormat, streamJSON, trust, text}
+	args := []string{chatCommand, "--resume-id", j.SessionID, noInteractive}
+
+	// A session stays with the engine it was started on. A worker of an older muster may run on another one.
+	if engine == engineV3 {
+		args = append(args, engineFlag)
+	}
+
+	args = append(args, outputFormat, streamJSON, trust, text)
 
 	env := append(os.Environ(), jobEnv+"="+dir)
 
@@ -286,8 +304,12 @@ func (r *Runtime) resume(dir string, j *job, trust, text string) (int, error) {
 type streamState struct {
 	// modTime is when the stream was last written.
 	modTime time.Time
+	// engine is the engine that the worker runs on, see readEngine.
+	engine string
 	// size is the size of the stream.
 	size int64
+	// stderrSize is the size of the error file next to it.
+	stderrSize int64
 	// existed is false when there was no stream.
 	existed bool
 }
@@ -315,8 +337,7 @@ func (r *Runtime) awaitTaken(ctx context.Context, dir string, j *job, before *st
 			return nil
 		case !running && (!res.sessions || res.runError != "" || res.failed != ""):
 			// A run that failed before the message got its id did not take it, also after it loaded the session.
-			why := cmp.Or(res.runError, finishedWith(res.failed), lastLine(filepath.Join(dir, stderrFile)))
-			err := fmt.Errorf("%w: kiro-cli exited before it took the message: %s", core.ErrNotSent, orNothing(why))
+			err := fmt.Errorf("%w: %w", core.ErrNotSent, notTaken(&res, filepath.Join(dir, stderrFile), before))
 
 			return errors.Join(err, restoreStream(stream, before))
 		case !running:
@@ -332,6 +353,21 @@ func (r *Runtime) awaitTaken(ctx context.Context, dir string, j *job, before *st
 		case <-time.After(r.poll):
 		}
 	}
+}
+
+// notTaken returns the error for a resumed run that exited before it took its message, from what it wrote: res to the
+// stream, and the file at stderr after what was there before. It wraps ErrNoEngine or ErrEngineFailed when the engine was
+// named and is why.
+func notTaken(res *resumed, stderr string, before *streamState) error {
+	if before.engine == engineV3 && !res.sessions {
+		if err := engineError(res.runError, stderr, before.stderrSize); err != nil {
+			return fmt.Errorf("kiro-cli exited before it took the message: %w", err)
+		}
+	}
+
+	why := cmp.Or(res.runError, finishedWith(res.failed), lastLine(stderr))
+
+	return fmt.Errorf("kiro-cli exited before it took the message: %s", orNothing(why))
 }
 
 // finishedWith returns what a turn that finished with status says, "" for none.

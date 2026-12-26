@@ -123,7 +123,7 @@ func (a *Advisor) Triage(ctx context.Context, cmd core.RunTriage, facts *core.Tr
 // because kiro-cli chooses another one for a chat like this, which does not know the permissions of the agent.
 func triageArgs(prompt string) []string {
 	return []string{
-		chatCommand, noInteractive, "--agent-engine=v3", outputFormat, streamJSON, "--agent", triageAgent, "--trust-tools=", prompt,
+		chatCommand, noInteractive, engineFlag, outputFormat, streamJSON, "--agent", triageAgent, "--trust-tools=", prompt,
 	}
 }
 
