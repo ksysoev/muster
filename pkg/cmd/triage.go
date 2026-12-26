@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -35,22 +34,31 @@ func noTriageNotice(cfg *runConfig) string {
 type triagePorts struct {
 	advisor core.Advisor
 	tracker core.TriageTracker
+	// skill is the name of the installed skill that a triage follows, empty for a file.
+	skill string
 }
 
 // newTriage returns the ports for the triage of the run of cfg, whose checkout is settled, none when it does not triage.
-// The triage skill is written below stateHome, and what a session reads goes to a directory in runDir, the run's own.
+// The built-in triage skill is written below stateHome when no other is chosen, and what a session reads goes to a
+// directory in runDir, the run's own.
 func newTriage(cfg *runConfig, tracker core.TriageTracker, stateHome, runDir string) (triagePorts, error) {
 	if !cfg.triages() {
 		return triagePorts{}, nil
 	}
 
-	skill, err := skills.InstallTriage(stateHome)
+	skill, err := preparedSkill(keyTriageSkill, cfg.TriageSkill, stateHome, skills.InstallTriage)
 	if err != nil {
-		return triagePorts{}, fmt.Errorf("nothing was started: %w", err)
+		return triagePorts{}, err
+	}
+
+	configDir, err := claude.ConfigDir()
+	if err != nil {
+		return triagePorts{}, err
 	}
 
 	return triagePorts{
-		advisor: claude.NewAdvisor(claude.ExecRunner{}, cfg.Checkout, skill, filepath.Join(runDir, "triage")), tracker: tracker,
+		advisor: claude.NewAdvisor(claude.ExecRunner{}, cfg.Checkout, configDir, skill, filepath.Join(runDir, "triage")),
+		tracker: tracker, skill: skill.Name,
 	}, nil
 }
 

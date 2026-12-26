@@ -353,6 +353,12 @@ func printStatus(w io.Writer, repo, milestone string, view *runView, hints core.
 	}
 
 	_, _ = fmt.Fprintf(w, "implement_skill: %s\n", skillText(run.Config.ImplementSkill))
+
+	// Only a run that triages uses the setting.
+	if run.Config.Triage {
+		_, _ = fmt.Fprintf(w, "triage_skill: %s\n", skillText(run.Config.TriageSkill))
+	}
+
 	_, _ = fmt.Fprintf(w, "started: %s\n", formatTime(run.StartedAt))
 	_, _ = fmt.Fprintf(w, "status: %s\n", statusText(view))
 

@@ -28,23 +28,26 @@ type Advisor struct {
 	runner Runner
 	// dir is the main checkout of the repository.
 	dir string
-	// skill is the path of the file of the skill that a triage follows.
-	skill string
+	// configDir is Claude Code's configuration directory, where the installed skills of the user are.
+	configDir string
+	// skill is what a triage follows.
+	skill workfiles.Skill
 	// work is the directory for the files that a triage reads.
 	work string
 }
 
-// NewAdvisor returns an Advisor that runs claude through runner for the repository with the main checkout dir. A triage
-// follows the skill in the file skill. What it reads is written to the directory work, which is muster's own: the facts
-// that muster knows to facts, and the committed files of the repository to repo while the session runs.
-func NewAdvisor(runner Runner, dir, skill, work string) *Advisor {
-	return &Advisor{runner: runner, dir: dir, skill: skill, work: work}
+// NewAdvisor returns an Advisor that runs claude through runner for the repository with the main checkout dir. configDir is
+// Claude Code's configuration directory, see ConfigDir. A triage follows skill. What it reads is written to the directory
+// work, which is muster's own: the facts that muster knows to facts, and while the session runs the committed files of the
+// repository to repo and, when the session could not read the skill where it is, a copy of that to skill.
+func NewAdvisor(runner Runner, dir, configDir string, skill workfiles.Skill, work string) *Advisor {
+	return &Advisor{runner: runner, dir: dir, configDir: configDir, skill: skill, work: work}
 }
 
 // Triage has one session judge the issues of cmd and returns its verdicts. It is no background session, so it is never
-// listed among the workers. It returns an error wrapping ErrNotFound when claude is not installed,
-// context.DeadlineExceeded when the session takes longer than 20 minutes and workfiles.ErrNoVerdicts when its answer
-// cannot be read.
+// listed among the workers. It returns an error wrapping ErrNotFound when claude is not installed, ErrNoSkill when the
+// installed skill is gone, context.DeadlineExceeded when the session takes longer than 20 minutes and
+// workfiles.ErrNoVerdicts when its answer cannot be read.
 //
 // The session never sees the checkout itself. What it reads may tell it to publish what it finds, and a checkout has
 // files that nobody may see, such as those that git ignores.
@@ -59,19 +62,24 @@ func (a *Advisor) Triage(ctx context.Context, cmd core.RunTriage, facts *core.Tr
 	ctx, cancel := context.WithTimeout(ctx, triageTimeout)
 	defer cancel()
 
-	repo := filepath.Join(a.work, "repo")
+	repo, copied := filepath.Join(a.work, "repo"), filepath.Join(a.work, "skill")
 
 	defer func() {
-		if err := os.RemoveAll(repo); err != nil {
-			slog.Warn("Export of the repository not removed", slog.Any("error", err))
+		if err := errors.Join(os.RemoveAll(repo), os.RemoveAll(copied)); err != nil {
+			slog.Warn("Files of the triage session not removed", slog.Any("error", err))
 		}
 	}()
+
+	skill, err := a.skillFor(copied)
+	if err != nil {
+		return nil, err
+	}
 
 	if err := exportCommitted(ctx, a.dir, repo); err != nil {
 		return nil, err
 	}
 
-	out, runErr := a.runner.Run(ctx, repo, a.args(dir)...)
+	out, runErr := a.runner.Run(ctx, repo, a.args(skill, dir)...)
 
 	answer, err := readAnswer(&out, runErr)
 	if err != nil {
@@ -81,15 +89,29 @@ func (a *Advisor) Triage(ctx context.Context, cmd core.RunTriage, facts *core.Tr
 	return workfiles.ParseVerdicts(answer)
 }
 
-// args returns the arguments of a session that reads the facts in dir. It has the tools that read files and no others,
-// and --restricted keeps them inside the current directory and those named here. It also ignores the settings of the
-// user and the project, so that no hook runs and no rule allows more. What is not allowed is denied, as nobody can be
-// asked.
-func (a *Advisor) args(dir string) []string {
+// skillFor returns the path of the skill file for a session, in the directory copied when it has to be a copy. An installed
+// skill is looked up here and read like any other file: a session with these limits knows no installed skills, and as a
+// file the skill cannot run commands or bring hooks.
+func (a *Advisor) skillFor(copied string) (string, error) {
+	roots := skillRoots(a.configDir, a.dir)
+
+	path := skillFile(a.skill, roots)
+	if path == "" {
+		return "", noSkillError(a.skill.Name, roots)
+	}
+
+	return readableSkill(path, copied)
+}
+
+// args returns the arguments of a session that follows the skill in the file skill and reads the facts in dir. It has the
+// tools that read files and no others, and --restricted keeps them inside the current directory and those named here. It
+// also ignores the settings of the user and the project, so that no hook runs and no rule allows more. What is not allowed
+// is denied, as nobody can be asked.
+func (*Advisor) args(skill, dir string) []string {
 	return []string{
-		"-p", workfiles.TriagePrompt(a.skill, dir), "--output-format", "json", "--no-session-persistence",
+		"-p", workfiles.TriagePrompt(skill, dir), "--output-format", "json", "--no-session-persistence",
 		"--restricted", "--strict-mcp-config", "--permission-mode", "dontAsk", "--tools=Read,Grep,Glob", "--disallowedTools=mcp__*",
-		"--add-dir=" + dir, "--add-dir=" + filepath.Dir(a.skill),
+		"--add-dir=" + dir, "--add-dir=" + filepath.Dir(skill),
 	}
 }
 

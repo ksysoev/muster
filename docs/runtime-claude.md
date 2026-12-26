@@ -148,6 +148,8 @@ Triage runs `claude -p <prompt> --output-format json --no-session-persistence --
 - The session had the tools `Glob`, `Grep` and `Read`, and no others. It read files in the current directory and in the added ones. A read elsewhere was refused, as `--restricted` confines the file tools to the working directory and the added ones. It wrote no file.
 - It is not in `claude agents`, so it is not taken for a worker.
 - Asked for it, the session knew the email address of the logged-in account, the current directory and the operating system, but no memory, `CLAUDE.md` or git status. What the session writes is published, so muster removes email addresses from it.
+- An installed skill is not known there: with a skill `probe` in `.claude/skills` of the current directory, `/probe` was answered with "isn't installed in this session", and a command in the skill (``!`...` ``) did not run. So muster looks up the file for `--triage-skill <name>`, in the places of `CheckSkill`, and has the session read it.
+- A `Read` rule in `--allowedTools` does not let it read outside the added directories. A link in an added directory to a file outside was refused, and was read once the directory of that file was added as well; an added directory that is a link itself was read. So muster adds the directory of a `SKILL.md` without links that lead out, and else copies the skill, or the one prompt file, to `<run>/triage/skill` for the time of the session.
 - The output is one JSON object. `result` is the last message, and `is_error` says that the session failed. The runtime looks at `is_error` whatever `subtype` and the exit status are.
 
 From the documentation, not tried:

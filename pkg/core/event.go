@@ -156,6 +156,9 @@ type RunConfig struct {
 	// file, which contains a path separator. It is empty for the skill that muster brings, also in logs written before it
 	// was recorded.
 	ImplementSkill string `json:"implement_skill,omitempty"`
+	// TriageSkill is the skill that a triage follows, in the form of ImplementSkill. It is recorded for a run that does
+	// not triage too, which does not use it.
+	TriageSkill string `json:"triage_skill,omitempty"`
 	// MilestoneNumber is the number of the milestone the run is limited to, which a rename keeps, or 0 for none or
 	// when it could not be read.
 	MilestoneNumber int `json:"milestone_number,omitempty"`

@@ -22,6 +22,7 @@ import (
 	forge "github.com/ksysoev/muster/pkg/forge/github"
 	"github.com/ksysoev/muster/pkg/runtime/kiro"
 	"github.com/ksysoev/muster/pkg/runtime/workfiles"
+	"github.com/ksysoev/muster/pkg/skills"
 	"github.com/ksysoev/muster/pkg/store"
 	"github.com/ksysoev/muster/pkg/tracker/github"
 )
@@ -53,6 +54,7 @@ const (
 	keyAgent          = "agent"
 	keyKiroTrustTools = "kiro_trust_tools"
 	keyImplementSkill = "implement_skill"
+	keyTriageSkill    = "triage_skill"
 	// trustAllTools is the value of kiro_trust_tools that trusts every tool.
 	trustAllTools = "all"
 )
@@ -65,7 +67,7 @@ var permissionModes = []string{"auto", "manual", "acceptEdits", "dontAsk"} //nol
 //nolint:gochecknoglobals // a constant list, only read
 var knownKeys = []string{
 	keyMilestone, keyParallel, keyRounds, keyUpdateEvery, keyIdleExit, keyPermissionMode, keyNoMerge, keyNotifyCommand,
-	keyAgent, keyKiroTrustTools, keyImplementSkill, keyNoTriage,
+	keyAgent, keyKiroTrustTools, keyImplementSkill, keyTriageSkill, keyNoTriage,
 }
 
 var repoNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
@@ -90,6 +92,8 @@ type runConfig struct {
 	// ImplementSkill is the skill that new workers follow, as skillSetting returns it: the name of an installed skill or
 	// the absolute path of a file. Empty means the built-in one.
 	ImplementSkill string
+	// TriageSkill is the skill that a triage follows, in the form of ImplementSkill.
+	TriageSkill string
 	// KiroTrustTools are the tools that Kiro workers may use, nil to trust them all. Empty trusts none.
 	KiroTrustTools []string
 	// MilestoneNumber is the number of Milestone, 0 when unknown.
@@ -129,7 +133,8 @@ const runLong = "Work through a repository's backlog: start a Claude Code worker
 	"duplicate, after what only it says was added to the other as a comment. One that a person has to decide on gets a\n" +
 	"comment with the question and the label needs-review instead. The run does not end before that. An issue that got no usable\n" +
 	"verdict in 2 sessions is left to you. With --no-triage muster starts no such session and writes nothing to the\n" +
-	"issues. A run with --agent kiro does not triage yet.\n\n" +
+	"issues. A run with --agent kiro does not triage yet. --triage-skill replaces the skill that the session follows,\n" +
+	"see below.\n\n" +
 	"With --idle-exit the run does not end then but watches for new issues for that many minutes. One that can\n" +
 	"start ends the wait, and the full time counts again once its work is done. An issue that waits for you does\n" +
 	"not. Running the same command again goes on with the same wait.\n\n" +
@@ -167,6 +172,16 @@ const runLong = "Work through a repository's backlog: start a Claude Code worker
 	"anything starts. Whatever the skill, muster tells each worker what it reads back: where the notes go, how\n" +
 	"result.md reports the pull request, and the QUESTION: line. The run's log records the setting: a resumed run\n" +
 	"keeps it, and one given on resume is used for the next workers, which the run says. \"muster status\" shows it.\n\n" +
+	"--triage-skill, MUSTER_TRIAGE_SKILL or the triage_skill key choose the skill of the triage in the same way, with\n" +
+	"the same checks, unless muster does not triage. The session is told to read the file, also that of an installed\n" +
+	"skill, and runs no command that the skill has in it. Whatever the skill, muster tells the session which issues to\n" +
+	"judge and where the facts are, and that it can only read and has to end with one JSON object:\n" +
+	"  {\"verdicts\": [\n" +
+	"    {\"issue\": 31, \"verdict\": \"accept\", \"reason\": \"...\"},\n" +
+	"    {\"issue\": 32, \"verdict\": \"review\", \"question\": \"...\", \"reason\": \"...\"},\n" +
+	"    {\"issue\": 33, \"verdict\": \"duplicate\", \"duplicate_of\": 12, \"reason\": \"...\", \"detail\": \"...\"}\n" +
+	"  ]}\n" +
+	"The detail may be left out. There are no other verdicts, and muster does nothing else than what they mean.\n\n" +
 	"Ctrl-C stops muster only, the workers keep going. Running the same command again picks them up from the\n" +
 	"run's event log. An issue that had a worker is never started again. A worktree left from an earlier run is\n" +
 	"reported and not touched.\n\n" +
@@ -232,6 +247,9 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 	f.String(flagName(keyImplementSkill), "",
 		"skill that the workers follow: the name of an installed skill, or the path of a skill or prompt file, with a path "+
 			"separator or ending in .md (default: the one muster brings); a resumed run keeps its own unless one is given")
+	f.String(flagName(keyTriageSkill), "",
+		"skill that the triage follows, a name or a path as for --implement-skill (default: the one muster brings); a resumed "+
+			"run keeps its own unless one is given")
 	f.Bool(flagName(keyNoMerge), false, "do not merge pull requests that pass (default: off, passing pull requests are merged)")
 	f.Bool(flagName(keyNoTriage), false,
 		"do not triage issues labelled needs-triage, leave them to you (default: off, a read-only session judges them)")
@@ -305,7 +323,7 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, every *
 		return err
 	}
 
-	if err := checkStart(cmd, tracker, agent.runtime, skill.Name, yes, !state.Run.Started); err != nil {
+	if err := checkStart(cmd, tracker, agent.runtime, []string{skill.Name, triage.skill}, yes, !state.Run.Started); err != nil {
 		return err
 	}
 
@@ -331,7 +349,7 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, every *
 // prepareSkills writes the skills that muster brings and the run of cfg needs below stateHome, and returns the one that new
 // workers follow and what the triage needs. runDir is the directory of the run.
 func prepareSkills(cfg *runConfig, tracker *github.Tracker, stateHome, runDir string) (workfiles.Skill, triagePorts, error) {
-	skill, err := implementSkill(cfg.ImplementSkill, stateHome)
+	skill, err := preparedSkill(keyImplementSkill, cfg.ImplementSkill, stateHome, skills.InstallImplement)
 	if err != nil {
 		return workfiles.Skill{}, triagePorts{}, err
 	}
@@ -396,10 +414,8 @@ func settleWithLog(
 	// change once the checks have passed: until then nothing changes.
 	cfg.KiroTrustTools, changes = resumedTrust(cfg, run)
 
-	// The same goes for the skill of the next workers.
-	skill, skillChange := resumedSkill(cfg, run, movedFrom)
-	cfg.ImplementSkill = skill
-	changes += skillChange
+	// The same goes for the skills of the next workers and of the triage.
+	changes += resumeSkills(cfg, run, movedFrom)
 
 	// The configuration is printed once the log has had its say, so that it shows what the run goes on with.
 	printRunConfig(out, cfg)
@@ -408,12 +424,12 @@ func settleWithLog(
 }
 
 // checkStart makes the checks that a run needs before anything is started, and asks about metered usage unless yes
-// agrees to it. skill is the name of the installed skill that the workers follow, empty when they follow a file. newRun
+// agrees to it. installed are the names of the installed skills that the run uses, empty for one that is a file. newRun
 // tells whether the run is a new one.
-func checkStart(cmd *cobra.Command, tracker *github.Tracker, runtime workerRuntime, skill string, yes, newRun bool) error {
+func checkStart(cmd *cobra.Command, tracker *github.Tracker, runtime workerRuntime, installed []string, yes, newRun bool) error {
 	ctx := cmd.Context()
 
-	if err := preflight(ctx, tracker, runtime, skill); err != nil {
+	if err := preflight(ctx, tracker, runtime, installed); err != nil {
 		return notStarted(ctx, err)
 	}
 
@@ -479,17 +495,19 @@ type preflightChecker interface {
 	CheckAgents(ctx context.Context) error
 	// CheckWorktrees returns an error when the worktrees of the workers could not be made where muster looks for them.
 	CheckWorktrees(ctx context.Context) error
-	// CheckSkill returns an error that names the places searched when the agent does not offer the workers an installed
-	// skill called name.
+	// CheckSkill returns an error that names the places searched when the agent has no installed skill called name.
 	CheckSkill(ctx context.Context, name string) error
 }
 
 // preflight runs every check a run needs before anything is started and returns all failures together, so that they
-// can be fixed in one go. skill is the name of the installed skill that the workers follow, empty for none.
-func preflight(ctx context.Context, auth authChecker, rt preflightChecker, skill string) error {
+// can be fixed in one go. installed are the names of the installed skills that the run uses, empty for none.
+func preflight(ctx context.Context, auth authChecker, rt preflightChecker, installed []string) error {
 	errs := []error{rt.CheckAgents(ctx), auth.CheckAuth(ctx), rt.CheckWorktrees(ctx)}
-	if skill != "" {
-		errs = append(errs, rt.CheckSkill(ctx, skill))
+
+	for i, name := range installed {
+		if name != "" && !slices.Contains(installed[:i], name) {
+			errs = append(errs, rt.CheckSkill(ctx, name))
+		}
 	}
 
 	if err := errors.Join(errs...); err != nil {
@@ -512,8 +530,8 @@ func (c *runConfig) core() core.RunConfig {
 	return core.RunConfig{
 		Rounds: c.Rounds, Repo: c.Repo, Milestone: c.Milestone, RepoID: c.RepoID, MilestoneNumber: c.MilestoneNumber,
 		PermissionMode: c.PermissionMode, Checkout: c.Checkout, Agent: c.Agent, KiroTrustTools: trust,
-		ImplementSkill: c.ImplementSkill,
-		Parallel:       c.Parallel, UpdateEvery: c.UpdateEvery, IdleExit: c.IdleExit, NoMerge: c.NoMerge, Triage: c.triages(),
+		ImplementSkill: c.ImplementSkill, TriageSkill: c.TriageSkill,
+		Parallel: c.Parallel, UpdateEvery: c.UpdateEvery, IdleExit: c.IdleExit, NoMerge: c.NoMerge, Triage: c.triages(),
 	}
 }
 
@@ -573,6 +591,7 @@ func loadSettings(configPath string, flagSet *pflag.FlagSet) (*viper.Viper, erro
 
 	setEmpty(v, flagSet, keyKiroTrustTools, []string{})
 	setEmpty(v, flagSet, keyImplementSkill, "")
+	setEmpty(v, flagSet, keyTriageSkill, "")
 
 	for _, key := range knownKeys {
 		if flag := flagSet.Lookup(flagName(key)); flag != nil {
@@ -659,12 +678,6 @@ func buildRunConfig(v *viper.Viper) (*runConfig, error) {
 		cfg.KiroTrustTools = trustSetting(v.Get(keyKiroTrustTools))
 	}
 
-	if v.IsSet(keyImplementSkill) {
-		if cfg.ImplementSkill, err = skillSetting(keyImplementSkill, v.GetString(keyImplementSkill)); err != nil {
-			return nil, err
-		}
-	}
-
 	if cfg.NoMerge, err = boolSetting(v, keyNoMerge); err != nil {
 		return nil, err
 	}
@@ -673,7 +686,31 @@ func buildRunConfig(v *viper.Viper) (*runConfig, error) {
 		return nil, err
 	}
 
+	if err := cfg.readSkills(v); err != nil {
+		return nil, err
+	}
+
 	return cfg, nil
+}
+
+// readSkills reads the settings that choose skills from v. The triage skill is not checked when c turns triage off: a
+// value that is not valid counts as not given then.
+func (c *runConfig) readSkills(v *viper.Viper) error {
+	var err error
+
+	if v.IsSet(keyImplementSkill) {
+		if c.ImplementSkill, err = skillSetting(keyImplementSkill, v.GetString(keyImplementSkill)); err != nil {
+			return err
+		}
+	}
+
+	if v.IsSet(keyTriageSkill) {
+		if c.TriageSkill, err = skillSetting(keyTriageSkill, v.GetString(keyTriageSkill)); err != nil && !c.NoTriage {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // boolSetting reads key as true or false. A setting that is empty is false.
@@ -850,6 +887,7 @@ func printRunConfig(w io.Writer, cfg *runConfig) {
 	}
 
 	_, _ = fmt.Fprintf(w, "implement_skill: %s\n", skillText(cfg.ImplementSkill))
+	_, _ = fmt.Fprintf(w, "triage_skill: %s\n", skillText(cfg.TriageSkill))
 	_, _ = fmt.Fprintf(w, "no_merge: %t\n", cfg.NoMerge)
 	_, _ = fmt.Fprintf(w, "no_triage: %t\n", cfg.NoTriage)
 	// The command may embed a token or webhook URL, so only say whether it is set.

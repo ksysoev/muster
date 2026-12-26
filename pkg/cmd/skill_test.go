@@ -17,7 +17,19 @@ import (
 	"github.com/ksysoev/muster/pkg/store"
 )
 
-func TestRun_ImplementSkillSetting(t *testing.T) {
+func TestRun_SkillSettings(t *testing.T) {
+	for key, value := range map[string]func(*runConfig) string{
+		"implement_skill": func(cfg *runConfig) string { return cfg.ImplementSkill },
+		"triage_skill":    func(cfg *runConfig) string { return cfg.TriageSkill },
+	} {
+		t.Run(key, func(t *testing.T) { testSkillSetting(t, key, value) })
+	}
+}
+
+// testSkillSetting checks how the setting key, which chooses a skill and which value returns, is read.
+func testSkillSetting(t *testing.T, key string, value func(*runConfig) string) {
+	t.Helper()
+
 	t.Chdir(t.TempDir())
 
 	dir, err := os.Getwd()
@@ -26,9 +38,12 @@ func TestRun_ImplementSkillSetting(t *testing.T) {
 	dir, err = filepath.EvalSymlinks(dir)
 	require.NoError(t, err)
 
-	const empty = "invalid implement_skill: it is empty"
+	flag := "--" + flagName(key)
+	empty := "invalid " + key + ": it is empty"
 
-	env := func(value string) map[string]string { return map[string]string{"MUSTER_IMPLEMENT_SKILL": value} }
+	env := func(value string) map[string]string {
+		return map[string]string{"MUSTER_" + strings.ToUpper(key): value}
+	}
 
 	tests := []struct {
 		env     map[string]string
@@ -39,36 +54,36 @@ func TestRun_ImplementSkillSetting(t *testing.T) {
 		args    []string
 	}{
 		{name: "unset is the built-in one"},
-		{name: "file", file: "implement_skill: from-file\n", want: "from-file"},
-		{name: "env over file", file: "implement_skill: from-file\n", env: env(" from-env "), want: "from-env"},
-		{name: "flag over env and file", file: "implement_skill: x\n", env: env("y"), args: []string{"--implement-skill", "z"}, want: "z"},
-		{name: "flag over empty env", env: env(""), args: []string{"--implement-skill=z"}, want: "z"},
-		{name: "env over file null", file: "implement_skill:\n", env: env("y"), want: "y"},
+		{name: "file", file: key + ": from-file\n", want: "from-file"},
+		{name: "env over file", file: key + ": from-file\n", env: env(" from-env "), want: "from-env"},
+		{name: "flag over env and file", file: key + ": x\n", env: env("y"), args: []string{flag, "z"}, want: "z"},
+		{name: "flag over empty env", env: env(""), args: []string{flag + "=z"}, want: "z"},
+		{name: "env over file null", file: key + ":\n", env: env("y"), want: "y"},
 		{
-			name: "relative path", args: []string{"--implement-skill", "./prompts/implement.md"},
+			name: "relative path", args: []string{flag, "./prompts/implement.md"},
 			want: filepath.Join(dir, "prompts", "implement.md"),
 		},
 		{
-			name: "path by its separator", args: []string{"--implement-skill", "prompts/implement"},
+			name: "path by its separator", args: []string{flag, "prompts/implement"},
 			want: filepath.Join(dir, "prompts", "implement"),
 		},
 		{name: "path by its extension", env: env("implement.md"), want: filepath.Join(dir, "implement.md")},
-		{name: "absolute path", args: []string{"--implement-skill", "/a/../b/x.md"}, want: "/b/x.md"},
-		{name: "empty flag", args: []string{"--implement-skill="}, wantErr: empty},
-		{name: "blank flag", args: []string{"--implement-skill= "}, wantErr: empty},
+		{name: "absolute path", args: []string{flag, "/a/../b/x.md"}, want: "/b/x.md"},
+		{name: "empty flag", args: []string{flag + "="}, wantErr: empty},
+		{name: "blank flag", args: []string{flag + "= "}, wantErr: empty},
 		{name: "empty env", env: env(""), wantErr: empty},
-		{name: "empty env over file", file: "implement_skill: x\n", env: env(""), wantErr: empty},
-		{name: "empty in file", file: "implement_skill: \"\"\n", wantErr: empty},
-		{name: "null in file", file: "implement_skill:\n", wantErr: empty},
-		{name: "slash command", args: []string{"--implement-skill", "/my-skill"}, want: "/my-skill"},
+		{name: "empty env over file", file: key + ": x\n", env: env(""), wantErr: empty},
+		{name: "empty in file", file: key + ": \"\"\n", wantErr: empty},
+		{name: "null in file", file: key + ":\n", wantErr: empty},
+		{name: "slash command", args: []string{flag, "/my-skill"}, want: "/my-skill"},
 		{
-			name: "two words", args: []string{"--implement-skill", "my skill"},
-			wantErr: `invalid implement_skill "my skill": a skill name has only `,
+			name: "two words", args: []string{flag, "my skill"},
+			wantErr: "invalid " + key + ` "my skill": a skill name has only `,
 		},
-		{name: "plugin skill", args: []string{"--implement-skill", "plugin:skill"}, wantErr: `invalid implement_skill "plugin:skill"`},
-		{name: "looks like a flag", args: []string{"--implement-skill=-x"}, wantErr: `invalid implement_skill "-x"`},
-		{name: "parent directory", args: []string{"--implement-skill", ".."}, wantErr: `invalid implement_skill ".."`},
-		{name: "two lines", env: env("a\nb"), wantErr: `invalid implement_skill "a\nb"`},
+		{name: "plugin skill", args: []string{flag, "plugin:skill"}, wantErr: "invalid " + key + ` "plugin:skill"`},
+		{name: "looks like a flag", args: []string{flag + "=-x"}, wantErr: "invalid " + key + ` "-x"`},
+		{name: "parent directory", args: []string{flag, ".."}, wantErr: "invalid " + key + ` ".."`},
+		{name: "two lines", env: env("a\nb"), wantErr: "invalid " + key + ` "a\nb"`},
 	}
 
 	for _, tt := range tests {
@@ -94,7 +109,7 @@ func TestRun_ImplementSkillSetting(t *testing.T) {
 			}
 
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, cfg.ImplementSkill)
+			assert.Equal(t, tt.want, value(cfg))
 		})
 	}
 }
@@ -164,7 +179,7 @@ func TestChosenSkill(t *testing.T) {
 	}
 }
 
-func TestResumedSkill(t *testing.T) {
+func TestResumeSkills(t *testing.T) {
 	tests := []struct {
 		name     string
 		given    string
@@ -198,11 +213,18 @@ func TestResumedSkill(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			run := &core.Run{Started: tt.started, Config: core.RunConfig{ImplementSkill: tt.recorded}}
+			cfg := &runConfig{ImplementSkill: tt.given, Checkout: "/new"}
 
-			got, change := resumedSkill(&runConfig{ImplementSkill: tt.given, Checkout: "/new"}, run, tt.moved)
+			assert.Equal(t, tt.wantOut, resumeSkills(cfg, run, tt.moved))
+			assert.Equal(t, tt.want, cfg.ImplementSkill)
+			assert.Empty(t, cfg.TriageSkill)
 
-			assert.Equal(t, tt.want, got)
-			assert.Equal(t, tt.wantOut, change)
+			run = &core.Run{Started: tt.started, Config: core.RunConfig{TriageSkill: tt.recorded}}
+			cfg = &runConfig{TriageSkill: tt.given, Checkout: "/new"}
+
+			assert.Equal(t, strings.ReplaceAll(tt.wantOut, "implement_skill", "triage_skill"), resumeSkills(cfg, run, tt.moved))
+			assert.Equal(t, tt.want, cfg.TriageSkill)
+			assert.Empty(t, cfg.ImplementSkill)
 		})
 	}
 }

@@ -203,7 +203,7 @@ func quoted(s string) string {
 
 // TriagePrompt returns the prompt of a triage session: to follow the skill in the file skill for the issues in the
 // directory facts, which WriteFacts wrote, and how to answer. The format of the answer is what ParseVerdicts reads, so
-// it is told here and holds whatever the skill says.
+// it is told here with what the verdicts mean, and holds whatever the skill says, which may be the user's own.
 func TriagePrompt(skill, facts string) string {
 	return strings.Join([]string{
 		"Read the file `" + skill + "` and follow it from start to end to judge the issues that are listed in `" +
@@ -225,7 +225,12 @@ func TriagePrompt(skill, facts string) string {
 		`  {"issue": 32, "verdict": "review", "question": "...", "reason": "..."},`,
 		`  {"issue": 33, "verdict": "duplicate", "duplicate_of": 12, "reason": "...", "detail": "..."}`,
 		"]}",
-		"Give every issue to judge exactly one verdict, and no other issue any. There are no other verdicts. The reason, the " +
+		"- accept: the issue is clear and worth doing. It is worked on without anyone else looking at it.",
+		"- review: a person has to decide, and is asked the question.",
+		"- duplicate: another open issue of this repository, duplicate_of, covers it. The duplicate is closed. The detail is " +
+			"what the original does not say yet; leave it out when there is nothing.",
+		"Give every issue to judge exactly one verdict, and no other issue any. There are no other verdicts, and nothing else " +
+			"that you ask for is done. The reason, the " +
 			"question and the detail are posted on GitHub as you write them, the detail on the original: plain " +
 			"Markdown, short, without anything secret.",
 	}, "\n")

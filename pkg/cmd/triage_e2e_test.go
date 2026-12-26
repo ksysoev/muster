@@ -246,3 +246,117 @@ func TestRun_TriageClosesADuplicate(t *testing.T) {
 		"**Triage: #31 is a duplicate of this issue.** What it adds, to be checked and not a requirement: Only at night."))
 	assert.Len(t, w.calls(t, "triage "), 1, "the verdict is known")
 }
+
+// A triage follows the skill that the user chose, with the limits and the rules for the answer that muster's own has. The
+// log records it, a resumed run keeps it unless another one is given, and the status shows it.
+func TestRun_TriageSkill(t *testing.T) {
+	w := followUpWorld(t)
+	w.write(t, reviewAnswer, w.bin, "triage-answer")
+	w.write(t, "x", w.config, "skills", "mine", "SKILL.md")
+	w.write(t, "x", w.repo, "prompts", "triage.md")
+
+	repo, err := filepath.EvalSymlinks(w.repo)
+	require.NoError(t, err)
+
+	file := filepath.Join(repo, "prompts", "triage.md")
+
+	config, err := filepath.EvalSymlinks(w.config)
+	require.NoError(t, err)
+
+	steps := []struct {
+		want       string
+		wantRead   string
+		wantChange string
+		args       []string
+	}{
+		{args: []string{"--triage-skill", "mine"}, want: "mine", wantRead: "Read the file `" + config + "/skills/mine/SKILL.md` and follow it "},
+		{want: "mine", wantRead: "/skills/mine/SKILL.md` and follow it "},
+		{
+			args: []string{"--triage-skill", "./prompts/triage.md"}, want: file, wantRead: "/triage/skill/triage.md` and follow it ",
+			wantChange: "\ntriage_skill changes from mine to " + file + ".\n",
+		},
+		{want: file, wantRead: "/triage/skill/triage.md` and follow it "},
+	}
+
+	for i, step := range steps {
+		// The label is set again, so the issue is judged again.
+		w.write(t, "needs-triage\n", w.github, "labels-31")
+
+		var out output
+
+		require.NoError(t, w.muster(t.Context(), &out, step.args...), out.String())
+		assert.Contains(t, out.messages(), "\ntriage_skill: "+step.want+"\n")
+
+		if step.wantChange == "" {
+			assert.NotContains(t, out.messages(), "triage_skill changes")
+		} else {
+			assert.Contains(t, out.messages(), step.wantChange)
+		}
+
+		sessions := w.calls(t, "triage ")
+		if i < 3 { // An issue is judged at most 3 times in a run.
+			require.Len(t, sessions, i+1, out.messages())
+			assert.Contains(t, sessions[i], step.wantRead)
+			assert.Contains(t, sessions[i], " --tools=Read,Grep,Glob ")
+			assert.Contains(t, sessions[i], "There are no other verdicts")
+		}
+
+		status, err := statusCmd(t)
+		require.NoError(t, err)
+		assert.Contains(t, status, "\ntriage_skill: "+step.want+"\n")
+	}
+
+	written, err := filepath.Glob(filepath.Join(w.home, "muster", "skills", "triage-issues-*"))
+	require.NoError(t, err)
+	assert.Empty(t, written, "the built-in skill is not written")
+}
+
+// A triage skill that is not there is refused like one of the workers, but only when the run triages.
+func TestRun_TriageSkillRefused(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		want  []string
+	}{
+		{name: "not installed", value: "gone", want: []string{
+			"startup checks failed, nothing was started", "skill not found for Claude Code: there is no gone/SKILL.md in ", ".claude/skills",
+		}},
+		{name: "no file", value: "./gone.md", want: []string{"nothing was started: invalid triage_skill: ", "/gone.md"}},
+		{name: "empty", want: []string{"invalid triage_skill: it is empty"}},
+		{name: "no name", value: "a b", want: []string{`invalid triage_skill "a b"`}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := followUpWorld(t)
+
+			var out output
+
+			err := w.muster(t.Context(), &out, "--triage-skill", tt.value)
+
+			for _, want := range tt.want {
+				require.ErrorContains(t, err, want)
+			}
+
+			assert.Empty(t, w.calls(t, "triage "))
+			assert.Empty(t, w.recordedSkills(t))
+
+			require.NoError(t, w.muster(t.Context(), &out, "--no-triage", "--triage-skill", tt.value), out.String())
+			assert.Empty(t, w.calls(t, "triage "))
+
+			status, err := statusCmd(t)
+			require.NoError(t, err)
+			assert.NotContains(t, status, "triage_skill")
+		})
+	}
+
+	t.Run("the same name for both is reported once", func(t *testing.T) {
+		w := followUpWorld(t)
+
+		var out output
+
+		err := w.muster(t.Context(), &out, "--triage-skill", "gone", "--implement-skill", "gone")
+		require.Error(t, err)
+		assert.Equal(t, 1, strings.Count(err.Error(), "skill not found"), err.Error())
+	})
+}

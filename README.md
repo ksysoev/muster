@@ -24,7 +24,7 @@ muster plan [owner/repo] [--milestone <title or number>] [--parallel <1-5>]
 `muster plan` reads the open issues of a repository (one milestone, or all open issues) through `gh` and prints the work queue: how many issues have each status, the ready issues in the order muster would start them and how many would run at once with `--parallel`, the blocked issues with their blockers, the issues waiting for you (`needs-triage`, `needs-review`, never started) and the issues left out and why (`has-pr`, `assigned`, `tracking`, `skipped`). It starts nothing and writes nothing. Without a repository it uses the origin remote of the current directory.
 
 ```sh
-muster run [owner/repo] [--milestone <title or number>] [--parallel <1-5>] [--rounds <n>] [--no-merge] [--idle-exit <min>] [--permission-mode <mode>] [--agent <claude|kiro>] [--kiro-trust-tools <list>] [--implement-skill <name or path>] [--no-triage] [--yes]
+muster run [owner/repo] [--milestone <title or number>] [--parallel <1-5>] [--rounds <n>] [--no-merge] [--idle-exit <min>] [--permission-mode <mode>] [--agent <claude|kiro>] [--kiro-trust-tools <list>] [--implement-skill <name or path>] [--triage-skill <name or path>] [--no-triage] [--yes]
 ```
 
 `muster run`, started in a local clone of the repository, works through the queue: it starts a Claude Code worker on each ready issue, in the order `muster plan` shows, with at most `--parallel` at once (1 by default). A worker is a background session named `<repo>-<n>` that follows [muster's own skill](#the-skill-of-the-workers) in the worktree `.claude/worktrees/issue-<n>` (a `WorktreeCreate` hook that moves worktrees is not supported, and `muster run` refuses to start with one, see below). muster watches the workers, tells you what [needs you](#what-needs-you) and prints each one's pull request, as `#n → <url>`, or the reason there is none.
@@ -90,9 +90,40 @@ Issues labelled `needs-triage` are not started. That is what workers put on the 
 - When a session fails, takes longer than 20 minutes or gives no usable verdict for an issue, a second one judges it. After that the issue keeps its label and is shown to you. While GitHub's rate limit is hit or the issues cannot be read, muster waits and tries again. When GitHub refuses to change an issue, muster tries 3 times, about a minute apart, and then leaves it to you; the next `muster run` goes on where it stopped.
 - The run does not end while issues are being judged or wait for it. It prints one line per verdict; the status table, `muster status` and the final report show them as well.
 
-The session is a `claude -p` with your login, so it counts towards your plan's limits like a worker. It can read the files that are committed on the default branch of `origin`, as last fetched, and those that muster writes for it to the run's state directory (the issues with their comments, where follow-ups came from, the milestone, and the open and recently closed issues), and nothing else: it does not see your checkout with what is ignored or not committed there, and it has no shell, no network tools, no MCP servers and no tool that writes. It ignores your Claude Code settings and hooks, so a login or an API key that is configured only in a settings file is not available to it. Anyone who can open an issue writes something that the session reads, and what it answers is posted under your account. muster removes email addresses from it, as the session may know that of your account, and nobody is notified by an `@name` in it. An accepted issue is worked on without anyone else looking at it, whoever wrote it: **if `needs-triage` is what keeps issues of strangers from your workers, for example because an issue template sets it in a public repository, use `--no-triage`.** The session follows a skill that muster brings, [pkg/skills/triage-issues](pkg/skills/triage-issues/SKILL.md).
+The session is a `claude -p` with your login, so it counts towards your plan's limits like a worker. It can read the files that are committed on the default branch of `origin`, as last fetched, and those that muster writes for it to the run's state directory (the issues with their comments, where follow-ups came from, the milestone, and the open and recently closed issues), and nothing else: it does not see your checkout with what is ignored or not committed there, and it has no shell, no network tools, no MCP servers and no tool that writes. It ignores your Claude Code settings and hooks, so a login or an API key that is configured only in a settings file is not available to it. Anyone who can open an issue writes something that the session reads, and what it answers is posted under your account. muster removes email addresses from it, as the session may know that of your account, and nobody is notified by an `@name` in it. An accepted issue is worked on without anyone else looking at it, whoever wrote it: **if `needs-triage` is what keeps issues of strangers from your workers, for example because an issue template sets it in a public repository, use `--no-triage`.** The session follows a skill that muster brings, [pkg/skills/triage-issues](pkg/skills/triage-issues/SKILL.md), or [your own](#choosing-the-triage-skill).
 
 To turn it off, use `--no-triage`, `MUSTER_NO_TRIAGE=true` or `no_triage: true` in the config file: no session is started, nothing is written to the issues, and you are told of every `needs-triage` issue. A run with `--agent kiro` does not triage yet and behaves the same way.
+
+#### Choosing the triage skill
+
+To triage by a policy of your own, give another skill with `--triage-skill`, `MUSTER_TRIAGE_SKILL` or the `triage_skill` key of the config file:
+
+```sh
+muster run --triage-skill my-triage              # a skill installed for Claude Code
+muster run --triage-skill ./prompts/triage.md    # a skill or prompt file
+```
+
+The value means the same, is refused with the same messages and is kept by a resumed run in the same way as [that of `--implement-skill`](#choosing-another-skill). When muster does not triage, with `--no-triage` or `--agent kiro`, no skill is looked for; with `--no-triage` a value that is not valid is ignored, too. `muster run` prints `triage_skill` with its configuration, and `muster status` shows it for a run that triages.
+
+- The session reads the file, also that of an installed skill, and follows it. It has the tools `Read`, `Grep` and `Glob` only, so what an agent does with an installed skill beyond reading it, such as running the commands in it or its hooks, does not happen.
+- It can read everything in the directory of an installed skill or of a file named `SKILL.md`, so give that a directory of its own, without secrets: not the root of your checkout. Of any other file it gets a copy of that file alone. A skill with links that lead out of its directory is copied, too, with what they lead to (at most 1000 files of 1 MiB each).
+- Whatever the skill says, muster tells the session which issues to judge, where the facts are, that it can only read, and what each verdict means. The session must end with one JSON object, and this wins over the skill:
+
+```json
+{"verdicts": [
+  {"issue": 31, "verdict": "accept", "reason": "..."},
+  {"issue": 32, "verdict": "review", "question": "...", "reason": "..."},
+  {"issue": 33, "verdict": "duplicate", "duplicate_of": 12, "reason": "...", "detail": "..."}
+]}
+```
+
+Every issue gets exactly one verdict. The `reason` is always needed, the `question` for a `review` and `duplicate_of` for a `duplicate`; the `detail`, what the duplicate adds to the original, may be left out. A skill can decide which issues get which verdict and how the texts read. It cannot add a kind of verdict or an action: an unknown verdict counts as none, and muster does what is listed [above](#triage) and nothing else. A skill can be as short as this:
+
+```markdown
+Accept bugs that say how to reproduce them. Leave every new feature to a person, and ask whether it fits the roadmap.
+```
+
+To start from the built-in skill, export it with `muster skills export triage-issues ./skills` and give `./skills/triage-issues/SKILL.md`.
 
 ### The skill of the workers
 
@@ -157,7 +188,7 @@ With `--agent kiro` each worker is a `kiro-cli chat --no-interactive --output-fo
 muster status [owner/repo] [--milestone <title or number>]
 ```
 
-`muster status` shows the state of a run: its repository, its scope, when it started and whether it is still running, the skill of its workers (`implement_skill`), and for a run with Kiro workers the tools they may use (`kiro_trust_tools`). A run whose process was killed before it could finish is shown as `stopped without finishing`; `muster run` resumes it. Without a repository it uses the origin remote of the current directory. A milestone given by number is looked up through `gh`, so its number and its title show the same run; its title works offline. When no run has the names given, `muster status` asks `gh` for the IDs of the repository and the milestone and finds a run that was started before either was renamed or transferred, in its old directory, and says so; `muster run` and `muster answer` do the same. When `gh` cannot be asked, `muster status` adds that a renamed run could not be checked. A run that muster started before it recorded these IDs is not found after a rename.
+`muster status` shows the state of a run: its repository, its scope, when it started and whether it is still running, the skill of its workers (`implement_skill`) and, if it triages, of its triage (`triage_skill`), and for a run with Kiro workers the tools they may use (`kiro_trust_tools`). A run whose process was killed before it could finish is shown as `stopped without finishing`; `muster run` resumes it. Without a repository it uses the origin remote of the current directory. A milestone given by number is looked up through `gh`, so its number and its title show the same run; its title works offline. When no run has the names given, `muster status` asks `gh` for the IDs of the repository and the milestone and finds a run that was started before either was renamed or transferred, in its old directory, and says so; `muster run` and `muster answer` do the same. When `gh` cannot be asked, `muster status` adds that a renamed run could not be checked. A run that muster started before it recorded these IDs is not found after a rename.
 
 Below that, `muster status` lists what needs you now, with its age and what to do:
 
