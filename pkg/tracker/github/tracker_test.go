@@ -174,6 +174,7 @@ func TestTracker_ReadBacklog_MapsFacts(t *testing.T) {
 		issues: []map[string]any{
 			{
 				"number": 7, "title": "Seven", "body": "Blocked by: #6",
+				"authorAssociation": "FIRST_TIME_CONTRIBUTOR", "author": map[string]any{"login": "Ann"},
 				"milestone":        map[string]any{"title": "v1", "dueOn": "2027-01-31T00:00:00Z"},
 				"assignees":        map[string]any{"nodes": []any{map[string]any{"login": "me"}, map[string]any{"login": "bob"}}},
 				"labels":           map[string]any{"nodes": []any{map[string]any{"name": "Zeta"}, map[string]any{"name": "alpha"}}},
@@ -187,7 +188,10 @@ func TestTracker_ReadBacklog_MapsFacts(t *testing.T) {
 					map[string]any{"number": 31, "state": "MERGED", "repository": map[string]any{"nameWithOwner": "x/y"}},
 				}},
 			},
-			{"number": 3, "title": "Three", "milestone": map[string]any{"title": "Someday", "dueOn": nil}},
+			{
+				"number": 3, "title": "Three", "milestone": map[string]any{"title": "Someday", "dueOn": nil},
+				"authorAssociation": "NONE", "author": nil,
+			},
 		},
 	}
 
@@ -196,9 +200,10 @@ func TestTracker_ReadBacklog_MapsFacts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, core.BacklogRead{
 		Tasks: []core.TaskObserved{
-			{Number: 3, Title: "Three", Milestone: &core.Milestone{Title: "Someday"}},
+			{Number: 3, Title: "Three", Milestone: &core.Milestone{Title: "Someday"}, Author: &core.Author{Relation: "none"}},
 			{
 				Number: 7, Title: "Seven", Body: "Blocked by: #6",
+				Author:    &core.Author{Login: "Ann", Relation: "first_time_contributor"},
 				Milestone: &core.Milestone{Title: "v1", DueOn: &due},
 				Assignees: []string{"me", "bob"}, Labels: []string{"Zeta", "alpha"}, OpenSubIssues: 3,
 				BlockedBy:  []core.IssueRef{{Repo: "o/r", Number: 6, Open: true}, {Repo: "a/b", Number: 2}},
@@ -210,6 +215,29 @@ func TestTracker_ReadBacklog_MapsFacts(t *testing.T) {
 	assert.Equal(t, 0, f.graphQLCalls("milestones("), "no milestone lookup without a milestone")
 	assert.Equal(t, 1, f.graphQLCalls("subIssuesSummary"))
 	assert.Equal(t, 1, len(f.calls)-1, "open numbers come from the same read")
+}
+
+// Core knows GitHub's names of those who belong to the project. An answer without an author still has one that is not known.
+func TestTracker_ReadBacklog_Authors(t *testing.T) {
+	f := &fakeGitHub{viewer: "me"}
+
+	for i, association := range []string{"OWNER", "MEMBER", "COLLABORATOR"} {
+		issue := plainIssue(i + 1)
+		issue["authorAssociation"], issue["author"] = association, map[string]any{"login": "ann"}
+		f.issues = append(f.issues, issue)
+	}
+
+	f.issues = append(f.issues, plainIssue(4))
+
+	got, err := New(f.runner(t)).ReadBacklog(t.Context(), "o/r", "", 0)
+	require.NoError(t, err)
+	require.Len(t, got.Tasks, 4)
+
+	for i, relation := range []core.AuthorRelation{core.AuthorOwner, core.AuthorMember, core.AuthorCollaborator} {
+		assert.Equal(t, &core.Author{Login: "ann", Relation: relation}, got.Tasks[i].Author)
+	}
+
+	assert.Equal(t, &core.Author{}, got.Tasks[3].Author)
 }
 
 func TestTracker_ReadBacklog_Pagination(t *testing.T) {

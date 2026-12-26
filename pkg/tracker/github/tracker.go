@@ -501,6 +501,7 @@ const issuesQuery = `query($owner: String!, $name: String!, $cursor: String%s) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number title body
+        authorAssociation author { login }
         milestone { title dueOn }
         assignees(first: 10) { nodes { login } }
         labels(first: 100) { pageInfo { hasNextPage } nodes { name } }
@@ -535,9 +536,14 @@ type issueNode struct {
 		DueOn *time.Time `json:"dueOn"`
 		Title string     `json:"title"`
 	} `json:"milestone"`
-	Title     string `json:"title"`
-	Body      string `json:"body"`
-	Assignees struct {
+	// Author is nil when the account was deleted.
+	Author *struct {
+		Login string `json:"login"`
+	} `json:"author"`
+	AuthorAssociation string `json:"authorAssociation"`
+	Title             string `json:"title"`
+	Body              string `json:"body"`
+	Assignees         struct {
 		Nodes []struct {
 			Login string `json:"login"`
 		} `json:"nodes"`
@@ -627,6 +633,12 @@ func (n *issueNode) task() (core.TaskObserved, error) {
 		Title:         n.Title,
 		Body:          n.Body,
 		OpenSubIssues: max(0, n.SubIssuesSummary.Total-n.SubIssuesSummary.Completed),
+		// core.AuthorRelation has GitHub's names in lower case.
+		Author: &core.Author{Relation: core.AuthorRelation(strings.ToLower(n.AuthorAssociation))},
+	}
+
+	if n.Author != nil {
+		t.Author.Login = n.Author.Login
 	}
 
 	if n.Milestone != nil {
