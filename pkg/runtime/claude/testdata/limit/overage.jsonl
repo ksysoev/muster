@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init"}
+{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"overage","overageStatus":"rejected","overageResetsAt":1799203607,"overageDisabledReason":"overage_spend_cap","isUsingOverage":false}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"You've hit your limit · resets Jan 6, 2027 at 11:46am (Asia/Tokyo)"}]}}
+{"type":"result","subtype":"success","is_error":true,"num_turns":1,"api_error_status":429,"api_error_type":"rate_limit_error","api_error":"usage_limit_reached","result":"You've hit your limit · resets Jan 6, 2027 at 11:46am (Asia/Tokyo)"}

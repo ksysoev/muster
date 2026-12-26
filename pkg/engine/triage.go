@@ -91,7 +91,8 @@ func (e *Engine) factsFailed(ctx context.Context, p *core.RunTriage, started tim
 	return e.record(ctx, core.EventTriageFinished, core.TriageFinished{Reason: core.LastLine(err)})
 }
 
-// judge has a session judge the issues of p by facts beside the loop and records its verdicts.
+// judge has a session judge the issues of p by facts beside the loop and records its verdicts, or why there are none. A
+// usage limit is no failure of core.CallTriage, as the reads of GitHub go on.
 func (e *Engine) judge(ctx context.Context, p *core.RunTriage, facts *core.TriageFacts) error {
 	return e.spawn(ctx, string(core.CommandRunTriage), func(jobCtx context.Context) func(context.Context) error {
 		verdicts, err := e.cfg.Advisor.Triage(jobCtx, *p, facts)
@@ -104,6 +105,10 @@ func (e *Engine) judge(ctx context.Context, p *core.RunTriage, facts *core.Triag
 			finished := core.TriageFinished{Verdicts: verdicts}
 			if err != nil {
 				finished = core.TriageFinished{Reason: core.LastLine(err)}
+			}
+
+			if limited, ok := errors.AsType[*core.UsageLimitError](err); ok {
+				finished.Limit = &limited.Limit
 			}
 
 			return e.record(ctx, core.EventTriageFinished, finished)

@@ -198,6 +198,8 @@ type Triage struct {
 	StartedAt time.Time `json:"started_at,omitzero"`
 	// Issues holds what is known of the triage of an issue, by number, until the issue gets the triage label again.
 	Issues map[int]TriagedIssue `json:"issues,omitempty"`
+	// Limit is the usage limit that a session ended at, or nil when none keeps the triage from starting a session.
+	Limit *TriageLimit `json:"limit,omitempty"`
 	// Judging holds the issues that the session which goes on judges, in queue order. It is empty when there is none.
 	Judging []int `json:"judging,omitempty"`
 	// Authors holds who opened the issues in Judging, by number. It is nil in a log from before that was recorded.
@@ -230,11 +232,19 @@ type TriagedIssue struct {
 	// Unlabeled is true once a read of the backlog showed the issue without the triage label after Outcome was
 	// recorded. When it has the label again after that, it is triaged again.
 	Unlabeled bool `json:"unlabeled,omitempty"`
+	// Limited is true when the last session ended at a usage limit whose reset the run does not wait for. The issue is left
+	// to the user for the rest of the run.
+	Limited bool `json:"limited,omitempty"`
 }
 
 // waits reports whether the verdict of t is still to be applied.
 func (t *TriagedIssue) waits() bool {
 	return t.Verdict != nil && t.Outcome == "" && t.Failures < MaxApplyTries
+}
+
+// mayBeJudged reports whether a session may judge the issue of t.
+func (t *TriagedIssue) mayBeJudged() bool {
+	return t.Verdict == nil && !t.Limited && t.Tries < MaxTriageTries && t.Rounds < MaxTriageRounds
 }
 
 // lags reports whether the verdict of t was applied and no read of the backlog has shown that yet.
@@ -374,6 +384,8 @@ func NewTriageStarted(cmd *RunTriage) TriageStarted {
 
 // TriageFinished is the payload of EventTriageFinished.
 type TriageFinished struct {
+	// Limit is the usage limit that the session ended at, or nil. An issue without a usable verdict had no try then.
+	Limit *UsageLimit `json:"limit,omitempty"`
 	// Reason says why the session failed, empty when it did not.
 	Reason string `json:"reason,omitempty"`
 	// Verdicts are the verdicts as the session reported them. Those that cannot be used are ignored.
@@ -413,8 +425,10 @@ func TriageUnsettled(s *State) bool {
 }
 
 // Triaging reports whether the run has something to triage: a session that goes on, an issue that waits for one or a
-// verdict to be applied.
-func Triaging(s *State) bool { return s.triaging() || len(newSchedule(s).untriaged()) > 0 }
+// verdict to be applied. While a usage limit keeps sessions from starting, an issue that waits for one is nothing to triage.
+func Triaging(s *State) bool {
+	return s.triaging() || (s.Triage.Limit == nil && len(newSchedule(s).untriaged()) > 0)
+}
 
 // verdictsOpen reports whether a verdict is still to be applied or to be seen in the backlog.
 func (s *State) verdictsOpen() bool {
@@ -474,9 +488,13 @@ func (s *State) resumeTriage(at time.Time) {
 
 // untriaged returns the issues of the queue that wait for a verdict and may still get one, those that are being judged
 // included. An issue that had a worker is not among them. There are none once a worker could not be started, as the run
-// only comes to its end then.
+// only comes to its end then, nor at a usage limit whose reset the run does not wait for.
 func (sc *schedule) untriaged() []TriageTask {
 	if _, _, refused := countWorkers(sc.state); refused || !sc.state.Run.Config.Triage {
+		return nil
+	}
+
+	if l := sc.state.Triage.Limit; l != nil && !l.Waits() {
 		return nil
 	}
 
@@ -488,7 +506,7 @@ func (sc *schedule) untriaged() []TriageTask {
 			continue
 		}
 
-		if t := sc.state.Triage.Issues[item.Number]; t.Verdict == nil && t.Tries < MaxTriageTries && t.Rounds < MaxTriageRounds {
+		if t := sc.state.Triage.Issues[item.Number]; t.mayBeJudged() {
 			tasks = append(tasks, TriageTask{
 				Issue: item.Number, Source: item.Source, Author: sc.state.Backlog.Tasks[item.Number].Author,
 			})
@@ -504,12 +522,12 @@ func (s *State) triaging() bool {
 }
 
 // triageCommands returns the command that starts a triage of the issues that wait for one, the first maxTriageBatch of
-// them, unless one goes on.
+// them, unless one goes on or a usage limit is reached.
 func (sc *schedule) triageCommands() ([]Command, error) {
 	s := sc.state
 
 	tasks := sc.untriaged()
-	if len(tasks) == 0 || len(s.Triage.Judging) > 0 {
+	if len(tasks) == 0 || len(s.Triage.Judging) > 0 || s.Triage.Limit != nil {
 		return nil, nil
 	}
 
@@ -630,13 +648,14 @@ func applyTriageStarted(s *State, e *Event) error {
 		return invalidEvent(e, "no issues")
 	}
 
-	s.Triage.StartedAt, s.Triage.Judging, s.Triage.Authors = e.Time, p.Issues, p.Authors
+	s.Triage.StartedAt, s.Triage.Judging, s.Triage.Authors, s.Triage.Limit = e.Time, p.Issues, p.Authors, nil
 
 	return nil
 }
 
-// applyTriageFinished records the verdicts that can be used, and a try for each judged issue without one. The session may
-// have taken long, so nothing is decided and no verdict applied before the backlog is read again.
+// applyTriageFinished records the verdicts that can be used, and a try for each judged issue without one, unless the
+// session ended at a usage limit. The session may have taken long, so nothing is decided and no verdict applied before the
+// backlog is read again.
 func applyTriageFinished(s *State, e *Event) error {
 	if len(s.Triage.Judging) == 0 {
 		return invalidEvent(e, "no triage goes on")
@@ -655,22 +674,26 @@ func applyTriageFinished(s *State, e *Event) error {
 		}
 	}
 
+	var limit *TriageLimit
+	if p.Limit != nil {
+		limit = newTriageLimit(p.Limit, e.Time)
+	}
+
 	for _, issue := range s.Triage.Judging {
-		t := s.Triage.Issues[issue]
-
 		verdict, reason := s.usableVerdict(&p, issue)
-		if reason == "" {
-			if question := verdict.doubt(batch); question != "" {
-				verdict = verdict.toReview(question)
-			}
+		if reason != "" {
+			s.noVerdict(issue, reason, limit)
 
-			t.Verdict, t.Reason = &verdict, ""
-			t.Key = strconv.FormatInt(e.Time.Unix(), 10) + "-" + strconv.FormatUint(e.Seq, 10)
-		} else {
-			t.Tries++
-			t.Reason = reason
+			continue
 		}
 
+		if question := verdict.doubt(batch); question != "" {
+			verdict = verdict.toReview(question)
+		}
+
+		t := s.Triage.Issues[issue]
+		t.Verdict, t.Reason = &verdict, ""
+		t.Key = strconv.FormatInt(e.Time.Unix(), 10) + "-" + strconv.FormatUint(e.Seq, 10)
 		s.setTriaged(issue, &t)
 	}
 

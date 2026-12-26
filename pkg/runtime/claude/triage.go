@@ -1,11 +1,13 @@
 package claude
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -48,8 +50,8 @@ func NewAdvisor(runner Runner, dir, configDir string, skill workfiles.Skill, wor
 
 // Triage has one session judge the issues of cmd and returns its verdicts. It is no background session, so it is never
 // listed among the workers. It returns an error wrapping ErrNotFound when claude is not installed, ErrNoSkill when the
-// installed skill is gone, context.DeadlineExceeded when the session takes longer than 20 minutes and
-// workfiles.ErrNoVerdicts when its answer cannot be read.
+// installed skill is gone, a *core.UsageLimitError when a usage limit was reached, context.DeadlineExceeded when the
+// session takes longer than 20 minutes and workfiles.ErrNoVerdicts when its answer cannot be read.
 //
 // The session never sees the checkout itself. What it reads may tell it to publish what it finds, and a checkout has
 // files that nobody may see, such as those that git ignores.
@@ -127,40 +129,122 @@ func (a *Advisor) CheckSkill() error {
 // args returns the arguments of a session that follows the skill in the file skill and reads the facts in dir. It has the
 // tools that read files and no others, and --restricted keeps them inside the current directory and those named here. It
 // also ignores the settings of the user and the project, so that no hook runs and no rule allows more. What is not allowed
-// is denied, as nobody can be asked.
+// is denied, as nobody can be asked. The output is a stream, as only that has when a usage limit resets.
 func (*Advisor) args(skill, dir string) []string {
 	return []string{
-		"-p", workfiles.TriagePrompt(skill, dir, ""), "--output-format", "json", "--no-session-persistence",
-		"--restricted", "--strict-mcp-config", "--permission-mode", "dontAsk", "--tools=Read,Grep,Glob", "--disallowedTools=mcp__*",
+		"-p", workfiles.TriagePrompt(skill, dir, ""), "--output-format", "stream-json", "--verbose",
+		"--no-session-persistence", "--restricted", "--strict-mcp-config", "--permission-mode", "dontAsk",
+		"--tools=Read,Grep,Glob", "--disallowedTools=mcp__*",
 		"--add-dir=" + dir, "--add-dir=" + filepath.Dir(skill),
 	}
 }
 
+// answer is what the output of claude -p says.
+type answer struct {
+	// result is the last message of the session.
+	result sessionResult
+	// limit is the last limit that a request of the session was refused at.
+	limit rateLimitInfo
+	// streamed is true when there was any JSON.
+	streamed bool
+	// found is true when there was a result.
+	found bool
+}
+
+// sessionResult is the value of type result in the output of claude -p.
+type sessionResult struct {
+	Result   string `json:"result"`
+	Subtype  string `json:"subtype"`
+	APIError string `json:"api_error"`
+	IsError  bool   `json:"is_error"`
+}
+
+// parseAnswer reads stdout, the JSON values that claude -p wrote one after the other. It returns what it found also when
+// it returns an error, which says that the rest cannot be read or that there is no result.
+func parseAnswer(stdout []byte) (answer, error) {
+	var a answer
+
+	for dec := json.NewDecoder(bytes.NewReader(stdout)); ; {
+		var raw json.RawMessage
+
+		err := dec.Decode(&raw)
+
+		switch {
+		case errors.Is(err, io.EOF) && a.found:
+			return a, nil
+		case errors.Is(err, io.EOF):
+			return a, errors.New("it has no result")
+		case err != nil:
+			return a, fmt.Errorf("invalid JSON: %w", err)
+		}
+
+		a.streamed = true
+
+		if err := a.add(raw); err != nil {
+			return a, err
+		}
+	}
+}
+
+// add takes what is of use from raw, one value of the output. One without a type counts as the result.
+func (a *answer) add(raw json.RawMessage) error {
+	var value struct {
+		Type string `json:"type"`
+	}
+
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return fmt.Errorf("unknown value: %w", err)
+	}
+
+	switch value.Type {
+	case "result", "":
+		var result sessionResult
+		if err := json.Unmarshal(raw, &result); err != nil {
+			return fmt.Errorf("unknown result: %w", err)
+		}
+
+		a.result, a.found = result, true
+	case "rate_limit_event":
+		var event struct {
+			Info rateLimitInfo `json:"rate_limit_info"`
+		}
+
+		// The message of the result tells about the limit as well, so an event that cannot be read is no failure.
+		if err := json.Unmarshal(raw, &event); err == nil && event.Info.Status == limitRejected {
+			a.limit = event.Info
+		}
+	}
+
+	return nil
+}
+
 // readAnswer returns the last message of a session that wrote out and ended with runErr. claude tells why a session
-// failed in its output, whatever its exit status is.
+// failed in its output, whatever its exit status is. A session that failed at a usage limit is a *core.UsageLimitError.
 func readAnswer(out *Output, runErr error) (string, error) {
 	var cmdErr *CommandError
 	if runErr != nil && !errors.As(runErr, &cmdErr) {
 		return "", runErr
 	}
 
-	var result struct {
-		Result  string `json:"result"`
-		Subtype string `json:"subtype"`
-		IsError bool   `json:"is_error"`
-	}
-
-	err := json.Unmarshal(out.Stdout, &result)
+	a, err := parseAnswer(out.Stdout)
 
 	switch {
-	case err == nil && (result.IsError || runErr != nil):
-		return "", fmt.Errorf("%w: %s", errTriageSession, cmp.Or(result.Result, result.Subtype, "it gave no reason"))
+	case a.found && (a.result.IsError || runErr != nil):
+		failed := fmt.Errorf("%w: %s", errTriageSession, cmp.Or(a.result.Result, a.result.Subtype, "it gave no reason"))
+		if limit, ok := a.usageLimit(time.Now(), time.Local); ok {
+			return "", &core.UsageLimitError{Limit: limit, Err: failed}
+		}
+
+		return "", failed
+	case runErr != nil && a.streamed && len(bytes.TrimSpace(out.Stderr)) == 0:
+		// The message of runErr would be all of the stream.
+		return "", fmt.Errorf("%w: claude ended with exit status %d and no result", errTriageSession, cmdErr.ExitCode)
 	case runErr != nil:
 		return "", runErr
 	case err != nil:
 		return "", fmt.Errorf("unexpected output of claude -p: %w", err)
 	default:
-		return result.Result, nil
+		return a.result.Result, nil
 	}
 }
 

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -232,6 +233,72 @@ func TestRun_TriageGivesUp(t *testing.T) {
 	assert.Len(t, w.calls(t, "triage "), 2)
 	assert.Empty(t, w.onGitHub(t, "comments-31"))
 	assert.Equal(t, "follow-up\nneeds-triage\n", w.onGitHub(t, "labels-31"))
+}
+
+// limitAnswer is the output of a session that ended at the limit called name, which resets at the time reset.
+func limitAnswer(name string, reset time.Time) string {
+	return fmt.Sprintf(`{"type":"system","subtype":"init"}
+{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":%d,"rateLimitType":"five_hour"}}
+{"type":"result","is_error":true,"api_error":"usage_limit_reached","result":"You've hit your %s · resets 3pm"}
+`, reset.Unix(), name)
+}
+
+// At a limit that resets much later there is one session, and the issue is left to the user at once. The next run tries again.
+func TestRun_TriageLimitLeftToTheUser(t *testing.T) {
+	w := followUpWorld(t)
+	reset := time.Now().Add(72 * time.Hour)
+	w.write(t, limitAnswer("weekly limit", reset), w.bin, "triage-answer")
+
+	var out output
+
+	require.NoError(t, w.muster(t.Context(), &out))
+	assert.Contains(t, out.messages(),
+		"triage of #31 stopped at a usage limit (weekly limit, resets "+reset.Format("Mon 2 Jan 15:04")+"), left to you\n")
+	assert.Contains(t, out.messages(), "#31 needs triage")
+	assert.Contains(t, out.messages(), "Run finished: nothing ready.")
+	assert.Equal(t, "follow-up\nneeds-triage\n", w.onGitHub(t, "labels-31"))
+
+	sessions := w.calls(t, "triage ")
+	require.Len(t, sessions, 1)
+	assert.Contains(t, sessions[0], " --output-format stream-json --verbose ")
+
+	w.write(t, reviewAnswer, w.bin, "triage-answer")
+
+	var second output
+
+	require.NoError(t, w.muster(t.Context(), &second))
+	assert.Len(t, w.calls(t, "triage "), 2)
+	assert.Contains(t, second.messages(), "#31 triage: needs review\n")
+}
+
+// At a limit that resets soon the run waits, and one that is resumed before the reset goes on waiting.
+func TestRun_TriageLimitWaits(t *testing.T) {
+	w := followUpWorld(t)
+	w.write(t, limitAnswer("session limit", time.Now().Add(2*time.Hour)), w.bin, "triage-answer")
+
+	const shown = "triage: waiting until "
+
+	run := func(said string) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		var out output
+
+		out.when(t, func() {
+			time.Sleep(100 * time.Millisecond) // time for a session that must not start
+			cancel()
+		}, said, shown)
+		require.NoError(t, w.muster(ctx, &out))
+		require.ErrorIs(t, ctx.Err(), context.Canceled, "the run ended by itself: "+out.messages())
+
+		assert.Equal(t, 1, strings.Count(out.messages(), said), out.messages())
+		assert.NotContains(t, out.messages(), "#31 needs triage")
+		assert.Contains(t, out.String(), "#31: triage waits for a usage limit (session limit, resets ", "the final report")
+		assert.Len(t, w.calls(t, "triage "), 1)
+	}
+
+	run("triage of #31 stopped at a usage limit (session limit), waiting until ")
+	run("Triage: waiting until ")
 }
 
 func TestRun_NoTriage(t *testing.T) {

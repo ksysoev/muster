@@ -594,10 +594,10 @@ func (e *Engine) leaveStarting(ctx context.Context, issue int, err error) error 
 }
 
 // watching reports whether the run has an active worker with a session or a pull request that waits, has issues judged
-// or waits for new work.
+// or waits for new work or for a usage limit to reset.
 func (e *Engine) watching() bool {
 	return core.WaitsForWork(&e.state) || len(e.state.Triage.Judging) > 0 || len(e.activeWorkers()) > 0 ||
-		len(core.WaitingPRs(&e.state)) > 0
+		len(core.WaitingPRs(&e.state)) > 0 || len(core.WaitingForLimit(&e.state)) > 0
 }
 
 // recordStarted records the session ref of the worker for issue.
@@ -841,8 +841,8 @@ func (e *Engine) finish(ctx context.Context, reason string) error {
 
 // observeBacklog reads the backlog when it is time to, or when core waits for a fresh one, and records it and what
 // changed in it. A read that fails is recorded as a failure of core.CallBacklog and tried again after the delay that
-// gives, and no issue is started meanwhile. A run with no worker and no pull request to watch that does not wait for new
-// work gives up at once when it has read no backlog yet, and else after maxBacklogFailures.
+// gives, and no issue is started meanwhile. A run with no worker and no pull request to watch that does not wait, see watching,
+// gives up at once when it has read no backlog yet, and else after maxBacklogFailures.
 func (e *Engine) observeBacklog(ctx context.Context) error {
 	// A read now could show an issue whose labels are being changed, which nothing recorded explains yet.
 	if e.inflight[verdictJob] {
@@ -851,7 +851,8 @@ func (e *Engine) observeBacklog(ctx context.Context) error {
 
 	started := e.cfg.Clock.Now()
 
-	wanted := !e.state.Backlog.Observed || e.state.Backlog.Stale || core.IdleUnchecked(&e.state) || e.triageAgain(started)
+	wanted := !e.state.Backlog.Observed || e.state.Backlog.Stale || core.IdleUnchecked(&e.state) || e.triageAgain(started) ||
+		core.TriageWaitOver(&e.state, started)
 	if (!wanted || e.backlogFailures > 0) && time.Now().Before(e.nextBacklog) {
 		return nil
 	}
