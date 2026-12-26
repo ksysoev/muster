@@ -1010,6 +1010,9 @@ func (t *TriagedIssue) after(item *QueueItem, now time.Time) TriagedIssue {
 		// GitHub may still show it as open for a moment.
 	case t.Outcome != "" && !labeled:
 		next.Unlabeled = true
+	case t.Outcome == VerdictLeftAlone && item.Status != StatusNeedsTriage:
+		// The queue shows by now why the issue was left alone, so nothing is waited for.
+		return anew
 	case t.Unlabeled:
 		return anew
 	case t.lags() && now.Sub(t.SettledAt) >= closeGrace:

@@ -308,12 +308,9 @@ func TestTriage_LeftAloneWhileAssigned(t *testing.T) {
 	s.judged(2*time.Minute, []int{1}, TriageFinished{Verdicts: []TriageVerdict{accept(1)}})
 	s.do(4*time.Minute, EventVerdictApplied, VerdictSettled{Issue: 1, Decision: TriageAccept, Outcome: VerdictLeftAlone})
 
-	s.reads(5*time.Minute, assigned, untriagedIssue(2))
-	assert.Equal(t, []TriageTask{{Issue: 2}}, payload[RunTriage](t, &s.state, "run_triage").Tasks)
-	s.reads(4*time.Minute+closeGrace, assigned, untriagedIssue(2))
-	assert.Equal(t, []TriageTask{{Issue: 2}}, payload[RunTriage](t, &s.state, "run_triage").Tasks)
-	s.reads(5*time.Minute+closeGrace, untriagedIssue(1), untriagedIssue(2))
-	assert.Equal(t, []TriageTask{{Issue: 1}, {Issue: 2}}, payload[RunTriage](t, &s.state, "run_triage").Tasks)
+	assert.Empty(t, s.reads(5*time.Minute, untriagedIssue(1)), "the read may be older than the assignment")
+	assert.Equal(t, []string{"finish_run"}, s.reads(6*time.Minute, assigned), "nothing is waited for")
+	assert.Equal(t, []string{"run_triage"}, s.reads(7*time.Minute, untriagedIssue(1)))
 }
 
 func TestVerdictScope_InMilestone(t *testing.T) {
