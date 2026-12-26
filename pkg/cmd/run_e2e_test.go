@@ -986,14 +986,14 @@ func TestRunConfig_core(t *testing.T) {
 	rounds := 2
 	cfg := runConfig{
 		Rounds: &rounds, Repo: "o/r", Milestone: "v1", PermissionMode: "auto", Checkout: "/src/r", NotifyCommand: "secret", Parallel: 1,
-		UpdateEvery: 5, IdleExit: 6, NoMerge: true, Agent: "claude", AgentSet: true,
+		UpdateEvery: 5, IdleExit: 6, NoMerge: true, Agent: "claude", AgentSet: true, ImplementSkill: "my-skill",
 	}
 
 	raw, err := json.Marshal(cfg.core())
 
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"rounds":2,"repo":"o/r","milestone":"v1","permission_mode":"auto","checkout":"/src/r","agent":"claude","parallel":1,
-		"update_every":5,"idle_exit":6,"no_merge":true}`, string(raw))
+	assert.JSONEq(t, `{"rounds":2,"repo":"o/r","milestone":"v1","permission_mode":"auto","checkout":"/src/r","agent":"claude",
+		"implement_skill":"my-skill","parallel":1,"update_every":5,"idle_exit":6,"no_merge":true}`, string(raw))
 	assert.Nil(t, cfg.core().KiroTrustTools, "tools that are not set are not recorded")
 }
 
@@ -1195,7 +1195,7 @@ func TestStatus_KiroTrustTools(t *testing.T) {
 		{name: "kiro, none", config: `{"repo":"o/repo","agent":"kiro","kiro_trust_tools":[]}`, want: "kiro_trust_tools: (none)\n"},
 		{
 			name: "kiro, a list", config: `{"repo":"o/repo","checkout":"/src/repo","agent":"kiro","kiro_trust_tools":["fs_read","fs_write"]}`,
-			want: "checkout: /src/repo\nkiro_trust_tools: fs_read,fs_write\nstarted: ",
+			want: "checkout: /src/repo\nkiro_trust_tools: fs_read,fs_write\nimplement_skill: ",
 		},
 		{name: "claude", config: `{"repo":"o/repo","agent":"claude","kiro_trust_tools":["fs_read"]}`},
 		{name: "agent not recorded", config: `{"repo":"o/repo","kiro_trust_tools":["fs_read"]}`},

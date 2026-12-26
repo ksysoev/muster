@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 )
 
 func TestRuntime_Auth(t *testing.T) {
@@ -125,7 +127,7 @@ func TestRuntime_MeteredSources(t *testing.T) {
 				writeFile(t, data, dir, filepath.FromSlash(name))
 			}
 
-			r := New(NewMockRunner(t), filepath.Join(dir, "repo"), filepath.Join(dir, "repo", ".git"), filepath.Join(dir, "conf"), "")
+			r := New(NewMockRunner(t), filepath.Join(dir, "repo"), filepath.Join(dir, "repo", ".git"), filepath.Join(dir, "conf"), workfiles.Skill{})
 			r.managedSettings = filepath.Join(dir, "managed.json")
 
 			var want []string
@@ -163,6 +165,42 @@ func TestRuntime_MeteredSources_WarnsAboutBrokenFile(t *testing.T) {
 	assert.Empty(t, r.MeteredSources(Auth{}))
 	assert.Contains(t, logs.String(), "level=WARN")
 	assert.Contains(t, logs.String(), "settings.json")
+}
+
+func TestRuntime_CheckSkill(t *testing.T) {
+	const name = "my-skill"
+
+	tests := []struct {
+		where func(r *Runtime) []string
+		name  string
+		want  bool
+	}{
+		{name: "for the user", where: func(r *Runtime) []string { return []string{r.configDir, "skills", name, "SKILL.md"} }, want: true},
+		{name: "in the checkout", where: func(r *Runtime) []string { return []string{r.dir, ".claude", "skills", name, "SKILL.md"} }, want: true},
+		{name: "another one", where: func(r *Runtime) []string { return []string{r.configDir, "skills", "other", "SKILL.md"} }},
+		{name: "no skill file", where: func(r *Runtime) []string { return []string{r.configDir, "skills", name, "README.md"} }},
+		{name: "a directory", where: func(r *Runtime) []string { return []string{r.configDir, "skills", name, "SKILL.md", "x"} }},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, _ := newTestRuntime(t)
+			writeFile(t, "x", tt.where(r)...)
+
+			err := r.CheckSkill(t.Context(), name)
+
+			if tt.want {
+				require.NoError(t, err)
+
+				return
+			}
+
+			require.ErrorIs(t, err, ErrNoSkill)
+			require.ErrorContains(t, err, `"my-skill"`)
+			require.ErrorContains(t, err, filepath.Join(r.configDir, "skills", name))
+			assert.ErrorContains(t, err, filepath.Join(r.dir, ".claude", "skills", name))
+		})
+	}
 }
 
 func TestRuntime_CheckWorktrees(t *testing.T) {
@@ -205,7 +243,7 @@ func TestRuntime_CheckWorktrees(t *testing.T) {
 				writeFile(t, data, dir, filepath.FromSlash(name))
 			}
 
-			r := New(NewMockRunner(t), filepath.Join(dir, "repo"), filepath.Join(dir, "repo", ".git"), filepath.Join(dir, "conf"), "")
+			r := New(NewMockRunner(t), filepath.Join(dir, "repo"), filepath.Join(dir, "repo", ".git"), filepath.Join(dir, "conf"), workfiles.Skill{})
 			r.managedSettings = filepath.Join(dir, "managed.json")
 
 			err := r.CheckWorktrees(t.Context())

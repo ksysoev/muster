@@ -279,7 +279,8 @@ func TestPrintStatus_Attention(t *testing.T) {
 		state:  core.State{Run: core.Run{Started: true, StartedAt: opened}, Attention: []core.Attention{triage, dialog}},
 	}, claude.Hints{}, opened.Add(time.Hour))
 
-	assert.Equal(t, "repo: o/r\nscope: all open issues\nstarted: 2026-12-17T10:00:00Z\nstatus: running\n"+emptyTable+"attention: 2\n"+
+	assert.Equal(t, "repo: o/r\nscope: all open issues\nimplement_skill: (built-in)\n"+
+		"started: 2026-12-17T10:00:00Z\nstatus: running\n"+emptyTable+"attention: 2\n"+
 		"  1h00m  #7 needs triage: Title — triage it, with /review-issues or by hand, and remove the label needs-triage; it is not started before\n"+
 		"  12m  #7 waits in a dialog — claude attach aaaa0007\n", out.String())
 }
@@ -301,13 +302,15 @@ func TestPrintStatus_Failing(t *testing.T) {
 	}{
 		{
 			name: "running", run: core.Run{Started: true, StartedAt: since},
-			want: "repo: o/r\nscope: all open issues\nstarted: 2026-12-17T10:00:00Z\nstatus: running\nfailing: 2\n" +
+			want: "repo: o/r\nscope: all open issues\nimplement_skill: (built-in)\n" +
+				"started: 2026-12-17T10:00:00Z\nstatus: running\nfailing: 2\n" +
 				"  1h00m  claude agents: no login (9 failures since 2026-12-17T10:00:00Z)\n" +
 				"  30m  gh pull requests: HTTP 502 (1 failure since 2026-12-17T10:30:00Z)\n" + emptyTable + "attention: none\n",
 		},
 		{
 			name: "finished", run: core.Run{Started: true, StartedAt: since, Finished: true, FinishedAt: since},
-			want: "repo: o/r\nscope: all open issues\nstarted: 2026-12-17T10:00:00Z\nstatus: finished at 2026-12-17T10:00:00Z\n" +
+			want: "repo: o/r\nscope: all open issues\nimplement_skill: (built-in)\n" +
+				"started: 2026-12-17T10:00:00Z\nstatus: finished at 2026-12-17T10:00:00Z\n" +
 				emptyTable + "attention: none\n",
 		},
 	}

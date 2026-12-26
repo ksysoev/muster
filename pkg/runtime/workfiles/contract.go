@@ -7,11 +7,30 @@ import (
 	"github.com/ksysoev/muster/pkg/core"
 )
 
-// Prompt returns the first message of the worker that cmd starts: to follow the skill file at the path skill for the
-// issue, with the review rounds when they are set. It is one line.
-func Prompt(cmd *core.StartWorker, skill string) string {
-	prompt := "Read the file `" + skill + "` and follow it from start to end to implement the GitHub issue " +
-		"https://github.com/" + cmd.Repo + "/issues/" + strconv.Itoa(cmd.Issue) + "."
+// Skill is the skill that a worker follows: one that is installed for its agent, or a file. The zero value is none, for
+// a runtime that starts no worker.
+type Skill struct {
+	// Name is the name of an installed skill. It is empty for a file.
+	Name string
+	// File is the absolute path of a skill or prompt file, without symbolic links. It is not used when Name is set.
+	File string
+}
+
+// Prompt returns the first message of the worker that cmd starts: to follow skill for the issue, with the review rounds
+// when they are set. An installed skill is called as /<name> <issue url> [rounds]. It is one line.
+func Prompt(cmd *core.StartWorker, skill Skill) string {
+	issue := "https://github.com/" + cmd.Repo + "/issues/" + strconv.Itoa(cmd.Issue)
+
+	if skill.Name != "" {
+		prompt := "/" + skill.Name + " " + issue
+		if cmd.Rounds != nil {
+			prompt += " " + strconv.Itoa(*cmd.Rounds)
+		}
+
+		return prompt
+	}
+
+	prompt := "Read the file `" + skill.File + "` and follow it from start to end to implement the GitHub issue " + issue + "."
 
 	if cmd.Rounds != nil {
 		prompt += " Review rounds: " + strconv.Itoa(*cmd.Rounds) + "."

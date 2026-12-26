@@ -4,16 +4,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 )
 
 // Errors wrapped by the errors of the checks before a run.
 var (
 	// ErrNotLoggedIn means kiro-cli has no login.
 	ErrNotLoggedIn = errors.New("kiro-cli is not logged in: run kiro-cli login")
+	// ErrNoSkill means Kiro does not offer a skill to the workers.
+	ErrNoSkill = errors.New("skill not found for Kiro")
 	// ErrNoDefaultBranch means the checkout does not know the default branch of origin, from which the worktrees of the
 	// workers are made.
 	ErrNoDefaultBranch = errors.New("origin has no default branch here: run git remote set-head origin --auto")
@@ -64,6 +69,66 @@ func (r *Runtime) CheckWorktrees(ctx context.Context) error {
 	_, err := r.originHead(ctx)
 
 	return err
+}
+
+// CheckSkill returns an error wrapping ErrNoSkill, which names the places it looked in, unless Kiro offers the skill
+// called name to the workers: from .kiro/skills or .agents/skills of the home directory, or of the default branch of
+// origin as it was last fetched, from which the worktrees of the workers are made. A skill that is in the checkout but
+// not on that branch is not offered to them, and the error says so. When that branch is not known the error wraps
+// ErrNoDefaultBranch too.
+func (r *Runtime) CheckSkill(ctx context.Context, name string) error {
+	ctx, cancel := context.WithTimeout(ctx, preflightTimeout)
+	defer cancel()
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("failed to find the home directory: %w", err)
+	}
+
+	// Where Kiro finds skills, in the home directory and in a repository, with "/".
+	roots := []string{".kiro/skills", ".agents/skills"}
+	file := name + "/SKILL.md"
+
+	var userRoots []string
+
+	for _, root := range roots {
+		dir := filepath.Join(home, filepath.FromSlash(root))
+		if workfiles.IsFile(filepath.Join(dir, filepath.FromSlash(file))) {
+			return nil
+		}
+
+		userRoots = append(userRoots, dir)
+	}
+
+	missing := fmt.Errorf("%w: there is no %s in %s", ErrNoSkill, file, strings.Join(userRoots, " or "))
+
+	branch, err := r.originHead(ctx)
+	if err != nil {
+		return fmt.Errorf("%w, and the repository was not searched: %w", missing, err)
+	}
+
+	var checkoutOnly []string
+
+	for _, root := range roots {
+		rel := root + "/" + file
+
+		if _, err := r.git(ctx, r.dir, "cat-file", "-e", branch+":"+rel); err == nil {
+			return nil
+		}
+
+		if path := filepath.Join(r.dir, filepath.FromSlash(rel)); workfiles.IsFile(path) {
+			checkoutOnly = append(checkoutOnly, path)
+		}
+	}
+
+	missing = fmt.Errorf("%w, nor in %s of %s", missing, strings.Join(roots, " or "), branch)
+
+	if len(checkoutOnly) > 0 {
+		return fmt.Errorf("%w (%s is only in the checkout, and the workers run in worktrees made from %s: commit it and push it there)",
+			missing, strings.Join(checkoutOnly, ", "), branch)
+	}
+
+	return missing
 }
 
 // originHead returns the default branch of origin as it was last fetched, such as origin/main. It returns an error

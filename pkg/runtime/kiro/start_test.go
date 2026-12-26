@@ -17,12 +17,18 @@ import (
 
 func TestRuntime_StartWorker(t *testing.T) {
 	tests := []struct {
-		rounds   *int
-		name     string
-		wantFlag string
-		wantURL  string
-		trust    []string
+		rounds     *int
+		skill      workfiles.Skill
+		name       string
+		wantFlag   string
+		wantPrompt string
+		wantURL    string
+		trust      []string
 	}{
+		{
+			name: "installed skill", skill: workfiles.Skill{Name: "my-skill"}, rounds: new(2), wantFlag: "--trust-all-tools",
+			wantPrompt: "/my-skill https://github.com/o/repo/issues/7 2\n\n",
+		},
 		{name: "trusts all tools", wantFlag: "--trust-all-tools", wantURL: "https://github.com/o/repo/issues/7. Follow "},
 		{
 			name: "trusts the tools of the setting", trust: []string{"read", "shell"}, rounds: new(2),
@@ -33,7 +39,13 @@ func TestRuntime_StartWorker(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tr := newTestRepo(t)
-			tr.r.opts = Options{Skill: "/state/implement-1/SKILL.md", TrustTools: tt.trust}
+			tr.r.opts = Options{Skill: tt.skill, TrustTools: tt.trust}
+
+			if tt.wantPrompt == "" {
+				tr.r.opts.Skill.File = "/state/implement-1/SKILL.md"
+				tt.wantPrompt = "Read the file `/state/implement-1/SKILL.md` and follow it "
+			}
+
 			log := filepath.Join(t.TempDir(), "args")
 			t.Setenv("FAKE_LOG", log)
 			t.Setenv("FAKE_STREAM", fixture(t, "done"))
@@ -77,7 +89,7 @@ func TestRuntime_StartWorker(t *testing.T) {
 			lines := strings.SplitN(string(args), "\n", 7)
 			require.Len(t, lines, 7)
 			assert.Equal(t, []string{worktree, "chat", "--no-interactive", "--output-format", "stream-json", tt.wantFlag}, lines[:6])
-			assert.True(t, strings.HasPrefix(lines[6], "Read the file `/state/implement-1/SKILL.md` and follow it "), lines[6])
+			assert.True(t, strings.HasPrefix(lines[6], tt.wantPrompt), lines[6])
 			assert.Contains(t, lines[6], tt.wantURL)
 			assert.Contains(t, lines[6], "\n\n"+workfiles.Contract(filepath.Join(jobDir, "implement-issue", "7"))+"\n\nKiro: ")
 			assert.DirExists(t, filepath.Join(jobDir, "implement-issue", "7"))

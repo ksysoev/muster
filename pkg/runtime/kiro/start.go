@@ -247,9 +247,9 @@ func (r *Runtime) launch(cmd *core.StartWorker, jobDir string, j *job) (int, err
 	return pid, nil
 }
 
-// workerPrompt returns the prompt of the worker: the skill at the path skill for the issue of cmd, what every worker is
+// workerPrompt returns the prompt of the worker: to follow skill for the issue of cmd, what every worker is
 // told about working under muster, with its notes in the directory notes, and what only Kiro needs.
-func workerPrompt(cmd *core.StartWorker, skill, notes string) string {
+func workerPrompt(cmd *core.StartWorker, skill workfiles.Skill, notes string) string {
 	return workfiles.Prompt(cmd, skill) + "\n\n" + workfiles.Contract(notes) + "\n\n" +
 		"Kiro: this session runs without a terminal, for one turn. When you end your turn nothing wakes you, not even a " +
 		"background command that exits, so wait for commands within the turn. A tool that is not trusted is denied, and " +

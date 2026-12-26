@@ -13,6 +13,7 @@ import (
 	"github.com/ksysoev/muster/pkg/core"
 	"github.com/ksysoev/muster/pkg/runtime/claude"
 	"github.com/ksysoev/muster/pkg/runtime/kiro"
+	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 )
 
 func TestNewAgent(t *testing.T) {
@@ -49,7 +50,7 @@ func TestNewAgent(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			agent, err := newAgent(tt.agent, dir, gitDir, "", kiro.Options{})
+			agent, err := newAgent(tt.agent, dir, gitDir, workfiles.Skill{}, kiro.Options{})
 
 			if tt.wantErr != "" {
 				require.EqualError(t, err, tt.wantErr)
@@ -255,9 +256,12 @@ func TestSkillTrustWarning(t *testing.T) {
 	tests := []struct {
 		name  string
 		agent string
+		skill string
 		tools []string
 		want  bool
 	}{
+		{name: "an installed skill", agent: agentKiro, skill: "my-skill", tools: []string{}},
+		{name: "a skill file", agent: agentKiro, skill: "/src/implement.md", tools: []string{}, want: true},
 		{name: "all tools", agent: agentKiro},
 		{name: "no tools", agent: agentKiro, tools: []string{}, want: true},
 		{name: "no tool that reads", agent: agentKiro, tools: []string{"execute_bash", "fs_write"}, want: true},
@@ -269,7 +273,7 @@ func TestSkillTrustWarning(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := skillTrustWarning(&runConfig{Agent: tt.agent, KiroTrustTools: tt.tools})
+			got := skillTrustWarning(&runConfig{Agent: tt.agent, KiroTrustTools: tt.tools, ImplementSkill: tt.skill})
 
 			assert.Equal(t, tt.want, strings.HasPrefix(got, "Warning: kiro_trust_tools has no fs_read"), got)
 		})

@@ -33,6 +33,13 @@ func IsGone(path string) bool {
 	return errors.Is(err, fs.ErrNotExist)
 }
 
+// IsFile reports whether path is a regular file, or a link to one.
+func IsFile(path string) bool {
+	info, err := os.Stat(path)
+
+	return err == nil && info.Mode().IsRegular()
+}
+
 // HasFiles reports whether dir has a file at any depth that was not written before since. A missing dir has none.
 func HasFiles(dir string, since time.Time) (bool, error) {
 	found := false

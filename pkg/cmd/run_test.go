@@ -339,6 +339,7 @@ func TestRun_HelpDocumentsOptions(t *testing.T) {
 		"default: no milestone filter", "default: off", "default: the worker chooses", "auto, manual, acceptEdits, dontAsk",
 		`(claude, kiro); a resumed run keeps the one it was started with (default "claude")`, "MUSTER_AGENT",
 		"--kiro-trust-tools", "empty for none (default: all tools)", "kiro-cli chat --resume-id <id>",
+		"--implement-skill", "MUSTER_IMPLEMENT_SKILL", "/<name> <issue url> [rounds]", "QUESTION: line",
 		"MUSTER_", "notify_command", "Precedence: flag, environment, config file, default",
 	} {
 		assert.Contains(t, out, want)

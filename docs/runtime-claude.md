@@ -109,6 +109,8 @@ The prompt tells a worker to read and follow `<state dir>/muster/skills/implemen
 - So muster passes the `Read` rule for the directory of the skill. An absolute path in a rule begins with two slashes. The rule also covers `cat` of a file there (seen in `manual` and `dontAsk`), and paths with spaces, commas and parentheses.
 - **The path must have no symbolic link in it.** With a rule and a prompt that name a link to the directory, the read was denied in `dontAsk`. muster resolves the path first.
 - `claude --bg --resume` keeps the rule and the appended system prompt: both are among the options it says it woke the session with, the resumed worker read the files again without a prompt (seen in `manual` and `dontAsk`), and it still knew what the system prompt had said. So answers and fixes need nothing more.
+- With `--implement-skill <file>` the rule is for the directory when the file is named `SKILL.md`, and else for the file alone (`Read(/<absolute file>)`), as a prompt file may be next to anything, in the home directory for example. Seen in `dontAsk`: the file was read and the one next to it was denied.
+- With `--implement-skill <name>` the prompt is `/<name> <issue url> [rounds]` and there is no rule. Seen: a session in a worktree finds a skill of `.claude/skills` that is only in the checkout, not committed, so muster looks in the checkout and in the user's configuration directory. For a name it does not know Claude Code starts a session all the same, whose model says that there is no such command, so muster has to check first.
 
 ### Notes
 
