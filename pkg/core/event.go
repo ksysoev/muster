@@ -313,6 +313,9 @@ type BacklogObserved struct {
 	// Duplicates are the blockers of the issues in scope, native ones and those named in a body, that were closed as a
 	// duplicate of an issue the tracker knows, and those of the originals that were closed as one, too.
 	Duplicates []ClosedDuplicate `json:"duplicates,omitempty"`
+	// Unread are issues of the repository that a body names as blockers and that are not open, but of which it was not read
+	// what they were closed as. They block, as nobody knows that they are done.
+	Unread []int `json:"unread,omitempty"`
 }
 
 // BacklogRead is one complete read of a backlog by a Tracker: the facts of every issue in scope and the event that

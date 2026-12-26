@@ -59,16 +59,17 @@ func (n *blockerNode) duplicate() bool {
 	return n.State != stateOpen && n.StateReason == reasonDuplicate
 }
 
-// duplicates returns the closed duplicates among the blockers of issues, those that a body names included, and among the
-// originals of these, sorted. backlog has the open issues, in order, and the repository's name.
+// readDuplicates sets in backlog the closed duplicates among the blockers of issues, those that a body names included, and
+// among the originals of these, sorted. backlog has the open issues, in order, and the repository's name. Of the closed
+// blockers that a body names only the first ones are read. The next one is set as unread, which keeps the issue blocked.
 //
 // The native blockers and their originals are known from issues. Only closed blockers that a body names and originals
 // that are closed duplicates themselves are read, all that are known at a time with one query for each 100 of them.
-func (r *repoQuery) duplicates(ctx context.Context, issues []issueNode, backlog *core.BacklogObserved) ([]core.ClosedDuplicate, error) {
+func (r *repoQuery) readDuplicates(ctx context.Context, issues []issueNode, backlog *core.BacklogObserved) error {
 	// A nil node is an issue that is not there.
 	known := make(map[issueID]*blockerNode)
 
-	var ask []issueID
+	var ask, left []issueID
 
 	for i := range issues {
 		for j := range issues[i].BlockedBy.Nodes {
@@ -76,24 +77,33 @@ func (r *repoQuery) duplicates(ctx context.Context, issues []issueNode, backlog 
 			known[node.id()] = node
 		}
 
-		ask = append(ask, closedNamed(issues[i].Body, backlog)...)
+		named := closedNamed(issues[i].Body, backlog)
+		first := min(len(named), maxNamedBlockers)
+		ask = append(ask, named[:first]...)
+		left = append(left, named[first:min(len(named), first+1)]...)
 	}
 
-	for {
-		ask = unknown(known, ask)
-		if len(ask) == 0 {
-			return closedDuplicates(known)
-		}
-
+	for ask = unknown(known, ask); len(ask) > 0; ask = unknown(known, nil) {
 		for ids := range slices.Chunk(ask, maxBlockers) {
 			if err := r.readBlockers(ctx, ids, known); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
+
+	// Another issue may have had it read.
+	for _, id := range unknown(known, left) {
+		backlog.Unread = append(backlog.Unread, id.number)
+	}
+
+	var err error
+
+	backlog.Duplicates, err = closedDuplicates(known)
+
+	return err
 }
 
-// closedNamed returns the blockers that body names and that are not open, the first maxNamedBlockers of them by number.
+// closedNamed returns the blockers that body names and that are not open, by number.
 func closedNamed(body string, backlog *core.BacklogObserved) []issueID {
 	var ids []issueID
 
@@ -101,10 +111,6 @@ func closedNamed(body string, backlog *core.BacklogObserved) []issueID {
 		// GitHub has no number above MaxInt32, which a text may well have.
 		if _, open := slices.BinarySearch(backlog.OpenIssues, n); open || n <= 0 || n > math.MaxInt32 {
 			continue
-		}
-
-		if len(ids) == maxNamedBlockers {
-			break
 		}
 
 		ids = append(ids, issueID{repo: backlog.Repo, number: n})

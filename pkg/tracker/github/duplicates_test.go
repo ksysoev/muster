@@ -121,6 +121,7 @@ func TestTracker_ReadBacklog_Duplicates(t *testing.T) {
 }
 
 // Many closed blockers are read with few requests, and of those that one body names only the first ones.
+// The next one is told as unread, unless another issue had it read.
 func TestTracker_ReadBacklog_DuplicatesInBatches(t *testing.T) {
 	f := &fakeGitHub{viewer: "me", nameWithOwner: "o/r", blockers: map[string]string{}}
 
@@ -138,10 +139,15 @@ func TestTracker_ReadBacklog_DuplicatesInBatches(t *testing.T) {
 		f.issues = append(f.issues, issue)
 	}
 
+	other := waiting("Blocked by: #350")
+	other["number"] = 50
+	f.issues = append(f.issues, other)
+
 	got, err := New(f.runner(t)).ReadBacklog(t.Context(), "o/r", "", 0)
 
 	require.NoError(t, err)
-	require.Len(t, got.Backlog.Duplicates, 150)
+	assert.Equal(t, []int{150, 250}, got.Backlog.Unread)
+	require.Len(t, got.Backlog.Duplicates, 151)
 	assert.Equal(t, 149, got.Backlog.Duplicates[49].Number)
 	assert.Equal(t, 200, got.Backlog.Duplicates[50].Number)
 	assert.Equal(t, 2, f.graphQLCalls("resource("))

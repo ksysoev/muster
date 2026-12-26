@@ -235,13 +235,14 @@ func blockers(b *Backlog, t *TaskObserved) []string {
 }
 
 // blockerRefs returns the issues that t names as its blockers, open or not: its native dependencies and those in its body
-// other than t itself.
+// other than t itself. One of which it was not read what it was closed as counts as open.
 func (b *Backlog) blockerRefs(t *TaskObserved) []IssueRef {
 	refs := slices.Clone(t.BlockedBy)
 
 	for _, n := range TextBlockers(t.Body) {
 		if n != t.Number {
-			refs = append(refs, IssueRef{Repo: b.Repo, Number: n, Open: slices.Contains(b.OpenIssues, n)})
+			open := slices.Contains(b.OpenIssues, n) || slices.Contains(b.Unread, n)
+			refs = append(refs, IssueRef{Repo: b.Repo, Number: n, Open: open})
 		}
 	}
 

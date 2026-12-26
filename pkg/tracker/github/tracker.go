@@ -119,8 +119,7 @@ func (t *Tracker) ReadBacklog(ctx context.Context, repo, milestone string, numbe
 	read.Backlog.Tasks = slices.Compact(read.Backlog.Tasks)
 	read.Backlog.OpenIssues = slices.Compact(read.Backlog.OpenIssues)
 
-	read.Backlog.Duplicates, err = r.duplicates(ctx, issues, &read.Backlog)
-	if err != nil {
+	if err := r.readDuplicates(ctx, issues, &read.Backlog); err != nil {
 		return core.BacklogRead{}, fmt.Errorf("failed to read the closed blockers of %s: %w", repo, err)
 	}
 

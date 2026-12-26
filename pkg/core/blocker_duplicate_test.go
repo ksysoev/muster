@@ -91,15 +91,28 @@ func TestBuildQueue_OriginalIsBlockerToo(t *testing.T) {
 	assert.Equal(t, []string{"#12"}, BuildQueue(b, &rules)[0].Blockers)
 }
 
+// A blocker blocks while it is not known what it was closed as.
+func TestBuildQueue_UnreadBlocker(t *testing.T) {
+	rules := DefaultRules()
+	b := reduceBacklog(t, []TaskObserved{{Number: 40, Body: "Blocked by: #34, #35"}}, []int{40}, []int{40})
+	b.Unread = []int{35}
+
+	got := BuildQueue(b, &rules)[0]
+	assert.Equal(t, StatusBlocked, got.Status)
+	assert.Equal(t, []string{"#35"}, got.Blockers)
+}
+
 // Each read of the backlog replaces what is known of the duplicates, so one that is reopened blocks again.
 func TestBacklogObserved_DuplicateReopened(t *testing.T) {
 	s := &story{t: t, state: startedState()}
 	rules := DefaultRules()
 
+	var unread []int
+
 	read := func(at time.Duration, open []int, duplicates ...ClosedDuplicate) []string {
 		s.do(at, EventTaskObserved, TaskObserved{Number: 40, Body: "Blocked by: #34"})
 		s.do(at, EventBacklogObserved, BacklogObserved{
-			Repo: "o/r", Viewer: "me", OpenIssues: open, Tasks: []int{40}, Duplicates: duplicates,
+			Repo: "o/r", Viewer: "me", OpenIssues: open, Tasks: []int{40}, Duplicates: duplicates, Unread: unread,
 		})
 
 		return BuildQueue(&s.state.Backlog, &rules)[0].Blockers
@@ -107,6 +120,11 @@ func TestBacklogObserved_DuplicateReopened(t *testing.T) {
 
 	assert.Equal(t, []string{"#12"}, read(time.Minute, []int{12, 40}, closedAs(34, localIssue(12, true))))
 	assert.Equal(t, []string{"#34"}, read(2*time.Minute, []int{12, 34, 40}))
+	assert.Empty(t, read(3*time.Minute, []int{12, 40}))
+
+	unread = []int{34}
+
+	assert.Equal(t, []string{"#34"}, read(4*time.Minute, []int{12, 40}))
 }
 
 // The merge of the original names what waited for it, before and after the backlog shows the original as closed.
