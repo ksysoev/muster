@@ -457,15 +457,17 @@ func TestEngine_Triage_DuplicateSteps(t *testing.T) {
 	labels := []string{"needs-triage"}
 
 	tests := []struct {
-		fails      string
-		name       string
-		want       core.VerdictOutcome
-		wantPR     string
-		calls      []string
-		issue      core.IssueState
-		original   core.IssueState
-		noDetail   bool
-		inProgress bool
+		fails         string
+		name          string
+		want          core.VerdictOutcome
+		wantPR        string
+		wantMilestone string
+		calls         []string
+		issue         core.IssueState
+		original      core.IssueState
+		milestone     int
+		noDetail      bool
+		inProgress    bool
 	}{
 		{
 			name: "from the start", issue: core.IssueState{Exists: true, Open: true, Labels: labels}, original: open,
@@ -536,6 +538,40 @@ func TestEngine_Triage_DuplicateSteps(t *testing.T) {
 			want: core.VerdictClosedDuplicate,
 		},
 		{
+			name: "original in the milestone of the run, whatever its title is now", milestone: 1,
+			issue:    core.IssueState{Exists: true, Open: true, Labels: labels},
+			original: core.IssueState{Exists: true, Open: true, Milestone: "renamed", MilestoneNumber: 1},
+			calls:    []string{"CommentIssue 3", "CommentIssue 7", "CloseDuplicate 7", "RemoveLabel 7"}, want: core.VerdictClosedDuplicate,
+		},
+		{
+			name: "original in another milestone", milestone: 1, issue: core.IssueState{Exists: true, Open: true, Labels: labels},
+			original: core.IssueState{Exists: true, Open: true, Milestone: "v2", MilestoneNumber: 2},
+			want:     core.VerdictOriginalOutside, wantMilestone: "v2",
+		},
+		{
+			name: "original in no milestone", milestone: 1, issue: core.IssueState{Exists: true, Open: true, Labels: labels},
+			original: open, noDetail: true, want: core.VerdictOriginalOutside,
+		},
+		{
+			name: "original in another milestone has a worker", milestone: 1, inProgress: true,
+			issue:    core.IssueState{Exists: true, Open: true, Labels: labels},
+			original: core.IssueState{Exists: true, Open: true, Milestone: "v2", MilestoneNumber: 2},
+			want:     core.VerdictOriginalOutside, wantMilestone: "v2",
+		},
+		{
+			name: "closed original in another milestone", milestone: 1, issue: core.IssueState{Exists: true, Open: true, Labels: labels},
+			original: core.IssueState{Exists: true, Milestone: "v2", MilestoneNumber: 2}, want: core.VerdictOriginalClosed,
+		},
+		{
+			name: "after the close, original in another milestone", milestone: 1, issue: core.IssueState{Exists: true, Commented: true},
+			original: core.IssueState{Exists: true, Open: true, Milestone: "v2", MilestoneNumber: 2}, want: core.VerdictClosedDuplicate,
+		},
+		{
+			name: "run without a milestone", issue: core.IssueState{Exists: true, Open: true, Labels: labels},
+			original: core.IssueState{Exists: true, Open: true, Milestone: "v2", MilestoneNumber: 2},
+			calls:    []string{"CommentIssue 3", "CommentIssue 7", "CloseDuplicate 7", "RemoveLabel 7"}, want: core.VerdictClosedDuplicate,
+		},
+		{
 			name: "not closed", issue: core.IssueState{Exists: true, Open: true, Labels: labels}, original: open, fails: "CloseDuplicate",
 			calls: []string{"CommentIssue 3", "CommentIssue 7", "CloseDuplicate 7"},
 		},
@@ -559,6 +595,13 @@ func TestEngine_Triage_DuplicateSteps(t *testing.T) {
 				return nil
 			}
 
+			tt.issue.MilestoneNumber = tt.milestone
+			scope := core.NewVerdictScope(&core.State{Backlog: core.Backlog{Milestone: "v1", MilestoneNumber: tt.milestone}})
+
+			if tt.milestone == 0 {
+				scope = core.VerdictScope{}
+			}
+
 			f := newTriageFixture(t)
 			f.changes.EXPECT().ReadIssue(mock.Anything, "o/r", 7, "m7").Return(tt.issue, nil).Once()
 			f.changes.EXPECT().ReadIssue(mock.Anything, "o/r", 3, "m3").Return(tt.original, nil).Maybe()
@@ -580,10 +623,11 @@ func TestEngine_Triage_DuplicateSteps(t *testing.T) {
 			}
 
 			e := New(Config{TriageTracker: f.changes})
-			got, err := e.changeIssue(t.Context(), &p, &core.VerdictScope{})
+			got, err := e.changeIssue(t.Context(), &p, &scope)
 
 			assert.Equal(t, tt.want, got.Outcome)
 			assert.Equal(t, tt.wantPR, got.PullRequest)
+			assert.Equal(t, tt.wantMilestone, got.Milestone)
 			assert.Equal(t, tt.calls, f.changedIssues())
 
 			if tt.fails == "" {
@@ -663,7 +707,7 @@ func (f *triageFixture) appliedTo(t *testing.T, verdict *core.TriageVerdict, iss
 	t.Helper()
 
 	f.looks(issue, nil)
-	f.allows(&core.IssueState{Exists: true, Open: true})
+	f.allows(&core.IssueState{Exists: true, Open: true, Milestone: "v1", MilestoneNumber: 4})
 	f.changes.EXPECT().CloseDuplicate(mock.Anything, "o/r", 7, 3).Return(nil).Maybe()
 
 	e := New(Config{Store: f.store, TriageTracker: f.changes, Clock: &tickingClock{}, inline: true})

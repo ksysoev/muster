@@ -237,13 +237,15 @@ func (e *Engine) closeDuplicate(
 		return settledAs(p, core.VerdictLeftAlone), nil
 	}
 
-	return e.mergeDuplicate(ctx, p, state.Commented)
+	return e.mergeDuplicate(ctx, p, scope, state.Commented)
 }
 
 // mergeDuplicate closes the issue of p, which is open, for its original, unless that does not allow it. It makes only the
 // steps that were not made yet: the comment on the original, the one on the issue, which is there when commented is true,
 // and the close. The label goes last, so that an issue that is reopened is triaged again only when it gets the label again.
-func (e *Engine) mergeDuplicate(ctx context.Context, p *core.ApplyVerdict, commented bool) (core.VerdictSettled, error) {
+func (e *Engine) mergeDuplicate(
+	ctx context.Context, p *core.ApplyVerdict, scope *core.VerdictScope, commented bool,
+) (core.VerdictSettled, error) {
 	original, err := e.cfg.TriageTracker.ReadIssue(ctx, p.Repo, p.Duplicate.Original, p.Duplicate.Marker)
 
 	switch {
@@ -253,6 +255,12 @@ func (e *Engine) mergeDuplicate(ctx context.Context, p *core.ApplyVerdict, comme
 		return settledAs(p, core.VerdictOriginalMissing), nil
 	case !original.Open:
 		return settledAs(p, core.VerdictOriginalClosed), nil
+	case !scope.InMilestone(&original):
+		// The run starts no work on the original, so that the work would leave the milestone unnoticed.
+		settled := settledAs(p, core.VerdictOriginalOutside)
+		settled.Milestone = original.Milestone
+
+		return settled, nil
 	case p.Duplicate.Comment != "" && (p.Duplicate.InProgress || original.HasPR):
 		// Whoever works on it does not look for new comments any more, also not for one that an earlier try wrote.
 		settled := settledAs(p, core.VerdictOriginalInProgress)

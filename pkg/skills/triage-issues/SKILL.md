@@ -66,9 +66,9 @@ What you write is posted on the issue, for everyone who can read it:
 - the **question** of a `review`: it stands on its own and can be answered in a sentence or
   two;
 - the **detail** of a `duplicate`: what this issue says that #m doesn't say yet. It is posted
-  on #m before the duplicate is closed, or, when #m is already being worked on, in a question
-  on this issue, so write it to be understood in both places. Leave it out when there is
-  nothing.
+  on #m before the duplicate is closed, or, when #m is already being worked on or is not in
+  the milestone of the run, in a question on this issue, so write it to be understood in both
+  places. Leave it out when there is nothing.
 
 Before you answer, check that every issue you were given has exactly one verdict, and that
 there is none for any other issue.

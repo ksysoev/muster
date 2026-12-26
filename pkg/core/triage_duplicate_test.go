@@ -402,3 +402,53 @@ func TestTriage_DetailOfAnOriginalInProgressIsAsked(t *testing.T) {
 		})
 	}
 }
+
+func TestTriage_OriginalOutsideTheMilestone(t *testing.T) {
+	tests := []struct {
+		name      string
+		milestone string
+		detail    string
+		want      string
+		adds      string
+	}{
+		{
+			name: "another one", milestone: "v2 for @ann",
+			want: "Is this a duplicate of #9, which is not in the milestone of this run but in \"v2 for @\u200bann\"? " +
+				"Triage would close this one: Same crash.",
+		},
+		{
+			name: "none, with a detail", detail: "On Linux.", adds: "What this issue adds: On Linux.\n\n",
+			want: "Is this a duplicate of #9, which is not in the milestone of this run and has none? " +
+				"Triage would close this one: Same crash.",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v := duplicate(2, 9)
+			v.Detail = tt.detail
+
+			s, _ := triagingRun(t, untriagedIssue(2))
+			s.judged(2*time.Minute, []int{2}, TriageFinished{Verdicts: []TriageVerdict{v}})
+			s.reads(4*time.Minute, untriagedIssue(2))
+			before := payload[ApplyVerdict](t, &s.state, "apply_verdict/2").Marker
+
+			s.do(5*time.Minute, EventVerdictApplied, VerdictSettled{
+				Issue: 2, Decision: TriageDuplicate, Outcome: VerdictOriginalOutside, Milestone: tt.milestone,
+			})
+			assert.Empty(t, s.state.Triage.Verdicts, "nothing was applied yet")
+			assert.Contains(t, s.reads(6*time.Minute, untriagedIssue(2)), "apply_verdict/2")
+
+			p := payload[ApplyVerdict](t, &s.state, "apply_verdict/2")
+			assert.Nil(t, p.Duplicate, "nothing is written to the original")
+			require.NotNil(t, p.AddLabel)
+			assert.Equal(t, "needs-review", p.AddLabel.Name)
+			assert.NotEqual(t, before, p.Marker)
+			assert.Equal(t, "**Triage: needs review.** "+tt.want+"\n\n"+tt.adds+p.Marker, p.Comment)
+
+			s.do(7*time.Minute, EventVerdictApplied, VerdictSettled{Issue: 2, Decision: TriageReview, Outcome: VerdictApplied})
+			s.reads(8*time.Minute, TaskObserved{Number: 2, Labels: []string{"needs-review"}})
+			assert.Equal(t, []AttentionOpened{{Kind: AttentionNeedsReview, Issue: 2, Why: tt.want}}, issueAttention(&s.state))
+		})
+	}
+}
