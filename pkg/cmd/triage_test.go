@@ -56,12 +56,24 @@ func TestReporter_Triage(t *testing.T) {
 	assert.Contains(t, out, "#1 triage: the verdict review could not be applied (HTTP 502), trying again\n")
 }
 
+func TestReporter_TriageDuplicates(t *testing.T) {
+	out, s := reported(t, "triage-duplicates")
+	assert.Contains(t, out, "\n#34 duplicate of #12, closed\n")
+	assert.Contains(t, out, "#40 triage: not closed as a duplicate of #9, which is not open\n")
+	assert.Contains(t, out, "#41 triage: not closed as a duplicate of #99, which is no issue of this repository\n")
+	assert.Equal(t, "triage: accepted #12 · closed as duplicates #34 · to review #35, #36, #37, #38, #39, #40, #41", triageLine(&s))
+
+	r := finalReport{s: &s}
+	assert.Contains(t, r.triaged(), "#34 duplicate of #12, closed")
+	assert.Contains(t, r.triaged(), "#40 needs review: #9 is closed. Does it really cover this issue?")
+}
+
 func TestReporter_TriageLeftAlone(t *testing.T) {
 	var out bytes.Buffer
 
 	r := &reporter{w: &out}
 	r.triage(&core.Event{Type: core.EventVerdictApplied, Payload: []byte(`{"issue":4,"outcome":"left_alone"}`)}, &core.State{})
-	assert.Equal(t, "#4 triage: left alone, it was closed or lost the label needs-triage meanwhile\n", out.String())
+	assert.Equal(t, "#4 triage: left alone, it was closed, got a pull request or lost the label needs-triage meanwhile\n", out.String())
 
 	out.Reset()
 	r.triage(&core.Event{Type: core.EventVerdictApplied, Payload: []byte(`[]`)}, &core.State{})

@@ -116,9 +116,12 @@ esac
 // what the file head-4<n> says to the merge gate, its branch feat/4<n>, whose deletion is written to deleted.
 //
 // Issue 31 is there, a follow-up of issue 7 that waits for it, while the file labels-31 is, which has one label per line
-// and which adding and removing a label changes. Comments on it are added to comments-31.
+// and which adding and removing a label changes. Comments on it are added to comments-31, those on issue 7 to comments-7.
+// Closing it as a duplicate is written to closes and makes closed-31, unless the file refuse-close is there.
 const fakeGHScript = `cd '%GITHUB%' || exit 1
 labels_31() { sed 's/.*/{"name":"&"}/' labels-31 | paste -sd, -; }
+said() { [ ! -f "comments-$1" ] || grep -o '<!-- .* -->' "comments-$1" | sed 's/.*/{"viewerDidAuthor":true,"body":"&"}/' | paste -sd, -; }
+state() { if [ -f "closed-$1" ]; then echo CLOSED; else echo OPEN; fi; }
 case "$1 $2" in
 "auth status") exit 0 ;;
 "api user") echo me ;;
@@ -139,14 +142,17 @@ case "$1 $2" in
       {"name":"tests","status":"COMPLETED","conclusion":"'"$conclusion"'"}]}}}}]}}}}}'
     exit ;;
   esac
-  case "$*" in *"issue(number: 31)"*)
-    said=""
-    if [ -f comments-31 ]; then said='{"viewerDidAuthor":true,"body":"'"$(grep -o '<!-- .* -->' comments-31)"'"}'; fi
-    echo '{"data":{"repository":{"nameWithOwner":"o/repo","page":{"number":31,"title":"Follow-up","body":"It leaks.","state":"OPEN",
-      "labels":{"nodes":['"$(labels_31)"']},"comments":{"nodes":['"$said"']}}}}}'
+  case "$*" in *closeIssue*)
+    if [ -f refuse-close ]; then echo "gh: Server Error (HTTP 502)" >&2; exit 1; fi
+    echo "$*" | grep -o 'issue=.*' >> closes; : > closed-31
+    exit ;;
+  *"issue(number: 31)"*)
+    echo '{"data":{"repository":{"nameWithOwner":"o/repo","page":{"id":"I_31","number":31,"title":"Follow-up","body":"It leaks.",
+      "state":"'"$(state 31)"'","labels":{"nodes":['"$(labels_31)"']},"comments":{"nodes":['"$(said 31)"']}}}}}'
     exit ;;
   *"issue(number: 7)"*)
-    echo '{"data":{"repository":{"nameWithOwner":"o/repo","page":{"number":7,"title":"Seven","state":"OPEN"}}}}'
+    echo '{"data":{"repository":{"nameWithOwner":"o/repo","page":{"id":"I_7","number":7,"title":"Seven",
+      "state":"'"$(state 7)"'","comments":{"nodes":['"$(said 7)"']}}}}}'
     exit ;;
   *"states: CLOSED"*)
     echo '{"data":{"repository":{"nameWithOwner":"o/repo","page":{"nodes":[]}}}}'
@@ -159,7 +165,8 @@ case "$1 $2" in
   nodes=""
   [ -f nine ] && [ ! -f closed-9 ] && nodes="$nodes"',{"number":9,"title":"Nine","body":"Blocked by: #7"}'
   [ -f closed-8 ] || nodes="$nodes"',{"number":8,"title":"Eight"}'
-  [ -f labels-31 ] && nodes="$nodes"',{"number":31,"title":"Follow-up","body":"Blocked by: #7 <!-- follow-up-of: #7 -->",
+  [ -f labels-31 ] && [ ! -f closed-31 ] &&
+    nodes="$nodes"',{"number":31,"title":"Follow-up","body":"Blocked by: #7 <!-- follow-up-of: #7 -->",
     "labels":{"nodes":['"$(labels_31)"']}}'
   refs=""
   [ -f pr-40 ] && [ "$(cat pr-40)" = OPEN ] &&
@@ -187,6 +194,7 @@ pr\ view)
 "api --method")
   case "$3 $4" in
   "POST repos/o/repo/issues/31/comments") printf '%s\n' "$7" >> comments-31 ;;
+  "POST repos/o/repo/issues/7/comments") printf '%s\n' "$7" >> comments-7 ;;
   "GET repos/o/repo/labels/"*) if [ ! -f label-made ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi ;;
   "POST repos/o/repo/labels") echo "$7" > label-made ;;
   "POST repos/o/repo/issues/31/labels")

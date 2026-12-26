@@ -17,6 +17,8 @@ const (
 		`{\"issue\":31,\"verdict\":\"accept\",\"reason\":\"It leaks indeed.\"}]}"}`
 	reviewAnswer = `{"type":"result","is_error":false,"result":"{\"verdicts\":[` +
 		`{\"issue\":31,\"verdict\":\"review\",\"question\":\"Do we care?\",\"reason\":\"It is rare.\"}]}"}`
+	duplicateAnswer = `{"type":"result","is_error":false,"result":"{\"verdicts\":[` +
+		`{\"issue\":31,\"verdict\":\"duplicate\",\"duplicate_of\":7,\"reason\":\"It leaks there, too.\",\"detail\":\"Only at night.\"}]}"}`
 )
 
 // committedWorld is a world whose checkout has a commit that is on origin, too, which a triage session gets the files of.
@@ -208,4 +210,39 @@ func TestRun_TriageInterrupted(t *testing.T) {
 
 	require.NoError(t, w.muster(t.Context(), &second))
 	assert.Contains(t, second.messages(), "#31 triage: needs review\n")
+}
+
+// A duplicate is closed once GitHub lets muster, with one comment on each of the two issues, although the first run does
+// not get to the end.
+func TestRun_TriageClosesADuplicate(t *testing.T) {
+	w := committedWorld(t)
+	w.write(t, "", w.github, "closed-8")
+	w.write(t, "", w.github, "refuse-close")
+	w.write(t, "follow-up\nneeds-triage\n", w.github, "labels-31")
+	w.write(t, duplicateAnswer, w.bin, "triage-answer")
+
+	var first output
+
+	first.when(t, func() { _ = os.WriteFile(filepath.Join(w.bin, "result-7"), []byte("status: stopped enough\n"), 0o600) },
+		"#7 working\n", "#31 triage: the verdict duplicate could not be applied (")
+	require.NoError(t, w.muster(t.Context(), &first))
+	assert.Contains(t, first.messages(), "left to you\n")
+	assert.Empty(t, w.onGitHub(t, "closes"))
+	assert.Equal(t, "follow-up\nneeds-triage\n", w.onGitHub(t, "labels-31"))
+
+	require.NoError(t, os.Remove(filepath.Join(w.github, "refuse-close")))
+
+	var second output
+
+	require.NoError(t, w.muster(t.Context(), &second))
+	assert.Equal(t, 1, strings.Count(second.messages(), "#31 duplicate of #7, closed\n"), second.messages())
+	assert.NotContains(t, second.messages(), "gone #31")
+	assert.Regexp(t, `(?s)\nTriaged:\n[^\n]*#31 duplicate of #7, closed\n`, second.String())
+
+	assert.Equal(t, "issue=I_31 -f original=I_7\n", w.onGitHub(t, "closes"))
+	assert.Equal(t, "follow-up\n", w.onGitHub(t, "labels-31"))
+	assert.Equal(t, 1, strings.Count(w.onGitHub(t, "comments-31"), "**Triage: duplicate of #7.** It leaks there, too."))
+	assert.Equal(t, 1, strings.Count(w.onGitHub(t, "comments-7"),
+		"**Triage: #31 is a duplicate of this issue.** What it adds: Only at night."))
+	assert.Len(t, w.calls(t, "triage "), 1, "the verdict is known")
 }

@@ -125,8 +125,9 @@ const runLong = "Work through a repository's backlog: start a Claude Code worker
 	"Its last line says why it ended and which issues are left.\n\n" +
 	"Issues labelled needs-triage, such as the ones that workers file, are triaged first: one Claude Code session that\n" +
 	"can only read, beside the workers, judges all that wait. An issue that it accepts gets a comment with the reason,\n" +
-	"loses the label and is started like any other in the same run. One that a person has to decide on gets a comment\n" +
-	"with the question and the label needs-review instead. The run does not end before that. An issue that got no usable\n" +
+	"loses the label and is started like any other in the same run. One that another open issue covers is closed as its\n" +
+	"duplicate, after what only it says was added to the other as a comment. One that a person has to decide on gets a\n" +
+	"comment with the question and the label needs-review instead. The run does not end before that. An issue that got no usable\n" +
 	"verdict in 2 sessions is left to you. With --no-triage muster starts no such session and writes nothing to the\n" +
 	"issues. A run with --agent kiro does not triage yet.\n\n" +
 	"With --idle-exit the run does not end then but watches for new issues for that many minutes. One that can\n" +

@@ -78,14 +78,7 @@ func (r *reporter) triage(e *core.Event, s *core.State) {
 		r.unjudged(s)
 	case core.EventVerdictApplied:
 		t := s.Triage.Issues[p.Issue]
-
-		if p.Outcome == core.VerdictLeftAlone {
-			r.line("#%d triage: left alone, it was closed or lost the label needs-triage meanwhile", p.Issue)
-
-			return
-		}
-
-		r.line("#%d triage: %s", p.Issue, verdictText(t.Verdict))
+		r.settled(p.Issue, p.Outcome, t.Verdict)
 	default:
 		t := s.Triage.Issues[p.Issue]
 
@@ -95,6 +88,22 @@ func (r *reporter) triage(e *core.Event, s *core.State) {
 		}
 
 		r.line("#%d triage: the verdict %s could not be applied (%s), %s", p.Issue, t.Verdict.Decision, t.Reason, next)
+	}
+}
+
+// settled prints what became of the verdict on issue, where v is that verdict now.
+func (r *reporter) settled(issue int, outcome core.VerdictOutcome, v *core.TriageVerdict) {
+	switch outcome {
+	case core.VerdictLeftAlone:
+		r.line("#%d triage: left alone, it was closed, got a pull request or lost the label needs-triage meanwhile", issue)
+	case core.VerdictClosedDuplicate:
+		r.line("#%d %s", issue, verdictText(v))
+	case core.VerdictOriginalClosed:
+		r.line("#%d triage: not closed as a duplicate of #%d, which is not open", issue, v.Original)
+	case core.VerdictOriginalMissing:
+		r.line("#%d triage: not closed as a duplicate of #%d, which is no issue of this repository", issue, v.Original)
+	default:
+		r.line("#%d triage: %s", issue, verdictText(v))
 	}
 }
 
@@ -134,11 +143,14 @@ func (r *reporter) unjudged(s *core.State) {
 // verdictText says what verdict v, which was applied, means. The question of an issue that is left to a person is told
 // with the item that asks the user for it.
 func verdictText(v *core.TriageVerdict) string {
-	if !v.Accepted() {
+	switch v.Decision {
+	case core.TriageAccept:
+		return "accepted: " + shorten(v.Reason, maxReason)
+	case core.TriageDuplicate:
+		return "duplicate of " + issueRef(v.Original) + ", closed"
+	default:
 		return "needs review"
 	}
-
-	return "accepted: " + shorten(v.Reason, maxReason)
 }
 
 // shorten returns s, cut to limit characters when it is longer.
@@ -168,18 +180,25 @@ func triageLine(s *core.State) string {
 		parts = append(parts, "judging "+issueRefs(s.Triage.Judging))
 	}
 
-	var accepted, review []int
+	var accepted, closed, review []int
 
 	for i := range s.Triage.Verdicts {
-		if v := &s.Triage.Verdicts[i]; v.Accepted() {
+		switch v := &s.Triage.Verdicts[i]; v.Decision {
+		case core.TriageAccept:
 			accepted = append(accepted, v.Issue)
-		} else {
+		case core.TriageDuplicate:
+			closed = append(closed, v.Issue)
+		default:
 			review = append(review, v.Issue)
 		}
 	}
 
 	if len(accepted) > 0 {
 		parts = append(parts, "accepted "+issueRefs(accepted))
+	}
+
+	if len(closed) > 0 {
+		parts = append(parts, "closed as duplicates "+issueRefs(closed))
 	}
 
 	if len(review) > 0 {
@@ -203,12 +222,15 @@ func (r *finalReport) triaged() []string {
 		v := &s.Triage.Verdicts[i]
 
 		text := verdictText(v)
-		if v.Accepted() {
+
+		switch v.Decision {
+		case core.TriageAccept:
 			if _, started := s.Workers[v.Issue]; !started {
 				text = "accepted, not started: " + shorten(v.Reason, maxReason)
 			}
-		} else {
-			text += ": " + v.Ask()
+		case core.TriageReview:
+			text += ": " + v.Question
+		default:
 		}
 
 		lines = append(lines, issueRef(v.Issue)+" "+text)
