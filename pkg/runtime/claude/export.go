@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -170,7 +171,8 @@ func writeBlobs(ctx context.Context, dir, dest string, blobs []blob) error {
 	return nil
 }
 
-// writeBlob writes b, which is next in r, the output of "git cat-file --batch", to root.
+// writeBlob writes b, which is next in r, the output of "git cat-file --batch", to root. One that the file system does not
+// take, such as a name that differs from another only in case, is logged and left out.
 func writeBlob(root *os.Root, b *blob, r *bufio.Reader) error {
 	header, err := r.ReadString('\n')
 	if want := fmt.Sprintf("%s blob %d\n", b.id, b.size); err != nil || header != want {
@@ -183,22 +185,25 @@ func writeBlob(root *os.Root, b *blob, r *bufio.Reader) error {
 		return fmt.Errorf("%w cat-file: %w", errExport, err)
 	}
 
-	if err := root.MkdirAll(filepath.Dir(b.path), 0o700); err != nil {
-		return fmt.Errorf("failed to make its directory: %w", err)
+	err = root.MkdirAll(filepath.Dir(b.path), 0o700)
+	if err == nil {
+		err = root.WriteFile(b.path, data[:b.size], 0o600)
 	}
 
-	if err := root.WriteFile(b.path, data[:b.size], 0o600); err != nil {
-		return fmt.Errorf("failed to write it: %w", err)
+	if err != nil {
+		slog.Warn("File not exported for the triage", slog.String("file", b.path), slog.Any("error", err))
 	}
 
 	return nil
 }
 
-// git runs git with args in the directory dir and returns its standard output. stdin is what it reads.
+// git runs git with args in the directory dir and returns its standard output. stdin is what it reads. A call takes at most
+// two minutes, also when ctx has more time.
 func git(ctx context.Context, dir string, stdin []byte, args ...string) ([]byte, error) {
-	out, f := proc.Run(ctx, proc.Command{
-		Path: "git", Dir: dir, Args: args, Stdin: stdin, Timeout: defaultCallTimeout, Group: proc.GroupOwn,
-	})
+	ctx, cancel := context.WithTimeout(ctx, defaultCallTimeout)
+	defer cancel()
+
+	out, f := proc.Run(ctx, proc.Command{Path: "git", Dir: dir, Args: args, Stdin: stdin, Group: proc.GroupOwn})
 	if f == nil {
 		return out.Stdout, nil
 	}

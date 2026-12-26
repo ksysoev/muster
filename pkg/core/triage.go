@@ -30,6 +30,8 @@ const (
 var (
 	// emailPattern matches an email address.
 	emailPattern = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`)
+	// encodedAt matches the ways to write an @ that Markdown shows as one.
+	encodedAt = regexp.MustCompile(`(?i)&(#0*64|#x0*40|commat);?`)
 	// mentionPattern matches the beginning of what may mention an account or a team on GitHub.
 	mentionPattern = regexp.MustCompile(`@([A-Za-z0-9])`)
 )
@@ -106,6 +108,7 @@ func (v *TriageVerdict) unusable() string {
 // character after the @, so that nobody is notified in the user's name.
 func (v *TriageVerdict) trimmed() TriageVerdict {
 	cut := func(s string) string {
+		s = encodedAt.ReplaceAllString(s, "@")
 		s = strings.TrimSpace(emailPattern.ReplaceAllString(s, "(email address)"))
 		s = mentionPattern.ReplaceAllString(s, "@\u200b$1")
 

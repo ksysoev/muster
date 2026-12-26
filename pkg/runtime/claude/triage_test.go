@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"bufio"
 	"context"
 	"io/fs"
 	"os"
@@ -91,6 +92,31 @@ func TestExportCommitted(t *testing.T) {
 	require.Error(t, exportCommitted(t.Context(), dir, dest), "never what is not known to be pushed")
 
 	require.Error(t, exportCommitted(t.Context(), t.TempDir(), dest), "no repository")
+}
+
+// A file that cannot be written is left out, and the next ones are still read right.
+func TestWriteBlob_NotWritten(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+
+	defer func() { _ = root.Close() }()
+
+	r := bufio.NewReader(strings.NewReader("a blob 1\nA\nb blob 1\nB\nc blob 1\nC\nd blob 9\n"))
+	require.NoError(t, writeBlob(root, &blob{id: "a", path: "x", size: 1}, r))
+	require.NoError(t, writeBlob(root, &blob{id: "b", path: "x/y", size: 1}, r), "x is a file")
+	require.NoError(t, writeBlob(root, &blob{id: "c", path: "z", size: 1}, r))
+	assert.Equal(t, "C", readAll(t, dir, "z"))
+	require.ErrorIs(t, writeBlob(root, &blob{id: "d", path: "d", size: 1}, r), errExport, "another size than was listed")
+}
+
+func readAll(t *testing.T, elem ...string) string {
+	t.Helper()
+
+	data, err := os.ReadFile(filepath.Join(elem...))
+	require.NoError(t, err)
+
+	return string(data)
 }
 
 func TestAdvisor_Triage(t *testing.T) {

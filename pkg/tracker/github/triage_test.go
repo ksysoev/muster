@@ -78,7 +78,7 @@ func TestTracker_ReadTriageFacts(t *testing.T) {
 	})
 
 	facts, err := tracker.ReadTriageFacts(t.Context(), core.RunTriage{
-		Repo: "o/r", ClosedSince: since, Tasks: []core.TriageTask{{Issue: 31, Source: 12}, {Issue: 13, Source: 12}},
+		Repo: "o/r", ClosedSince: since, Tasks: []core.TriageTask{{Issue: 31, Source: 12}, {Issue: 13, Source: 20260101123456}},
 	})
 	require.NoError(t, err)
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"slices"
 	"strconv"
@@ -233,6 +234,11 @@ const issueNotFoundMessage = "Could not resolve to an Issue"
 
 // issue returns the issue numbered number, and false when there is none.
 func (r *repoQuery) issue(ctx context.Context, number int) (*factsNode, bool, error) {
+	// GitHub takes no such number, which text that names an issue may well have.
+	if number > math.MaxInt32 {
+		return nil, false, nil
+	}
+
 	node, err := queryPage[*factsNode](ctx, r, fmt.Sprintf(issueFactsQuery, number), "", nil)
 
 	var cmdErr *CommandError

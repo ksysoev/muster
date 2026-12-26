@@ -365,6 +365,11 @@ func TestTriage_AddressesAndMentions(t *testing.T) {
 
 	out := v.trimmed()
 	assert.Equal(t, "Ask (email address) or @\u200bjane?", out.Question)
+
+	v.Question = "Ask jane&#64;example.com, jane&#x40;example.com or &commat;jane?"
+
+	out = v.trimmed()
+	assert.Equal(t, "Ask (email address), (email address) or @\u200bjane?", out.Question)
 }
 
 // Once a worker could not be started the run comes to its end, and what waits for triage is left to the user.
