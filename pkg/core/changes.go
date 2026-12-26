@@ -37,7 +37,7 @@ type IssueChanged struct {
 // changed, by issue number. Recording every change as an event makes them equal again.
 //
 // An issue that had a worker, or that could not be started, is no news any more. The exception is one that is gone while
-// its worker is still active.
+// its worker is still active. Neither is one that the triage closes as a duplicate, which its verdict tells.
 func BacklogChanges(s *State) []IssueChanged {
 	if !s.Backlog.Observed || s.Seen == nil {
 		return nil
@@ -53,8 +53,11 @@ func BacklogChanges(s *State) []IssueChanged {
 		item := &queue[i]
 		inScope[item.Number] = true
 
+		// GitHub may still show an issue as open that muster closed a moment ago.
+		t := s.Triage.Issues[item.Number]
+
 		before, seen := s.Seen[item.Number]
-		if _, taken := s.Workers[item.Number]; taken || (seen && before == item.Status) {
+		if _, taken := s.Workers[item.Number]; taken || (seen && before == item.Status) || t.closedLately() {
 			continue
 		}
 
@@ -73,8 +76,9 @@ func BacklogChanges(s *State) []IssueChanged {
 	for issue := range s.Seen {
 		w, taken := s.Workers[issue]
 
-		// The session of a worker that is being started is not known yet, so the next read tells.
-		if inScope[issue] || (taken && (!w.Active() || w.ID == "")) {
+		// The session of a worker that is being started is not known yet, so the next read tells. What became of a duplicate
+		// is told once it is recorded.
+		if inScope[issue] || (taken && (!w.Active() || w.ID == "")) || s.closesDuplicate(issue) {
 			continue
 		}
 

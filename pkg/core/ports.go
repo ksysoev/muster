@@ -42,8 +42,8 @@ type Tracker interface {
 type TriageTracker interface {
 	// ReadTriageFacts reads everything that is needed to judge the issues of cmd. Issues that are not there are left out.
 	ReadTriageFacts(ctx context.Context, cmd RunTriage) (TriageFacts, error)
-	// ReadIssue returns what applying a verdict needs to know about an issue now, where marker is as in ApplyVerdict. An
-	// issue that is not there is not open.
+	// ReadIssue returns what applying a verdict needs to know about an issue now, where marker is as in ApplyVerdict. For an
+	// issue that is not there, or is in another repository by now, it returns the zero value.
 	ReadIssue(ctx context.Context, repo string, issue int, marker string) (IssueState, error)
 	// CommentIssue adds a comment to an issue.
 	CommentIssue(ctx context.Context, repo string, issue int, body string) error
@@ -51,6 +51,8 @@ type TriageTracker interface {
 	AddLabel(ctx context.Context, repo string, issue int, label Label) error
 	// RemoveLabel removes the label called name from an issue. It returns nil when the issue does not have it.
 	RemoveLabel(ctx context.Context, repo string, issue int, name string) error
+	// CloseDuplicate closes an issue as a duplicate of original, an issue of the same repository.
+	CloseDuplicate(ctx context.Context, repo string, issue, original int) error
 }
 
 // Advisor asks a model for advice. It reports what the model said; what follows from that is decided by Reduce.
@@ -65,10 +67,16 @@ type Advisor interface {
 type IssueState struct {
 	// Labels are the issue's label names.
 	Labels []string
+	// Exists is true when the repository has the issue.
+	Exists bool
 	// Open is true while the issue is open.
 	Open bool
+	// HasPR is true while an open pull request closes the issue.
+	HasPR bool
 	// Commented is true when a comment that muster's user wrote contains the marker of the verdict.
 	Commented bool
+	// Reopened is true when the issue was reopened after that comment.
+	Reopened bool
 }
 
 // TriageFacts is what a triage session gets to read. None of it is recorded.

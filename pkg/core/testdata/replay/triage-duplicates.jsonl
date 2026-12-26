@@ -1,0 +1,63 @@
+{"v":1,"seq":1,"time":"2026-12-17T10:00:00Z","type":"run_started","payload":{"config":{"repo":"o/r","parallel":1,"update_every":10,"idle_exit":0,"permission_mode":"auto","no_merge":true,"triage":true}}}
+{"v":1,"seq":2,"time":"2026-12-17T10:01:00Z","type":"task_observed","payload":{"number":12,"title":"Issue 12","labels":["needs-triage"]}}
+{"v":1,"seq":3,"time":"2026-12-17T10:01:00Z","type":"task_observed","payload":{"number":34,"title":"Issue 34","labels":["needs-triage"]}}
+{"v":1,"seq":4,"time":"2026-12-17T10:01:00Z","type":"task_observed","payload":{"number":35,"title":"Issue 35","labels":["needs-triage"]}}
+{"v":1,"seq":5,"time":"2026-12-17T10:01:00Z","type":"task_observed","payload":{"number":36,"title":"Issue 36","labels":["needs-triage"]}}
+{"v":1,"seq":6,"time":"2026-12-17T10:01:00Z","type":"task_observed","payload":{"number":37,"title":"Issue 37","labels":["needs-triage"]}}
+{"v":1,"seq":7,"time":"2026-12-17T10:01:00Z","type":"task_observed","payload":{"number":38,"title":"Issue 38","labels":["needs-triage"]}}
+{"v":1,"seq":8,"time":"2026-12-17T10:01:00Z","type":"task_observed","payload":{"number":39,"title":"Issue 39","labels":["needs-triage"]}}
+{"v":1,"seq":9,"time":"2026-12-17T10:01:00Z","type":"task_observed","payload":{"number":40,"title":"Issue 40","labels":["needs-triage"]}}
+{"v":1,"seq":10,"time":"2026-12-17T10:01:00Z","type":"task_observed","payload":{"number":41,"title":"Issue 41","labels":["needs-triage"]}}
+{"v":1,"seq":11,"time":"2026-12-17T10:01:00Z","type":"backlog_observed","payload":{"repo":"o/r","viewer":"me","open_issues":[12,34,35,36,37,38,39,40,41],"tasks":[12,34,35,36,37,38,39,40,41]}}
+{"v":1,"seq":12,"time":"2026-12-17T10:01:00Z","type":"triage_started","payload":{"issues":[12,34,35,36,37,38,39,40,41]}}
+{"v":1,"seq":13,"time":"2026-12-17T10:04:00Z","type":"triage_finished","payload":{"verdicts":[{"issue":34,"verdict":"duplicate","duplicate_of":12,"reason":"Same concern.","detail":"It also fails on Linux."},{"issue":12,"verdict":"accept","reason":"A real bug."},{"issue":35,"verdict":"duplicate","duplicate_of":35,"reason":"Same concern."},{"issue":36,"verdict":"duplicate","duplicate_of":35,"reason":"Same concern."},{"issue":37,"verdict":"duplicate","reason":"Same concern.","duplicate_of_text":"o/other#5"},{"issue":38,"verdict":"duplicate","duplicate_of":39,"reason":"Same concern."},{"issue":39,"verdict":"review","question":"Do we want it?","reason":"A product decision."},{"issue":40,"verdict":"duplicate","duplicate_of":9,"reason":"Same concern."},{"issue":41,"verdict":"duplicate","duplicate_of":99,"reason":"Same concern."}]}}
+{"v":1,"seq":14,"time":"2026-12-17T10:04:00Z","type":"task_observed","payload":{"number":12,"title":"Issue 12","labels":["needs-triage"]}}
+{"v":1,"seq":15,"time":"2026-12-17T10:04:00Z","type":"task_observed","payload":{"number":34,"title":"Issue 34","labels":["needs-triage"]}}
+{"v":1,"seq":16,"time":"2026-12-17T10:04:00Z","type":"task_observed","payload":{"number":35,"title":"Issue 35","labels":["needs-triage"]}}
+{"v":1,"seq":17,"time":"2026-12-17T10:04:00Z","type":"task_observed","payload":{"number":36,"title":"Issue 36","labels":["needs-triage"]}}
+{"v":1,"seq":18,"time":"2026-12-17T10:04:00Z","type":"task_observed","payload":{"number":37,"title":"Issue 37","labels":["needs-triage"]}}
+{"v":1,"seq":19,"time":"2026-12-17T10:04:00Z","type":"task_observed","payload":{"number":38,"title":"Issue 38","labels":["needs-triage"]}}
+{"v":1,"seq":20,"time":"2026-12-17T10:04:00Z","type":"task_observed","payload":{"number":39,"title":"Issue 39","labels":["needs-triage"]}}
+{"v":1,"seq":21,"time":"2026-12-17T10:04:00Z","type":"task_observed","payload":{"number":40,"title":"Issue 40","labels":["needs-triage"]}}
+{"v":1,"seq":22,"time":"2026-12-17T10:04:00Z","type":"task_observed","payload":{"number":41,"title":"Issue 41","labels":["needs-triage"]}}
+{"v":1,"seq":23,"time":"2026-12-17T10:04:00Z","type":"backlog_observed","payload":{"repo":"o/r","viewer":"me","open_issues":[12,34,35,36,37,38,39,40,41],"tasks":[12,34,35,36,37,38,39,40,41]}}
+{"v":1,"seq":24,"time":"2026-12-17T10:05:00Z","type":"verdict_applied","payload":{"issue":12,"verdict":"accept","outcome":"applied"}}
+{"v":1,"seq":25,"time":"2026-12-17T10:05:00Z","type":"verdict_applied","payload":{"issue":35,"verdict":"review","outcome":"applied"}}
+{"v":1,"seq":26,"time":"2026-12-17T10:05:00Z","type":"verdict_applied","payload":{"issue":36,"verdict":"review","outcome":"applied"}}
+{"v":1,"seq":27,"time":"2026-12-17T10:05:00Z","type":"verdict_applied","payload":{"issue":37,"verdict":"review","outcome":"applied"}}
+{"v":1,"seq":28,"time":"2026-12-17T10:05:00Z","type":"verdict_applied","payload":{"issue":38,"verdict":"review","outcome":"applied"}}
+{"v":1,"seq":29,"time":"2026-12-17T10:05:00Z","type":"verdict_applied","payload":{"issue":39,"verdict":"review","outcome":"applied"}}
+{"v":1,"seq":30,"time":"2026-12-17T10:05:00Z","type":"verdict_applied","payload":{"issue":40,"verdict":"duplicate","outcome":"original_closed"}}
+{"v":1,"seq":31,"time":"2026-12-17T10:05:00Z","type":"verdict_applied","payload":{"issue":41,"verdict":"duplicate","outcome":"original_missing"}}
+{"v":1,"seq":32,"time":"2026-12-17T10:06:00Z","type":"task_observed","payload":{"number":12,"title":"Issue 12"}}
+{"v":1,"seq":33,"time":"2026-12-17T10:06:00Z","type":"task_observed","payload":{"number":34,"title":"Issue 34","labels":["needs-triage"]}}
+{"v":1,"seq":34,"time":"2026-12-17T10:06:00Z","type":"task_observed","payload":{"number":35,"title":"Issue 35","labels":["needs-review"]}}
+{"v":1,"seq":35,"time":"2026-12-17T10:06:00Z","type":"task_observed","payload":{"number":36,"title":"Issue 36","labels":["needs-review"]}}
+{"v":1,"seq":36,"time":"2026-12-17T10:06:00Z","type":"task_observed","payload":{"number":37,"title":"Issue 37","labels":["needs-review"]}}
+{"v":1,"seq":37,"time":"2026-12-17T10:06:00Z","type":"task_observed","payload":{"number":38,"title":"Issue 38","labels":["needs-review"]}}
+{"v":1,"seq":38,"time":"2026-12-17T10:06:00Z","type":"task_observed","payload":{"number":39,"title":"Issue 39","labels":["needs-review"]}}
+{"v":1,"seq":39,"time":"2026-12-17T10:06:00Z","type":"task_observed","payload":{"number":40,"title":"Issue 40","labels":["needs-triage"]}}
+{"v":1,"seq":40,"time":"2026-12-17T10:06:00Z","type":"task_observed","payload":{"number":41,"title":"Issue 41","labels":["needs-triage"]}}
+{"v":1,"seq":41,"time":"2026-12-17T10:06:00Z","type":"backlog_observed","payload":{"repo":"o/r","viewer":"me","open_issues":[12,34,35,36,37,38,39,40,41],"tasks":[12,34,35,36,37,38,39,40,41]}}
+{"v":1,"seq":42,"time":"2026-12-17T10:06:00Z","type":"verdict_applied","payload":{"issue":34,"verdict":"duplicate","outcome":"closed"}}
+{"v":1,"seq":43,"time":"2026-12-17T10:06:00Z","type":"verdict_applied","payload":{"issue":40,"verdict":"review","outcome":"applied"}}
+{"v":1,"seq":44,"time":"2026-12-17T10:06:00Z","type":"verdict_applied","payload":{"issue":41,"verdict":"review","outcome":"applied"}}
+{"v":1,"seq":45,"time":"2026-12-17T10:07:00Z","type":"task_observed","payload":{"number":12,"title":"Issue 12"}}
+{"v":1,"seq":46,"time":"2026-12-17T10:07:00Z","type":"task_observed","payload":{"number":34,"title":"Issue 34"}}
+{"v":1,"seq":47,"time":"2026-12-17T10:07:00Z","type":"task_observed","payload":{"number":35,"title":"Issue 35","labels":["needs-review"]}}
+{"v":1,"seq":48,"time":"2026-12-17T10:07:00Z","type":"task_observed","payload":{"number":36,"title":"Issue 36","labels":["needs-review"]}}
+{"v":1,"seq":49,"time":"2026-12-17T10:07:00Z","type":"task_observed","payload":{"number":37,"title":"Issue 37","labels":["needs-review"]}}
+{"v":1,"seq":50,"time":"2026-12-17T10:07:00Z","type":"task_observed","payload":{"number":38,"title":"Issue 38","labels":["needs-review"]}}
+{"v":1,"seq":51,"time":"2026-12-17T10:07:00Z","type":"task_observed","payload":{"number":39,"title":"Issue 39","labels":["needs-review"]}}
+{"v":1,"seq":52,"time":"2026-12-17T10:07:00Z","type":"task_observed","payload":{"number":40,"title":"Issue 40","labels":["needs-review"]}}
+{"v":1,"seq":53,"time":"2026-12-17T10:07:00Z","type":"task_observed","payload":{"number":41,"title":"Issue 41","labels":["needs-review"]}}
+{"v":1,"seq":54,"time":"2026-12-17T10:07:00Z","type":"backlog_observed","payload":{"repo":"o/r","viewer":"me","open_issues":[12,34,35,36,37,38,39,40,41],"tasks":[12,34,35,36,37,38,39,40,41]}}
+{"v":1,"seq":55,"time":"2026-12-17T10:08:00Z","type":"task_observed","payload":{"number":12,"title":"Issue 12"}}
+{"v":1,"seq":56,"time":"2026-12-17T10:08:00Z","type":"task_observed","payload":{"number":35,"title":"Issue 35","labels":["needs-review"]}}
+{"v":1,"seq":57,"time":"2026-12-17T10:08:00Z","type":"task_observed","payload":{"number":36,"title":"Issue 36","labels":["needs-review"]}}
+{"v":1,"seq":58,"time":"2026-12-17T10:08:00Z","type":"task_observed","payload":{"number":37,"title":"Issue 37","labels":["needs-review"]}}
+{"v":1,"seq":59,"time":"2026-12-17T10:08:00Z","type":"task_observed","payload":{"number":38,"title":"Issue 38","labels":["needs-review"]}}
+{"v":1,"seq":60,"time":"2026-12-17T10:08:00Z","type":"task_observed","payload":{"number":39,"title":"Issue 39","labels":["needs-review"]}}
+{"v":1,"seq":61,"time":"2026-12-17T10:08:00Z","type":"task_observed","payload":{"number":40,"title":"Issue 40","labels":["needs-review"]}}
+{"v":1,"seq":62,"time":"2026-12-17T10:08:00Z","type":"task_observed","payload":{"number":41,"title":"Issue 41","labels":["needs-review"]}}
+{"v":1,"seq":63,"time":"2026-12-17T10:08:00Z","type":"backlog_observed","payload":{"repo":"o/r","viewer":"me","open_issues":[12,35,36,37,38,39,40,41],"tasks":[12,35,36,37,38,39,40,41]}}

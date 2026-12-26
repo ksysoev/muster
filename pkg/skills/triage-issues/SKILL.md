@@ -41,8 +41,9 @@ Give each issue exactly one verdict:
 
 - **`accept`**: it fits the project's goals and its milestone (if any), it describes a real
   problem or a clear piece of work, and no open issue covers it.
-- **`duplicate`** of issue #m: the open issue #m already covers the same concern. Only an
-  open #m counts: an issue that repeats a closed one is `review` (was it really fixed?).
+- **`duplicate`** of issue #m: the open issue #m already covers the same concern. The
+  duplicate is closed, so when you are not sure, it is `review`. Only an open #m of the same
+  repository counts: an issue that repeats a closed one is `review` (was it really fixed?).
   When two of the issues you judge cover the same concern, accept the clearer one and
   mark the other a duplicate of it. Never mark an issue a duplicate of itself or of one
   that you mark `duplicate` or `review`.
@@ -64,8 +65,9 @@ What you write is posted on the issue, for everyone who can read it:
   for `duplicate`, what #m already covers; for `review`, why a person has to decide;
 - the **question** of a `review`: it stands on its own and can be answered in a sentence or
   two;
-- the **detail** of a `duplicate`: what this issue says that #m doesn't say yet. Leave it out
-  when there is nothing.
+- the **detail** of a `duplicate`: what this issue says that #m doesn't say yet. It is posted
+  on #m before the duplicate is closed, so write it for the readers of #m. Leave it out when
+  there is nothing.
 
 Before you answer, check that every issue you were given has exactly one verdict, and that
 there is none for any other issue.

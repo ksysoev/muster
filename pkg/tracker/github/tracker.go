@@ -341,12 +341,22 @@ func paginateUntil[T any](ctx context.Context, r *repoQuery, query string, enoug
 	}
 }
 
+// graphQLArgs returns the arguments of gh that run query with vars, each "name=value".
+func graphQLArgs(query string, vars ...string) []string {
+	args := make([]string, 0, 4+2*len(vars))
+	args = append(args, "api", "graphql", fieldFlag, "query="+query)
+
+	for _, v := range vars {
+		args = append(args, fieldFlag, v)
+	}
+
+	return args
+}
+
 // queryPage runs query, as paginate describes it, for the page after cursor, the first one when that is empty, and
 // returns the field aliased "page". It records the repository's canonical name in r.
 func queryPage[P any](ctx context.Context, r *repoQuery, query, cursor string, vars []string) (*P, error) {
-	args := []string{
-		"api", "graphql", fieldFlag, "query=" + query, fieldFlag, "owner=" + r.owner, fieldFlag, "name=" + r.name,
-	}
+	args := graphQLArgs(query, "owner="+r.owner, "name="+r.name)
 
 	for _, v := range vars {
 		args = append(args, fieldFlag, v)

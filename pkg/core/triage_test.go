@@ -134,7 +134,7 @@ func TestTriage_AcceptedIssueStarts(t *testing.T) {
 func TestTriage_ReviewAsksTheUser(t *testing.T) {
 	s, _ := triagingRun(t, untriagedIssue(1), untriagedIssue(2))
 	s.judged(2*time.Minute, []int{1, 2}, TriageFinished{Verdicts: []TriageVerdict{
-		review(1), {Issue: 2, Decision: TriageDuplicate, Original: 9, Reason: "Same crash.", Detail: "Also on Linux."},
+		review(1), {Issue: 2, Decision: TriageDuplicate, Original: 1, Reason: "Same crash.", Detail: "Also on Linux."},
 	}})
 
 	p := payload[ApplyVerdict](t, &s.state, "apply_verdict/1")
@@ -143,9 +143,10 @@ func TestTriage_ReviewAsksTheUser(t *testing.T) {
 	assert.Equal(t, "**Triage: needs review.** Do we want this?\n\nIt is a product decision.\n\n"+p.Marker, p.Comment)
 
 	p = payload[ApplyVerdict](t, &s.state, "apply_verdict/2")
-	require.NotNil(t, p.AddLabel, "a duplicate is left to a person")
-	assert.Equal(t, "**Triage: needs review.** Is this a duplicate of #9?\n\nSame crash.\n\nWhat this issue adds: Also on Linux.\n\n"+p.Marker,
-		p.Comment)
+	require.NotNil(t, p.AddLabel, "the duplicate of an issue that waits for a person does, too")
+	assert.Nil(t, p.Duplicate)
+	assert.Equal(t, "**Triage: needs review.** Is this a duplicate of #1? That one waits for a decision, too.\n\n"+
+		"Same crash.\n\nWhat this issue adds: Also on Linux.\n\n"+p.Marker, p.Comment)
 
 	for i := 1; i <= 2; i++ {
 		s.do(4*time.Minute, EventVerdictApplied, VerdictSettled{Issue: i, Outcome: VerdictApplied})
@@ -155,7 +156,7 @@ func TestTriage_ReviewAsksTheUser(t *testing.T) {
 	s.reads(5*time.Minute, reviewed...)
 	assert.Equal(t, []AttentionOpened{
 		{Kind: AttentionNeedsReview, Issue: 1, Text: "One", Why: "Do we want this?"},
-		{Kind: AttentionNeedsReview, Issue: 2, Why: "Is this a duplicate of #9?"},
+		{Kind: AttentionNeedsReview, Issue: 2, Why: "Is this a duplicate of #1? That one waits for a decision, too."},
 	}, issueAttention(&s.state))
 
 	// It is judged again only once it has the label again.
@@ -190,9 +191,9 @@ func TestTriage_UnusableVerdicts(t *testing.T) {
 			want:     "the verdict review has no question",
 		},
 		{
-			name:     "duplicate of itself",
-			finished: TriageFinished{Verdicts: []TriageVerdict{{Issue: 1, Decision: TriageDuplicate, Original: 1, Reason: "Hm."}}},
-			want:     "the verdict duplicate names no other issue",
+			name:     "duplicate of nothing",
+			finished: TriageFinished{Verdicts: []TriageVerdict{{Issue: 1, Decision: TriageDuplicate, Reason: "Hm."}}},
+			want:     "the verdict duplicate names no issue",
 		},
 	}
 
@@ -423,6 +424,8 @@ func TestTriage_InvalidEvents(t *testing.T) {
 		{name: "applied, malformed", typ: EventVerdictApplied, payload: `[]`},
 		{name: "failed without a verdict", typ: EventVerdictFailed, payload: `{"issue":1}`},
 		{name: "failed, malformed", typ: EventVerdictFailed, payload: `[]`},
+		{name: "closed, but no duplicate", setup: verdict, typ: EventVerdictApplied, payload: `{"issue":1,"outcome":"closed"}`},
+		{name: "no original", setup: verdict, typ: EventVerdictApplied, payload: `{"issue":1,"outcome":"original_closed"}`},
 		{name: "unknown outcome", setup: verdict, typ: EventVerdictApplied, payload: `{"issue":1,"outcome":"x"}`},
 	}
 

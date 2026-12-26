@@ -1,0 +1,564 @@
+{
+  "steps": [
+    {
+      "commands": [
+        {
+          "id": "run_triage",
+          "type": "run_triage",
+          "payload": {
+            "closed_since": "2026-09-18T10:01:00Z",
+            "repo": "o/r",
+            "tasks": [
+              {
+                "issue": 12
+              },
+              {
+                "issue": 34
+              },
+              {
+                "issue": 35
+              },
+              {
+                "issue": 36
+              },
+              {
+                "issue": 37
+              },
+              {
+                "issue": 38
+              },
+              {
+                "issue": 39
+              },
+              {
+                "issue": 40
+              },
+              {
+                "issue": 41
+              }
+            ]
+          }
+        }
+      ],
+      "seq": 11
+    },
+    {
+      "commands": [
+        {
+          "id": "apply_verdict/12",
+          "type": "apply_verdict",
+          "payload": {
+            "repo": "o/r",
+            "verdict": "accept",
+            "comment": "**Triage: accepted.** A real bug.\n\n\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 12
+          }
+        },
+        {
+          "id": "apply_verdict/35",
+          "type": "apply_verdict",
+          "payload": {
+            "add_label": {
+              "name": "needs-review",
+              "color": "d93f0b",
+              "description": "Waits for a person to decide"
+            },
+            "repo": "o/r",
+            "verdict": "review",
+            "comment": "**Triage: needs review.** Which issue is this a duplicate of, if any? Triage named this one itself.\n\nSame concern.\n\n\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 35
+          }
+        },
+        {
+          "id": "apply_verdict/36",
+          "type": "apply_verdict",
+          "payload": {
+            "add_label": {
+              "name": "needs-review",
+              "color": "d93f0b",
+              "description": "Waits for a person to decide"
+            },
+            "repo": "o/r",
+            "verdict": "review",
+            "comment": "**Triage: needs review.** Is this a duplicate of #35? Triage took that for a duplicate as well.\n\nSame concern.\n\n\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 36
+          }
+        },
+        {
+          "id": "apply_verdict/37",
+          "type": "apply_verdict",
+          "payload": {
+            "add_label": {
+              "name": "needs-review",
+              "color": "d93f0b",
+              "description": "Waits for a person to decide"
+            },
+            "repo": "o/r",
+            "verdict": "review",
+            "comment": "**Triage: needs review.** Is this a duplicate of o/other#5, which is no issue of this repository?\n\nSame concern.\n\n\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 37
+          }
+        },
+        {
+          "id": "apply_verdict/38",
+          "type": "apply_verdict",
+          "payload": {
+            "add_label": {
+              "name": "needs-review",
+              "color": "d93f0b",
+              "description": "Waits for a person to decide"
+            },
+            "repo": "o/r",
+            "verdict": "review",
+            "comment": "**Triage: needs review.** Is this a duplicate of #39? That one waits for a decision, too.\n\nSame concern.\n\n\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 38
+          }
+        },
+        {
+          "id": "apply_verdict/39",
+          "type": "apply_verdict",
+          "payload": {
+            "add_label": {
+              "name": "needs-review",
+              "color": "d93f0b",
+              "description": "Waits for a person to decide"
+            },
+            "repo": "o/r",
+            "verdict": "review",
+            "comment": "**Triage: needs review.** Do we want it?\n\nA product decision.\n\n\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 39
+          }
+        },
+        {
+          "id": "apply_verdict/40",
+          "type": "apply_verdict",
+          "payload": {
+            "duplicate": {
+              "marker": "\u003c!-- muster-triage: 1797501840-13 duplicate 40 --\u003e",
+              "original": 9
+            },
+            "repo": "o/r",
+            "verdict": "duplicate",
+            "comment": "**Triage: duplicate of #9.** Same concern.\n\n\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 40
+          }
+        },
+        {
+          "id": "apply_verdict/41",
+          "type": "apply_verdict",
+          "payload": {
+            "duplicate": {
+              "marker": "\u003c!-- muster-triage: 1797501840-13 duplicate 41 --\u003e",
+              "original": 99
+            },
+            "repo": "o/r",
+            "verdict": "duplicate",
+            "comment": "**Triage: duplicate of #99.** Same concern.\n\n\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 41
+          }
+        }
+      ],
+      "seq": 23
+    },
+    {
+      "commands": [
+        {
+          "id": "apply_verdict/34",
+          "type": "apply_verdict",
+          "payload": {
+            "duplicate": {
+              "comment": "**Triage: #34 is a duplicate of this issue.** What it adds, to be checked and not a requirement: It also fails on Linux.\n\n\u003c!-- muster-triage: 1797501840-13 duplicate 34 --\u003e",
+              "marker": "\u003c!-- muster-triage: 1797501840-13 duplicate 34 --\u003e",
+              "original": 12
+            },
+            "repo": "o/r",
+            "verdict": "duplicate",
+            "comment": "**Triage: duplicate of #12.** Same concern.\n\n\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 34
+          }
+        },
+        {
+          "id": "apply_verdict/40",
+          "type": "apply_verdict",
+          "payload": {
+            "add_label": {
+              "name": "needs-review",
+              "color": "d93f0b",
+              "description": "Waits for a person to decide"
+            },
+            "repo": "o/r",
+            "verdict": "review",
+            "comment": "**Triage: needs review.** #9 is closed. Does it really cover this issue?\n\nSame concern.\n\n\u003c!-- muster-triage: 1797501840-13 review --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-13 review --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 40
+          }
+        },
+        {
+          "id": "apply_verdict/41",
+          "type": "apply_verdict",
+          "payload": {
+            "add_label": {
+              "name": "needs-review",
+              "color": "d93f0b",
+              "description": "Waits for a person to decide"
+            },
+            "repo": "o/r",
+            "verdict": "review",
+            "comment": "**Triage: needs review.** Which issue is this a duplicate of, if any? Triage named #99, which is no issue of this repository.\n\nSame concern.\n\n\u003c!-- muster-triage: 1797501840-13 review --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-13 review --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 41
+          }
+        }
+      ],
+      "seq": 41
+    },
+    {
+      "commands": [
+        {
+          "id": "start_worker/12",
+          "type": "start_worker",
+          "payload": {
+            "repo": "o/r",
+            "name": "r-12",
+            "worktree": "issue-12",
+            "permission_mode": "auto",
+            "issue": 12
+          }
+        }
+      ],
+      "seq": 54
+    },
+    {
+      "commands": [
+        {
+          "id": "start_worker/12",
+          "type": "start_worker",
+          "payload": {
+            "repo": "o/r",
+            "name": "r-12",
+            "worktree": "issue-12",
+            "permission_mode": "auto",
+            "issue": 12
+          }
+        }
+      ],
+      "seq": 63
+    }
+  ],
+  "state": {
+    "seen": {
+      "12": "ready",
+      "35": "needs-review",
+      "36": "needs-review",
+      "37": "needs-review",
+      "38": "needs-review",
+      "39": "needs-review",
+      "40": "needs-review",
+      "41": "needs-review"
+    },
+    "triage": {
+      "issues": {
+        "12": {
+          "settled_at": "2026-12-17T10:05:00Z",
+          "verdict": {
+            "verdict": "accept",
+            "reason": "A real bug.",
+            "issue": 12
+          },
+          "key": "1797501840-13",
+          "outcome": "applied",
+          "rounds": 1,
+          "unlabeled": true
+        },
+        "34": {
+          "settled_at": "2026-12-17T10:06:00Z",
+          "verdict": {
+            "verdict": "duplicate",
+            "reason": "Same concern.",
+            "detail": "It also fails on Linux.",
+            "issue": 34,
+            "duplicate_of": 12
+          },
+          "key": "1797501840-13",
+          "outcome": "closed",
+          "rounds": 1,
+          "unlabeled": true
+        },
+        "35": {
+          "settled_at": "2026-12-17T10:05:00Z",
+          "verdict": {
+            "verdict": "review",
+            "reason": "Same concern.",
+            "question": "Which issue is this a duplicate of, if any? Triage named this one itself.",
+            "issue": 35,
+            "duplicate_of": 35
+          },
+          "key": "1797501840-13",
+          "outcome": "applied",
+          "rounds": 1,
+          "unlabeled": true
+        },
+        "36": {
+          "settled_at": "2026-12-17T10:05:00Z",
+          "verdict": {
+            "verdict": "review",
+            "reason": "Same concern.",
+            "question": "Is this a duplicate of #35? Triage took that for a duplicate as well.",
+            "issue": 36,
+            "duplicate_of": 35
+          },
+          "key": "1797501840-13",
+          "outcome": "applied",
+          "rounds": 1,
+          "unlabeled": true
+        },
+        "37": {
+          "settled_at": "2026-12-17T10:05:00Z",
+          "verdict": {
+            "verdict": "review",
+            "reason": "Same concern.",
+            "question": "Is this a duplicate of o/other#5, which is no issue of this repository?",
+            "duplicate_of_text": "o/other#5",
+            "issue": 37
+          },
+          "key": "1797501840-13",
+          "outcome": "applied",
+          "rounds": 1,
+          "unlabeled": true
+        },
+        "38": {
+          "settled_at": "2026-12-17T10:05:00Z",
+          "verdict": {
+            "verdict": "review",
+            "reason": "Same concern.",
+            "question": "Is this a duplicate of #39? That one waits for a decision, too.",
+            "issue": 38,
+            "duplicate_of": 39
+          },
+          "key": "1797501840-13",
+          "outcome": "applied",
+          "rounds": 1,
+          "unlabeled": true
+        },
+        "39": {
+          "settled_at": "2026-12-17T10:05:00Z",
+          "verdict": {
+            "verdict": "review",
+            "reason": "A product decision.",
+            "question": "Do we want it?",
+            "issue": 39
+          },
+          "key": "1797501840-13",
+          "outcome": "applied",
+          "rounds": 1,
+          "unlabeled": true
+        },
+        "40": {
+          "settled_at": "2026-12-17T10:06:00Z",
+          "verdict": {
+            "verdict": "review",
+            "reason": "Same concern.",
+            "question": "#9 is closed. Does it really cover this issue?",
+            "issue": 40,
+            "duplicate_of": 9
+          },
+          "key": "1797501840-13 review",
+          "outcome": "applied",
+          "rounds": 1,
+          "unlabeled": true
+        },
+        "41": {
+          "settled_at": "2026-12-17T10:06:00Z",
+          "verdict": {
+            "verdict": "review",
+            "reason": "Same concern.",
+            "question": "Which issue is this a duplicate of, if any? Triage named #99, which is no issue of this repository.",
+            "issue": 41,
+            "duplicate_of": 99
+          },
+          "key": "1797501840-13 review",
+          "outcome": "applied",
+          "rounds": 1,
+          "unlabeled": true
+        }
+      },
+      "verdicts": [
+        {
+          "verdict": "accept",
+          "reason": "A real bug.",
+          "issue": 12
+        },
+        {
+          "verdict": "review",
+          "reason": "Same concern.",
+          "question": "Which issue is this a duplicate of, if any? Triage named this one itself.",
+          "issue": 35,
+          "duplicate_of": 35
+        },
+        {
+          "verdict": "review",
+          "reason": "Same concern.",
+          "question": "Is this a duplicate of #35? Triage took that for a duplicate as well.",
+          "issue": 36,
+          "duplicate_of": 35
+        },
+        {
+          "verdict": "review",
+          "reason": "Same concern.",
+          "question": "Is this a duplicate of o/other#5, which is no issue of this repository?",
+          "duplicate_of_text": "o/other#5",
+          "issue": 37
+        },
+        {
+          "verdict": "review",
+          "reason": "Same concern.",
+          "question": "Is this a duplicate of #39? That one waits for a decision, too.",
+          "issue": 38,
+          "duplicate_of": 39
+        },
+        {
+          "verdict": "review",
+          "reason": "A product decision.",
+          "question": "Do we want it?",
+          "issue": 39
+        },
+        {
+          "verdict": "duplicate",
+          "reason": "Same concern.",
+          "detail": "It also fails on Linux.",
+          "issue": 34,
+          "duplicate_of": 12
+        },
+        {
+          "verdict": "review",
+          "reason": "Same concern.",
+          "question": "#9 is closed. Does it really cover this issue?",
+          "issue": 40,
+          "duplicate_of": 9
+        },
+        {
+          "verdict": "review",
+          "reason": "Same concern.",
+          "question": "Which issue is this a duplicate of, if any? Triage named #99, which is no issue of this repository.",
+          "issue": 41,
+          "duplicate_of": 99
+        }
+      ]
+    },
+    "backlog": {
+      "observed_at": "2026-12-17T10:08:00Z",
+      "tasks": {
+        "12": {
+          "title": "Issue 12",
+          "number": 12
+        },
+        "35": {
+          "title": "Issue 35",
+          "labels": [
+            "needs-review"
+          ],
+          "number": 35
+        },
+        "36": {
+          "title": "Issue 36",
+          "labels": [
+            "needs-review"
+          ],
+          "number": 36
+        },
+        "37": {
+          "title": "Issue 37",
+          "labels": [
+            "needs-review"
+          ],
+          "number": 37
+        },
+        "38": {
+          "title": "Issue 38",
+          "labels": [
+            "needs-review"
+          ],
+          "number": 38
+        },
+        "39": {
+          "title": "Issue 39",
+          "labels": [
+            "needs-review"
+          ],
+          "number": 39
+        },
+        "40": {
+          "title": "Issue 40",
+          "labels": [
+            "needs-review"
+          ],
+          "number": 40
+        },
+        "41": {
+          "title": "Issue 41",
+          "labels": [
+            "needs-review"
+          ],
+          "number": 41
+        }
+      },
+      "repo": "o/r",
+      "viewer": "me",
+      "open_issues": [
+        12,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41
+      ],
+      "scope": [
+        12,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41
+      ],
+      "observed": true
+    },
+    "run": {
+      "started_at": "2026-12-17T10:00:00Z",
+      "config": {
+        "repo": "o/r",
+        "permission_mode": "auto",
+        "parallel": 1,
+        "update_every": 10,
+        "idle_exit": 0,
+        "no_merge": true,
+        "triage": true
+      },
+      "started": true,
+      "finished": false
+    }
+  }
+}

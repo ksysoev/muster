@@ -189,6 +189,71 @@ func (e *Engine) verdictApplied(
 	return e.record(ctx, core.EventVerdictApplied, core.VerdictSettled{Issue: p.Issue, Decision: p.Decision, Outcome: outcome})
 }
 
+// closeDuplicate closes the issue of p as a duplicate, where state is that issue as it was just read, and waits is true
+// while it has the label that makes it wait. It makes only the steps that were not made yet: the comment on the original,
+// the one on the issue and the close. The label goes last, so that an issue that is reopened is triaged again only when
+// it gets the label again.
+func (e *Engine) closeDuplicate(
+	ctx context.Context, p *core.ApplyVerdict, state *core.IssueState, waits bool,
+) (core.VerdictOutcome, error) {
+	switch {
+	case !state.Open && state.Commented:
+		// An earlier try got that far and could not record it.
+		if !waits {
+			return core.VerdictClosedDuplicate, nil
+		}
+
+		if err := e.cfg.TriageTracker.RemoveLabel(ctx, p.Repo, p.Issue, p.RemoveLabel); err != nil {
+			return "", err
+		}
+
+		return core.VerdictClosedDuplicate, nil
+	case !state.Open, !waits, state.HasPR:
+		return core.VerdictLeftAlone, nil
+	case state.Reopened:
+		// Whoever reopened it after an earlier try had closed it does not take it for a duplicate. The label is what that
+		// try left over, and would have the issue judged and closed again.
+		if err := e.cfg.TriageTracker.RemoveLabel(ctx, p.Repo, p.Issue, p.RemoveLabel); err != nil {
+			return "", err
+		}
+
+		return core.VerdictLeftAlone, nil
+	}
+
+	original, err := e.cfg.TriageTracker.ReadIssue(ctx, p.Repo, p.Duplicate.Original, p.Duplicate.Marker)
+
+	switch {
+	case err != nil:
+		return "", err
+	case !original.Exists:
+		return core.VerdictOriginalMissing, nil
+	case !original.Open:
+		return core.VerdictOriginalClosed, nil
+	}
+
+	if p.Duplicate.Comment != "" && !original.Commented {
+		if err := e.cfg.TriageTracker.CommentIssue(ctx, p.Repo, p.Duplicate.Original, p.Duplicate.Comment); err != nil {
+			return "", err
+		}
+	}
+
+	if !state.Commented {
+		if err := e.cfg.TriageTracker.CommentIssue(ctx, p.Repo, p.Issue, p.Comment); err != nil {
+			return "", err
+		}
+	}
+
+	if err := e.cfg.TriageTracker.CloseDuplicate(ctx, p.Repo, p.Issue, p.Duplicate.Original); err != nil {
+		return "", err
+	}
+
+	if err := e.cfg.TriageTracker.RemoveLabel(ctx, p.Repo, p.Issue, p.RemoveLabel); err != nil {
+		return "", err
+	}
+
+	return core.VerdictClosedDuplicate, nil
+}
+
 // changeIssue makes the changes of p that were not made yet.
 func (e *Engine) changeIssue(ctx context.Context, p *core.ApplyVerdict) (core.VerdictOutcome, error) {
 	state, err := e.cfg.TriageTracker.ReadIssue(ctx, p.Repo, p.Issue, p.Marker)
@@ -197,6 +262,10 @@ func (e *Engine) changeIssue(ctx context.Context, p *core.ApplyVerdict) (core.Ve
 	}
 
 	waits := slices.ContainsFunc(state.Labels, func(l string) bool { return strings.EqualFold(l, p.RemoveLabel) })
+
+	if p.Duplicate != nil {
+		return e.closeDuplicate(ctx, p, &state, waits)
+	}
 
 	switch {
 	case !waits && state.Commented:

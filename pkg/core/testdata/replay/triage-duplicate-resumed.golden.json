@@ -1,0 +1,170 @@
+{
+  "steps": [
+    {
+      "commands": [
+        {
+          "id": "run_triage",
+          "type": "run_triage",
+          "payload": {
+            "closed_since": "2026-09-18T10:01:00Z",
+            "repo": "o/r",
+            "tasks": [
+              {
+                "issue": 34
+              }
+            ]
+          }
+        }
+      ],
+      "seq": 4
+    },
+    {
+      "commands": [
+        {
+          "id": "apply_verdict/34",
+          "type": "apply_verdict",
+          "payload": {
+            "duplicate": {
+              "marker": "\u003c!-- muster-triage: 1797501780-6 duplicate 34 --\u003e",
+              "original": 12
+            },
+            "repo": "o/r",
+            "verdict": "duplicate",
+            "comment": "**Triage: duplicate of #12.** Same concern.\n\n\u003c!-- muster-triage: 1797501780-6 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501780-6 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 34
+          }
+        }
+      ],
+      "seq": 9
+    },
+    {
+      "commands": [
+        {
+          "id": "apply_verdict/34",
+          "type": "apply_verdict",
+          "payload": {
+            "duplicate": {
+              "marker": "\u003c!-- muster-triage: 1797501780-6 duplicate 34 --\u003e",
+              "original": 12
+            },
+            "repo": "o/r",
+            "verdict": "duplicate",
+            "comment": "**Triage: duplicate of #12.** Same concern.\n\n\u003c!-- muster-triage: 1797501780-6 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501780-6 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 34
+          }
+        }
+      ],
+      "seq": 12
+    },
+    {
+      "commands": [
+        {
+          "id": "finish_run",
+          "type": "finish_run",
+          "payload": {
+            "reason": "nothing ready"
+          }
+        }
+      ],
+      "seq": 15
+    },
+    {
+      "commands": [
+        {
+          "id": "finish_run",
+          "type": "finish_run",
+          "payload": {
+            "reason": "nothing ready"
+          }
+        }
+      ],
+      "seq": 18
+    },
+    {
+      "commands": [
+        {
+          "id": "run_triage",
+          "type": "run_triage",
+          "payload": {
+            "closed_since": "2026-09-18T12:10:00Z",
+            "repo": "o/r",
+            "tasks": [
+              {
+                "issue": 34
+              }
+            ]
+          }
+        }
+      ],
+      "seq": 21
+    }
+  ],
+  "state": {
+    "seen": {
+      "12": "needs-review"
+    },
+    "triage": {
+      "issues": {
+        "34": {
+          "rounds": 1
+        }
+      },
+      "verdicts": [
+        {
+          "verdict": "duplicate",
+          "reason": "Same concern.",
+          "issue": 34,
+          "duplicate_of": 12
+        }
+      ]
+    },
+    "backlog": {
+      "observed_at": "2026-12-17T12:10:00Z",
+      "tasks": {
+        "12": {
+          "title": "Issue 12",
+          "labels": [
+            "needs-review"
+          ],
+          "number": 12
+        },
+        "34": {
+          "title": "Issue 34",
+          "labels": [
+            "needs-triage"
+          ],
+          "number": 34
+        }
+      },
+      "repo": "o/r",
+      "viewer": "me",
+      "open_issues": [
+        12,
+        34
+      ],
+      "scope": [
+        12,
+        34
+      ],
+      "observed": true
+    },
+    "run": {
+      "started_at": "2026-12-17T10:00:00Z",
+      "config": {
+        "repo": "o/r",
+        "permission_mode": "auto",
+        "parallel": 1,
+        "update_every": 10,
+        "idle_exit": 0,
+        "no_merge": true,
+        "triage": true
+      },
+      "started": true,
+      "finished": false
+    }
+  }
+}
