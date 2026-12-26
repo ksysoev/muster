@@ -119,6 +119,9 @@ type Engine struct {
 	firstPullRequest int
 	// jobs counts the goroutines of the jobs.
 	jobs sync.WaitGroup
+	// factsFailures is the number of reads of what a triage needs that failed in a row, without those that GitHub's rate
+	// limit refused.
+	factsFailures int
 	// backlogFailures is the number of reads of the backlog that failed in a row.
 	backlogFailures int
 	// workersUnread is true while some workers cannot be read although their sessions can be listed, so that it is

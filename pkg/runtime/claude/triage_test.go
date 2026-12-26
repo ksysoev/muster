@@ -16,58 +16,79 @@ import (
 	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 )
 
-// committedRepo returns a repository with files that are committed and some that are not.
+// runGit runs git with args in dir, as an author of its own.
+func runGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+
+	identity := []string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}
+	_, err := git(t.Context(), dir, nil, append(identity, args...)...)
+	require.NoError(t, err)
+}
+
+// committedRepo returns a clone with files that are on origin's default branch and some that are not.
 func committedRepo(t *testing.T) string {
 	t.Helper()
 
-	dir := t.TempDir()
-	run := func(args ...string) {
-		args = append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)
-		require.NoError(t, git(t.Context(), dir, args...))
-	}
+	origin, dir := t.TempDir(), t.TempDir()
 
-	writeFile(t, "package main", dir, "cmd", "main.go")
-	writeFile(t, ".env", dir, ".gitignore")
-	writeFile(t, strings.Repeat("x", maxExported+1), dir, "large.bin")
-	require.NoError(t, os.Symlink("/etc/hosts", filepath.Join(dir, "link")))
-	run("init", "--quiet")
-	run("add", ".")
-	run("commit", "--quiet", "-m", "first")
+	runGit(t, origin, "init", "--quiet", "--initial-branch=trunk")
+	writeFile(t, "package main\n", origin, "cmd", "main.go")
+	writeFile(t, ".env", origin, ".gitignore")
+	writeFile(t, "docs export-ignore\nkey filter=crypt\n", origin, ".gitattributes")
+	writeFile(t, "Goals", origin, "docs", "goals ä.md")
+	writeFile(t, "ENCRYPTED", origin, "key")
+	writeFile(t, "", origin, "empty")
+	writeFile(t, strings.Repeat("x", maxExportedFile+1), origin, "large.bin")
+	require.NoError(t, os.Symlink("/etc/hosts", filepath.Join(origin, "link")))
+	runGit(t, origin, "add", ".")
+	runGit(t, origin, "commit", "--quiet", "-m", "first")
+
+	runGit(t, dir, "clone", "--quiet", origin, ".")
+	runGit(t, dir, "config", "filter.crypt.smudge", "sed s/ENCRYPTED/decrypted/")
 	writeFile(t, "TOKEN=secret", dir, ".env")
 	writeFile(t, "draft", dir, "untracked.txt")
+	writeFile(t, "private", dir, "unpushed.txt")
+	runGit(t, dir, "add", "unpushed.txt")
+	runGit(t, dir, "commit", "--quiet", "-m", "not pushed")
 
 	return dir
 }
 
 func TestExportCommitted(t *testing.T) {
 	dir, dest := committedRepo(t), filepath.Join(t.TempDir(), "repo")
-	exported := func() []string {
+	exported := func() map[string]string {
 		require.NoError(t, exportCommitted(t.Context(), dir, dest))
 
-		var names []string
+		found := make(map[string]string)
 
-		require.NoError(t, filepath.WalkDir(dest, func(path string, d fs.DirEntry, err error) error {
-			if err == nil && !d.IsDir() {
-				names = append(names, strings.TrimPrefix(path, dest+"/"))
+		files := os.DirFS(dest)
+		require.NoError(t, fs.WalkDir(files, ".", func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
 			}
+
+			data, err := fs.ReadFile(files, path)
+			found[path] = string(data)
 
 			return err
 		}))
 
-		return names
+		return found
 	}
 
-	assert.Equal(t, []string{".gitignore", "cmd/main.go"}, exported(), "nothing that is not committed, no link, no large file")
-	assert.NoFileExists(t, dest+".tar")
+	// Nothing that was not pushed, no link, no large file, and nothing decrypted.
+	want := map[string]string{
+		".gitignore": ".env", ".gitattributes": "docs export-ignore\nkey filter=crypt\n", "cmd/main.go": "package main\n",
+		"docs/goals ä.md": "Goals", "empty": "", "key": "ENCRYPTED",
+	}
+	assert.Equal(t, want, exported())
 
-	// What is not on the default branch of origin is not known to others.
-	require.NoError(t, git(t.Context(), dir, "update-ref", "refs/remotes/origin/main", "HEAD"))
-	require.NoError(t, git(t.Context(), dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"))
-	writeFile(t, "package main", dir, "cmd", "new.go")
-	require.NoError(t, git(t.Context(), dir, "add", "cmd"))
-	require.NoError(t, git(t.Context(), dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
-		"commit", "--quiet", "-m", "second"))
-	assert.Equal(t, []string{".gitignore", "cmd/main.go"}, exported())
+	// A repository that was not cloned does not know the default branch.
+	runGit(t, dir, "remote", "set-head", "origin", "--delete")
+	assert.Equal(t, want, exported())
+
+	runGit(t, dir, "update-ref", "-d", "refs/remotes/origin/trunk")
+	require.Error(t, exportCommitted(t.Context(), dir, dest), "never what is not known to be pushed")
 
 	require.Error(t, exportCommitted(t.Context(), t.TempDir(), dest), "no repository")
 }
@@ -156,5 +177,5 @@ func TestAdvisor_Triage_NoFacts(t *testing.T) {
 
 	_, err = NewAdvisor(NewMockRunner(t), t.TempDir(), "/s/SKILL.md", t.TempDir()).
 		Triage(t.Context(), core.RunTriage{}, &core.TriageFacts{})
-	require.ErrorContains(t, err, "failed to export the committed files", "and none without the files of the repository")
+	require.ErrorContains(t, err, "failed to find the default branch of origin", "and none without the files of the repository")
 }

@@ -44,6 +44,8 @@ func (e *Engine) runTriage(ctx context.Context, cmd *core.Command) error {
 				return e.factsFailed(ctx, &p, started, err)
 			}
 
+			e.factsFailures = 0
+
 			if err := e.recovered(ctx, core.CallTriage); err != nil {
 				return err
 			}
@@ -71,9 +73,16 @@ func (e *Engine) factsFailed(ctx context.Context, p *core.RunTriage, started tim
 		return degradedErr
 	}
 
-	if d := e.state.Degraded[core.CallTriage]; d.RateLimited || d.Failures < maxFactsFailures {
+	if _, limited := errors.AsType[*core.RateLimitError](err); !limited {
+		e.factsFailures++
+	}
+
+	if e.factsFailures < maxFactsFailures {
 		return nil
 	}
+
+	// The next session gets as many reads.
+	e.factsFailures = 0
 
 	if err := e.record(ctx, core.EventTriageStarted, core.NewTriageStarted(p)); err != nil {
 		return err

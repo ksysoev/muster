@@ -218,7 +218,7 @@ func applyRunResumed(s *State, e *Event) error {
 	}
 
 	s.forgetDegraded()
-	s.resumeTriage()
+	s.resumeTriage(e.Time)
 
 	return nil
 }

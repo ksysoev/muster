@@ -27,8 +27,12 @@ const (
 	triageCommand = "run_triage"
 )
 
-// emailPattern matches an email address.
-var emailPattern = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`)
+var (
+	// emailPattern matches an email address.
+	emailPattern = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`)
+	// mentionPattern matches the beginning of what may mention an account or a team on GitHub.
+	mentionPattern = regexp.MustCompile(`@([A-Za-z0-9])`)
+)
 
 // TriageDecision is what a triage session says is to become of an issue.
 type TriageDecision string
@@ -98,10 +102,13 @@ func (v *TriageVerdict) unusable() string {
 }
 
 // trimmed returns v with its texts without surrounding white space and cut to maxVerdictText. Email addresses are taken
-// out: the texts are published, and a session may know the address of the user's account.
+// out: the texts are published, and a session may know the address of the user's account. Mentions get an invisible
+// character after the @, so that nobody is notified in the user's name.
 func (v *TriageVerdict) trimmed() TriageVerdict {
 	cut := func(s string) string {
 		s = strings.TrimSpace(emailPattern.ReplaceAllString(s, "(email address)"))
+		s = mentionPattern.ReplaceAllString(s, "@\u200b$1")
+
 		if runes := []rune(s); len(runes) > maxVerdictText {
 			return string(runes[:maxVerdictText-1]) + "…"
 		}
@@ -336,25 +343,31 @@ func (s *State) dropTriaged(match func(issue int, t *TriagedIssue) bool) {
 	}
 }
 
-// resumeTriage prepares the triage for a run that goes on: a session that was cut short is over and was no try, and what
+// resumeTriage prepares the triage for a run that goes on at the time at: a session that was cut short is over and was no try, and what
 // failed is tried again.
-func (s *State) resumeTriage() {
+func (s *State) resumeTriage(at time.Time) {
 	s.Triage.StartedAt, s.Triage.Judging = time.Time{}, nil
 
 	s.dropTriaged(func(_ int, t *TriagedIssue) bool { return t.Verdict == nil })
 
 	for issue := range s.Triage.Issues {
-		if t := s.Triage.Issues[issue]; t.Failures > 0 {
-			t.Failures = 0
-			s.setTriaged(issue, &t)
+		t := s.Triage.Issues[issue]
+		t.Failures = 0
+
+		// Nobody looked meanwhile, so an issue that has the label now got it again.
+		if t.Stuck || t.lags() && at.Sub(t.SettledAt) >= closeGrace {
+			t.Stuck, t.Unlabeled = false, true
 		}
+
+		s.setTriaged(issue, &t)
 	}
 }
 
 // untriaged returns the issues of the queue that wait for a verdict and may still get one, those that are being judged
-// included. An issue that had a worker is not among them.
+// included. An issue that had a worker is not among them. There are none once a worker could not be started, as the run
+// only comes to its end then.
 func (sc *schedule) untriaged() []TriageTask {
-	if !sc.state.Run.Config.Triage {
+	if _, _, refused := countWorkers(sc.state); refused || !sc.state.Run.Config.Triage {
 		return nil
 	}
 

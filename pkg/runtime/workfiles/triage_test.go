@@ -63,7 +63,7 @@ Scope of the run: the milestone "v1"
 - #32: issues/32.md
 - #33: issues/33.md; follow-up of #13, which cannot be read
 `, read("triage.md"))
-	assert.Equal(t, `# #31 Crash on start
+	assert.Equal(t, `# #31 "Crash on start"
 
 State: open
 Labels: [needs-triage, follow-up]
@@ -80,13 +80,13 @@ Opened by ann on 2026-12-01
 > Me too.
 `, read("issues", "31.md"), "with the comments, although the issue is in the list of open ones, too")
 	assert.Contains(t, read("issues", "12.md"), "State: closed 2026-12-01\n")
-	assert.Contains(t, read("issues", "12.md"), "\n## Pull request https://x/1 (merged): Fix it\n\n> Done.\n")
+	assert.Contains(t, read("issues", "12.md"), "\n## Pull request https://x/1 (merged): \"Fix it\"\n\n> Done.\n")
 	assert.Contains(t, read("issues", "40.md"), "> Text.\n")
 	assert.Contains(t, read("issues", "5.md"), "(empty)\n")
-	assert.Contains(t, read("open.md"), "- #31 Crash on start\n- #40 Other\n")
+	assert.Contains(t, read("open.md"), "- #31 \"Crash on start\"\n- #40 \"Other\"\n")
 	assert.Contains(t, read("closed.md"), "# Issues closed since 2026-12-01\n")
-	assert.Contains(t, read("closed.md"), "- #5 Old, closed 2026-12-01\n")
-	assert.Equal(t, "# Milestones of the issues\n\n## v1\n\n> Make it work.\n", read("milestones.md"))
+	assert.Contains(t, read("closed.md"), "- #5 \"Old\", closed 2026-12-01\n")
+	assert.Equal(t, "# Milestones of the issues\n\n## \"v1\"\n\n> Make it work.\n", read("milestones.md"))
 }
 
 func TestWriteFacts_NoMilestones(t *testing.T) {

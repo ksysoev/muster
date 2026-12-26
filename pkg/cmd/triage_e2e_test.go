@@ -19,13 +19,14 @@ const (
 		`{\"issue\":31,\"verdict\":\"review\",\"question\":\"Do we care?\",\"reason\":\"It is rare.\"}]}"}`
 )
 
-// committedWorld is a world whose checkout has a commit, which a triage session gets the files of.
+// committedWorld is a world whose checkout has a commit that is on origin, too, which a triage session gets the files of.
 func committedWorld(t *testing.T) *world {
 	t.Helper()
 
 	w := newWorld(t)
 	git(t, w.repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
 		"commit", "--quiet", "--allow-empty", "-m", "first")
+	git(t, w.repo, "update-ref", "refs/remotes/origin/HEAD", "HEAD")
 
 	return w
 }

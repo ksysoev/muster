@@ -262,6 +262,15 @@ func TestTriage_Resumed(t *testing.T) {
 		assert.Zero(t, s.state.Triage.Issues[1].Tries, "it was no try")
 	})
 
+	t.Run("long after a verdict", func(t *testing.T) {
+		s, _ := triagingRun(t, untriagedIssue(1))
+		s.judged(2*time.Minute, []int{1}, TriageFinished{Verdicts: []TriageVerdict{review(1)}})
+		s.do(4*time.Minute, EventVerdictApplied, VerdictSettled{Issue: 1, Decision: TriageReview, Outcome: VerdictApplied})
+		s.do(24*time.Hour, EventRunResumed, RunResumed{Config: s.state.Run.Config})
+
+		assert.Contains(t, s.reads(24*time.Hour+time.Minute, untriagedIssue(1)), "run_triage", "it got the label again meanwhile")
+	})
+
 	t.Run("without triage", func(t *testing.T) {
 		s, _ := triagingRun(t, untriagedIssue(1), untriagedIssue(2))
 		s.judged(time.Minute, []int{1, 2}, TriageFinished{Verdicts: []TriageVerdict{accept(1)}})
@@ -349,12 +358,23 @@ func TestTriage_LargeBacklogIsSplit(t *testing.T) {
 	assert.Equal(t, []TriageTask{{Issue: maxTriageBatch + 1}}, p.Tasks)
 }
 
-func TestTriage_EmailAddressesAreNotPublished(t *testing.T) {
+// Nobody is notified, and no address is told, in the user's name.
+func TestTriage_AddressesAndMentions(t *testing.T) {
 	v := review(1)
 	v.Question = "Ask jane.doe+x@mail.example.com or @jane?"
 
 	out := v.trimmed()
-	assert.Equal(t, "Ask (email address) or @jane?", out.Question)
+	assert.Equal(t, "Ask (email address) or @\u200bjane?", out.Question)
+}
+
+// Once a worker could not be started the run comes to its end, and what waits for triage is left to the user.
+func TestTriage_StartRefused(t *testing.T) {
+	s, _ := triagingRun(t, untriagedIssue(1))
+	require.True(t, Triaging(&s.state))
+
+	s.state.Workers = map[int]Worker{2: {Issue: 2, Phase: PhaseStartFailed, StartFailure: StartFailedRefused}}
+	assert.False(t, Triaging(&s.state))
+	assert.Len(t, issueAttention(&s.state), 1)
 }
 
 func TestTriage_Off(t *testing.T) {

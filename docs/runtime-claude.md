@@ -143,7 +143,7 @@ Nothing breaks: there is a way to message a worker, so the fix loop (#13) and `m
 
 ## 6. The triage session
 
-Triage runs `claude -p <prompt> --output-format json --no-session-persistence --restricted --strict-mcp-config --permission-mode dontAsk --tools=Read,Grep,Glob --disallowedTools=mcp__* --add-dir=<facts> --add-dir=<skill>` in an export of the committed files (`git archive` of `origin/HEAD`, or else of `HEAD`, without links and files over 1 MiB), which is removed afterwards. Seen with Claude Code **2.1.357** and a subscription login:
+Triage runs `claude -p <prompt> --output-format json --no-session-persistence --restricted --strict-mcp-config --permission-mode dontAsk --tools=Read,Grep,Glob --disallowedTools=mcp__* --add-dir=<facts> --add-dir=<skill>` in an export of the committed files of origin's default branch as last fetched (`git ls-tree` and `git cat-file`, so without filters and attributes, and without links and files over 1 MiB), which is removed afterwards. Seen with Claude Code **2.1.357** and a subscription login:
 
 - The session had the tools `Glob`, `Grep` and `Read`, and no others. It read files in the current directory and in the added ones. A read elsewhere was refused, as `--restricted` confines the file tools to the working directory and the added ones. It wrote no file.
 - It is not in `claude agents`, so it is not taken for a worker.
