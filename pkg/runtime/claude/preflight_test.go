@@ -13,31 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRuntime_CheckSkill(t *testing.T) {
-	t.Run("for the user", func(t *testing.T) {
-		r, _ := newTestRuntime(t)
-		writeFile(t, "x", r.configDir, "skills", "implement-issue", "SKILL.md")
-		require.NoError(t, r.CheckSkill())
-	})
-
-	t.Run("in the project", func(t *testing.T) {
-		r, _ := newTestRuntime(t)
-		writeFile(t, "x", r.dir, ".claude", "skills", "implement-issue", "SKILL.md")
-		require.NoError(t, r.CheckSkill())
-	})
-
-	t.Run("missing", func(t *testing.T) {
-		r, _ := newTestRuntime(t)
-		writeFile(t, "x", r.configDir, "skills", "other", "SKILL.md")
-
-		err := r.CheckSkill()
-
-		require.ErrorIs(t, err, ErrNoSkill)
-		require.ErrorContains(t, err, filepath.Join(r.configDir, "skills", "implement-issue"))
-		assert.ErrorContains(t, err, filepath.Join(r.dir, ".claude", "skills", "implement-issue"))
-	})
-}
-
 func TestRuntime_Auth(t *testing.T) {
 	runErr := errors.New("boom")
 
@@ -150,7 +125,7 @@ func TestRuntime_MeteredSources(t *testing.T) {
 				writeFile(t, data, dir, filepath.FromSlash(name))
 			}
 
-			r := New(NewMockRunner(t), filepath.Join(dir, "repo"), filepath.Join(dir, "repo", ".git"), filepath.Join(dir, "conf"))
+			r := New(NewMockRunner(t), filepath.Join(dir, "repo"), filepath.Join(dir, "repo", ".git"), filepath.Join(dir, "conf"), "")
 			r.managedSettings = filepath.Join(dir, "managed.json")
 
 			var want []string
@@ -190,7 +165,7 @@ func TestRuntime_MeteredSources_WarnsAboutBrokenFile(t *testing.T) {
 	assert.Contains(t, logs.String(), "settings.json")
 }
 
-func TestRuntime_CheckWorktreeHook(t *testing.T) {
+func TestRuntime_CheckWorktrees(t *testing.T) {
 	const hook = `{"hooks":{"WorktreeCreate":[{"hooks":[{"type":"command","command":"make-worktree"}]}]}}`
 
 	tests := []struct {
@@ -230,10 +205,10 @@ func TestRuntime_CheckWorktreeHook(t *testing.T) {
 				writeFile(t, data, dir, filepath.FromSlash(name))
 			}
 
-			r := New(NewMockRunner(t), filepath.Join(dir, "repo"), filepath.Join(dir, "repo", ".git"), filepath.Join(dir, "conf"))
+			r := New(NewMockRunner(t), filepath.Join(dir, "repo"), filepath.Join(dir, "repo", ".git"), filepath.Join(dir, "conf"), "")
 			r.managedSettings = filepath.Join(dir, "managed.json")
 
-			err := r.CheckWorktreeHook()
+			err := r.CheckWorktrees(t.Context())
 
 			if len(tt.wantErr) == 0 {
 				require.NoError(t, err)
@@ -250,7 +225,7 @@ func TestRuntime_CheckWorktreeHook(t *testing.T) {
 		})
 	}
 }
-func TestRuntime_CheckWorktreeHook_WarnsAboutBrokenFile(t *testing.T) {
+func TestRuntime_CheckWorktrees_WarnsAboutBrokenFile(t *testing.T) {
 	var logs bytes.Buffer
 
 	prev := slog.Default()
@@ -261,7 +236,7 @@ func TestRuntime_CheckWorktreeHook_WarnsAboutBrokenFile(t *testing.T) {
 	r, _ := newTestRuntime(t)
 	writeFile(t, "{oops", r.configDir, "settings.json")
 
-	require.NoError(t, r.CheckWorktreeHook())
+	require.NoError(t, r.CheckWorktrees(t.Context()))
 	assert.Contains(t, logs.String(), "level=WARN")
 	assert.Contains(t, logs.String(), "settings.json")
 }

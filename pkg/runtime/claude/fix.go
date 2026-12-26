@@ -15,7 +15,7 @@ import (
 
 // PrepareFix writes the details of a fix to the notes of a finished worker and sets its result.md aside, so that the
 // worker counts as working again until it writes a new one. The notes are those that the result is read from; a worker
-// without notes gets the directory of the implement-issue skill in its job directory. It returns the absolute path of
+// without notes gets the directory that it was told to use in its job directory. It returns the absolute path of
 // the details. A worker whose job directory is gone gets nothing. It first waits, for up to 2 minutes, until the session
 // has ended its turn, as one that still works may not get the message; nothing is written before. A session that is
 // not listed is not waited for: it cannot be sent the message. It is safe to repeat: a result that is not there any

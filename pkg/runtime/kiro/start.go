@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -37,7 +36,7 @@ const (
 var ErrJobLeft = errors.New("a job directory is left from an earlier worker")
 
 // StartWorker makes a worktree for the issue of cmd from the default branch of origin and starts kiro-cli chat in it,
-// detached, on /implement-issue for the issue. It returns once the session id is in kiro-cli's stream: that is the id
+// detached, to follow the skill for the issue. It returns once the session id is in kiro-cli's stream: that is the id
 // of the worker.
 //
 // It returns a *core.WorktreeExistsError when the worktree is there before, or the job directory, and touches nothing
@@ -229,7 +228,7 @@ func (r *Runtime) launch(cmd *core.StartWorker, jobDir string, j *job) (int, err
 
 	defer func() { _ = stderr.Close() }()
 
-	args := []string{"chat", "--no-interactive", "--output-format", "stream-json", j.TrustFlag, workerPrompt(cmd, notes)}
+	args := []string{"chat", "--no-interactive", "--output-format", "stream-json", j.TrustFlag, workerPrompt(cmd, r.opts.Skill, notes)}
 
 	env := append(os.Environ(), jobEnv+"="+jobDir)
 
@@ -248,21 +247,13 @@ func (r *Runtime) launch(cmd *core.StartWorker, jobDir string, j *job) (int, err
 	return pid, nil
 }
 
-// workerPrompt returns the prompt of the worker: the skill, the issue and the review rounds when they are set, then
-// what a worker is told about working under muster. The question line and the place of the notes, notes, are what
-// ObserveWorkers looks for.
-func workerPrompt(cmd *core.StartWorker, notes string) string {
-	prompt := "/implement-issue https://github.com/" + cmd.Repo + "/issues/" + strconv.Itoa(cmd.Issue)
-	if cmd.Rounds != nil {
-		prompt += " " + strconv.Itoa(*cmd.Rounds)
-	}
-
-	return prompt + "\n\n" +
-		"You are a worker in a muster run, which watches this session. When you need input from the user, write the " +
-		"question as your final message, starting with the line QUESTION: (then what you need decided, the options, " +
-		"your recommendation first), and end your turn. " +
-		"Keep your implement-issue notes (NOTES) in " + notes + ", written as its absolute path: muster reads brief.md, " +
-		"plan.md, log.md and result.md there."
+// workerPrompt returns the prompt of the worker: the skill at the path skill for the issue of cmd, what every worker is
+// told about working under muster, with its notes in the directory notes, and what only Kiro needs.
+func workerPrompt(cmd *core.StartWorker, skill, notes string) string {
+	return workfiles.Prompt(cmd, skill) + "\n\n" + workfiles.Contract(notes) + "\n\n" +
+		"Kiro: this session runs without a terminal, for one turn. When you end your turn nothing wakes you, not even a " +
+		"background command that exits, so wait for commands within the turn. A tool that is not trusted is denied, and " +
+		"nobody can approve it: do without it, or ask with the QUESTION: line when you can't."
 }
 
 // awaitSessionID waits until the stream in jobDir has a session id, the process pid is gone or the time until has

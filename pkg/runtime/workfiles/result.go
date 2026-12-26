@@ -1,6 +1,6 @@
-// Package workfiles reads and keeps the files a worker leaves behind, whatever program runs it: the notes of the
-// implement-issue skill, with the result a worker writes as its last step and the log that says where it is. The
-// runtimes share it, so that a result is read, and notes are kept, the same way for every agent.
+// Package workfiles reads and keeps the files a worker leaves behind, whatever program runs it: its notes, with
+// the result a worker writes as its last step and the log that says where it is. Contract tells the worker to. The
+// runtimes share it, so that a worker is told the same, a result is read, and notes are kept, the same way for every agent.
 package workfiles
 
 import (
@@ -16,13 +16,14 @@ import (
 // ResultFile is the file in a worker's notes that says how it ended. A worker writes it as its very last step.
 const ResultFile = "result.md"
 
-// SkillNotes is the directory of the implement-issue skill's notes, with one directory per issue in it.
+// SkillNotes is the directory of the workers' notes, with one directory per issue in it. It has the name of the skill that
+// workers followed before muster brought its own, so that notes from then are still found.
 const SkillNotes = "implement-issue"
 
 // maxQuotedLine is the most characters of an unreadable result that are quoted.
 const maxQuotedLine = 200
 
-// The first line of a result, as the implement-issue skill describes it. A model writes it, so what is not needed to
+// The first line of a result, as Contract describes it. A model writes it, so what is not needed to
 // understand it may differ.
 var (
 	prOpenPattern = regexp.MustCompile(`^[*_#\s]*status:\s*pr-open\b.*?(https?://[^\s<>()\[\],*]+)(.*)$`)

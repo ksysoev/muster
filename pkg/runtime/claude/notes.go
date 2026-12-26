@@ -16,7 +16,7 @@ import (
 // resultFile is the file in a worker's notes that says how it ended. A worker writes it as its very last step.
 const resultFile = workfiles.ResultFile
 
-// skillNotes is the directory of the implement-issue skill's notes, with one directory per issue in it.
+// skillNotes is the directory of the workers' notes, with one directory per issue in it.
 const skillNotes = workfiles.SkillNotes
 
 // notesDir returns the directory of the notes of w, or "" when there are none yet: the first of the two places in the
@@ -73,7 +73,7 @@ func (r *Runtime) jobNotes(issue int, id string) ([]string, error) {
 	return dirs, nil
 }
 
-// JobNotes returns where the implement-issue skill of session id keeps its notes about issue while the session's job
+// JobNotes returns where the worker of session id keeps its notes about issue while the session's job
 // directory exists. It reads nothing from disk: the directory may not exist.
 func (r *Runtime) JobNotes(id string, issue int) string {
 	return filepath.Join(r.jobTmp(id), skillNotes, strconv.Itoa(issue))

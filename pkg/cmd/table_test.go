@@ -127,7 +127,7 @@ func invalidNames() core.State {
 
 // The final report names no path made from an invalid worktree name of a Kiro worker, as a damaged log gives.
 func TestFinalReport_KiroInvalidWorktree(t *testing.T) {
-	agent, err := newAgent(agentKiro, "/work/repo", "/work/repo/.git", kiro.Options{})
+	agent, err := newAgent(agentKiro, "/work/repo", "/work/repo/.git", "", kiro.Options{})
 	require.NoError(t, err)
 
 	s := invalidNames()
@@ -475,7 +475,7 @@ func TestReporter_BatchOfActivityOnly(t *testing.T) {
 // claudeNotes returns where the Claude runtime whose configuration directory is configDir says the notes of a worker
 // are.
 func claudeNotes(configDir string) func(w *core.Worker) string {
-	rt := claude.New(claude.ExecRunner{}, "", "", configDir)
+	rt := claude.New(claude.ExecRunner{}, "", "", configDir, "")
 
 	return func(w *core.Worker) string { return rt.JobNotes(w.ID, w.Issue) }
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 )
 
 // Errors wrapped by the errors StartWorker returns.
@@ -35,9 +36,9 @@ const (
 // backgroundedPattern matches the line claude --bg prints: "backgrounded · <id> · <name>".
 var backgroundedPattern = regexp.MustCompile(`backgrounded · ([A-Za-z0-9_-]+)`)
 
-// StartWorker starts a background session that runs /implement-issue on the issue of cmd, in a new worktree, and
-// returns it. If claude fails or prints no session id, the session is looked for before giving up: for a while when it
-// may still show up, once when claude refused clearly.
+// StartWorker starts a background session that follows the skill for the issue of cmd, in a new worktree, and returns
+// it. If claude fails or prints no session id, the session is looked for before giving up: for a while when it may still
+// show up, once when claude refused clearly.
 //
 // It returns a *core.WorktreeExistsError when the worktree is there before the launch, and errors wrapping ErrNotFound
 // and ErrNotTrusted when claude is not installed or does not trust the checkout. It returns an error wrapping
@@ -109,29 +110,26 @@ func (r *Runtime) launch(ctx context.Context, cmd *core.StartWorker) (Output, er
 
 	return r.runner.Run(ctx, r.dir,
 		"--bg", "--worktree", cmd.Worktree, "--name", cmd.Name, "--permission-mode", cmd.PermissionMode,
-		"--append-system-prompt", workerNote(cmd.Issue), workerPrompt(cmd))
+		"--allowedTools="+r.readRule(), "--append-system-prompt", workerNote(cmd.Issue), workfiles.Prompt(cmd, r.skill))
 }
 
-// workerPrompt returns the prompt of the worker: the skill, the issue and the review rounds when they are set.
-func workerPrompt(cmd *core.StartWorker) string {
-	prompt := "/implement-issue https://github.com/" + cmd.Repo + "/issues/" + strconv.Itoa(cmd.Issue)
-	if cmd.Rounds != nil {
-		prompt += " " + strconv.Itoa(*cmd.Rounds)
-	}
-
-	return prompt
+// readRule returns the permission rule that lets a worker read the files of the skill without asking, in every permission
+// mode: they are outside its worktree. A path in a rule is absolute when it begins with two slashes.
+func (r *Runtime) readRule() string {
+	return "Read(/" + filepath.ToSlash(filepath.Dir(r.skill)) + "/**)"
 }
 
-// workerNote returns what a worker is told about working under muster. The question line and the place of the notes
-// are what ObserveWorkers looks for.
+// workerNote returns what a worker is told about working under muster: the contract for every agent, then what only
+// Claude Code needs. The job directory is not known before the session is started, so the worker looks it up.
 func workerNote(issue int) string {
-	return "You are a worker in a muster run. muster watches this session and tells the user when you need them. " +
-		"When you need input from the user, don't use the AskUserQuestion tool: write the question as your final message, " +
-		"starting with the line QUESTION: (then what you need decided, the options, your recommendation first), " +
-		"and end your turn. The answer arrives as a new message; take it as the user's answer and continue. " +
+	return workfiles.Contract("$CLAUDE_JOB_DIR/tmp/"+skillNotes+"/"+strconv.Itoa(issue)) + "\n\n" +
+		"Claude Code: don't use the AskUserQuestion tool, ask with the QUESTION: line. " +
 		"Permission prompts are handled by the user as usual. " +
-		"Keep your /implement-issue notes (NOTES) in $CLAUDE_JOB_DIR/tmp/" + skillNotes + "/" + strconv.Itoa(issue) +
-		", written as its absolute path: muster reads brief.md, plan.md, log.md and result.md there."
+		"Read $CLAUDE_JOB_DIR with a plain echo and write the path out in every command and tool call: a session in a worktree " +
+		"may not write its notes elsewhere, and it refuses compound commands with $(git rev-parse ...) or a cd to the notes in " +
+		"them. Make the directory with a plain mkdir -p and write the notes with the Write and Edit tools. " +
+		"The Bash tool stops a foreground command after at most 10 minutes: run a longer one with run_in_background, " +
+		"which wakes you when it exits."
 }
 
 // FindWorker looks for the session of a start that was cut short. The claude of a muster that was killed may still be

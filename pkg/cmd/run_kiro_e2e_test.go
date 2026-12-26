@@ -23,7 +23,7 @@ import (
 // the result of a pull request 4<n> for issue 7+n in the notes of its job directory. Its files are in the directory of
 // the script: kiro-calls gets the first argument of every call, and while logged-out is there whoami fails. While hold
 // is there a chat keeps working, for at most 30 seconds, until release-<n> is there too. kiro-trust gets the trust flag
-// of every chat.
+// of every chat, and kiro-prompt-<n> the prompt.
 const fakeKiroScript = `#!/bin/sh
 here="$(dirname "$0")"
 echo "$1" >> "$here/kiro-calls"
@@ -35,6 +35,7 @@ whoami)
 chat)
   for a in "$@"; do case "$a" in --trust*) echo "$a" >> "$here/kiro-trust" ;; esac; done
   n="${MUSTER_JOB_DIR##*-}"
+  for a in "$@"; do :; done; printf '%s' "$a" > "$here/kiro-prompt-$n"
   sid="sess_aaaa000$n-0000-4000-8000-00000000000$n"
   printf '{"type":"runStarted","data":{}}\n{"type":"sandboxStatus","data":{"sessionId":"%s","status":"disabled"}}\n' "$sid"
   i=0
@@ -45,7 +46,7 @@ chat)
 esac
 `
 
-// kiroWorld makes w a world for Kiro workers: a fake kiro-cli in PATH, the skill in a home of its own, and a checkout
+// kiroWorld makes w a world for Kiro workers: a fake kiro-cli in PATH, a home of its own, and a checkout
 // whose origin has a default branch. git fetch does nothing, since origin is on GitHub. It returns the home directory.
 func kiroWorld(t *testing.T, w *world) string {
 	t.Helper()
@@ -72,7 +73,6 @@ func kiroWorld(t *testing.T, w *world) string {
 
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	w.write(t, "x", home, ".kiro", "skills", "implement-issue", "SKILL.md")
 
 	w.write(t, "hello\n", w.repo, "README.md")
 	git(t, w.repo, "add", "README.md")
@@ -162,12 +162,12 @@ func TestRun_KiroStartupChecks(t *testing.T) {
 			wantErr: "kiro-cli is not logged in: run kiro-cli login (Not logged in)",
 		},
 		{
-			name: "skill missing",
-			setup: func(t *testing.T, _ *world, home string) {
+			name: "no default branch",
+			setup: func(t *testing.T, w *world, _ string) {
 				t.Helper()
-				require.NoError(t, os.RemoveAll(filepath.Join(home, ".kiro")))
+				git(t, w.repo, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
 			},
-			wantErr: "skill implement-issue not found for Kiro: install it as implement-issue/SKILL.md in one of ",
+			wantErr: "origin has no default branch here: run git remote set-head origin --auto",
 		},
 	}
 

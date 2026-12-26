@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 )
 
 // startedMilli is the startedAt of the working fixture.
@@ -24,7 +26,7 @@ func newTestRuntime(t *testing.T) (*Runtime, *MockRunner) {
 	t.Helper()
 
 	runner := NewMockRunner(t)
-	r := New(runner, t.TempDir(), t.TempDir(), t.TempDir())
+	r := New(runner, t.TempDir(), t.TempDir(), t.TempDir(), "/state/implement-1/SKILL.md")
 	r.managedSettings = ""
 	r.sessionPoll = time.Millisecond
 
@@ -60,7 +62,7 @@ func readFixture(t *testing.T, elem ...string) string {
 }
 
 func TestRuntime_JobNotes(t *testing.T) {
-	r := New(ExecRunner{}, "/work/repo", "/work/repo/.git", "/home/u/.claude")
+	r := New(ExecRunner{}, "/work/repo", "/work/repo/.git", "/home/u/.claude", "")
 
 	assert.Equal(t, filepath.FromSlash("/home/u/.claude/jobs/aaaa0007/tmp/implement-issue/7"), r.JobNotes("aaaa0007", 7))
 }
@@ -127,14 +129,6 @@ func startCmd(rounds *int) core.StartWorker {
 }
 
 func TestRuntime_StartWorker_Arguments(t *testing.T) {
-	const note = "You are a worker in a muster run. muster watches this session and tells the user when you need them. " +
-		"When you need input from the user, don't use the AskUserQuestion tool: write the question as your final message, " +
-		"starting with the line QUESTION: (then what you need decided, the options, your recommendation first), " +
-		"and end your turn. The answer arrives as a new message; take it as the user's answer and continue. " +
-		"Permission prompts are handled by the user as usual. " +
-		"Keep your /implement-issue notes (NOTES) in $CLAUDE_JOB_DIR/tmp/implement-issue/7" +
-		", written as its absolute path: muster reads brief.md, plan.md, log.md and result.md there."
-
 	rounds := 3
 
 	tests := []struct {
@@ -142,24 +136,40 @@ func TestRuntime_StartWorker_Arguments(t *testing.T) {
 		name   string
 		prompt string
 	}{
-		{name: "rounds chosen by the worker", prompt: "/implement-issue https://github.com/o/r/issues/7"},
-		{name: "rounds given", rounds: &rounds, prompt: "/implement-issue https://github.com/o/r/issues/7 3"},
+		{name: "rounds chosen by the worker", prompt: "https://github.com/o/r/issues/7. Follow "},
+		{name: "rounds given", rounds: &rounds, prompt: "https://github.com/o/r/issues/7. Review rounds: 3. Follow "},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r, runner := newTestRuntime(t)
 
-			// The exact list: no --bare, which would ignore the subscription login, and no other flag.
-			runner.EXPECT().Run(mock.Anything, r.dir, []string{
-				"--bg", "--worktree", "issue-7", "--name", "r-7", "--permission-mode", "acceptEdits",
-				"--append-system-prompt", note, tt.prompt,
-			}).Return(Output{Stdout: []byte("worktree made\nbackgrounded · aaaa0007 · r-7\n")}, nil).Once()
+			var args []string
+
+			runner.EXPECT().Run(mock.Anything, r.dir, mock.Anything).RunAndReturn(
+				func(_ context.Context, _ string, got ...string) (Output, error) {
+					args = got
+
+					return Output{Stdout: []byte("worktree made\nbackgrounded · aaaa0007 · r-7\n")}, nil
+				}).Once()
 
 			ref, err := r.StartWorker(t.Context(), startCmd(tt.rounds))
 
 			require.NoError(t, err)
 			assert.Equal(t, core.WorkerRef{ID: "aaaa0007"}, ref)
+
+			// The exact list: no --bare, which would ignore the subscription login, and no other flag. The rule lets the
+			// worker read the skill, which is outside its worktree, without a permission prompt.
+			require.Len(t, args, 11)
+			assert.Equal(t, []string{
+				"--bg", "--worktree", "issue-7", "--name", "r-7", "--permission-mode", "acceptEdits",
+				"--allowedTools=Read(//state/implement-1/**)", "--append-system-prompt",
+			}, args[:9])
+
+			note, prompt := args[9], args[10]
+			assert.True(t, strings.HasPrefix(note, workfiles.Contract("$CLAUDE_JOB_DIR/tmp/implement-issue/7")+"\n\nClaude Code: "), note)
+			assert.True(t, strings.HasPrefix(prompt, "Read the file `/state/implement-1/SKILL.md` and follow it "), prompt)
+			assert.Contains(t, prompt, tt.prompt)
 		})
 	}
 }

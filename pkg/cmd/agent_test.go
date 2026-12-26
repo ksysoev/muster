@@ -48,7 +48,7 @@ func TestNewAgent(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			agent, err := newAgent(tt.agent, dir, gitDir, kiro.Options{})
+			agent, err := newAgent(tt.agent, dir, gitDir, "", kiro.Options{})
 
 			if tt.wantErr != "" {
 				require.EqualError(t, err, tt.wantErr)
