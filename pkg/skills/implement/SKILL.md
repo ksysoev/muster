@@ -138,7 +138,9 @@ Rules for delegating:
 ## Phase 2: Understand the requirements
 
 1. Read the whole issue, comments included, in the main context:
-   `gh issue view <issue> --comments`. It is the source of truth and usually short.
+   `gh issue view <issue> --json title,body,labels,milestone,comments`. (Outside a
+   terminal, `--comments` alone prints the comments without the body.) It is the source
+   of truth and usually short.
    Open linked issues or PRs only when the issue depends on them.
 2. Explore, with a read-only subagent if you can (brief: *Explorer*): the code
    the change touches, the closest existing feature to copy, its tests and docs,
@@ -281,9 +283,10 @@ service), say so plainly and describe what a human should check.
    Don't search for duplicates: the follow-ups wait in `needs-triage`, and whoever
    triages them does that.
 3. Open the PR with `gh pr create`, written from `brief.md`, `plan.md` and `log.md`.
-   Fill the repo's PR template if there is one. Otherwise include:
+   The body always has `Closes #<issue>` on a line of its own, also when the repo's PR
+   template has no place for it: the issue has to close with the merge, or the issues it
+   blocks never start. Fill the template if there is one. Otherwise include, besides it:
    - **Summary**: what changed and why, in a few sentences.
-   - `Closes #<issue>` (or the repo's linking convention).
    - **Implementation notes**: the approach and the assumptions you made.
    - **Testing**: the automated checks and manual steps, with what you saw.
    - **Review**: a short summary of the review rounds (how many ran out of the budget, and why that budget).

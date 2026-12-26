@@ -35,14 +35,10 @@ var agentSpecific = []struct {
 	{what: "the skills muster replaced", pattern: regexp.MustCompile(`(?i)dotfiles|work-backlog|implement-issue|code-review`)},
 }
 
-// ownVariables are the shell variables that an example sets itself: S in manual-testing.md.
-var ownVariables = regexp.MustCompile(`"\$S"`)
-
 // dependsOnAgent returns what in text depends on one agent. The file name CLAUDE.md is fine: repositories keep
 // instructions for any agent there.
 func dependsOnAgent(text string) []string {
 	text = strings.ReplaceAll(text, "CLAUDE.md", "")
-	text = ownVariables.ReplaceAllString(text, "")
 
 	var found []string
 

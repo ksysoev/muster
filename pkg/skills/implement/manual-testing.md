@@ -16,20 +16,23 @@ tmux lets you start an interactive program, type into it and read the screen,
 without a real terminal.
 
 ```bash
-S=verify-$$                                     # unique session name
-tmux new-session -d -s "$S" -x 200 -y 50        # detached, fixed size for stable output
-tmux send-keys -t "$S" 'timeout -k 10s 10m <command to start the app>; echo "app exit=$?"' Enter  # upper bound
-sleep 1                                         # give it time to draw; poll instead if slow
-tmux capture-pane -t "$S" -p                    # print the visible screen
-tmux send-keys -t "$S" 'some input' Enter       # type text
-tmux send-keys -t "$S" Escape                   # special keys: Escape, Enter, Tab, C-c, Up, Down...
-tmux capture-pane -t "$S" -p -S -200            # include 200 lines of scrollback
-tmux kill-session -t "$S"                       # always clean up
+tmux -L verify-<issue> new-session -d -s app -x 200 -y 50      # detached, fixed size for stable output
+tmux -L verify-<issue> send-keys -t app 'timeout -k 10s 10m <command to start the app>; echo "app exit=$?"' Enter  # upper bound
+sleep 1                                                        # give it time to draw; poll instead if slow
+tmux -L verify-<issue> capture-pane -t app -p                  # print the visible screen
+tmux -L verify-<issue> send-keys -t app 'some input' Enter     # type text
+tmux -L verify-<issue> send-keys -t app Escape                 # special keys: Escape, Enter, Tab, C-c, Up, Down...
+tmux -L verify-<issue> capture-pane -t app -p -S -200          # include 200 lines of scrollback
+tmux -L verify-<issue> kill-server                             # always clean up
 ```
+
+`-L verify-<issue>` is a tmux server of your own, apart from the user's sessions. Write
+the issue number out in every command, and don't keep the name in a shell variable: it may
+be empty in the next command, and tmux would then act on another session.
 
 Tips:
 - Poll for the expected text instead of long sleeps:
-  `for i in $(seq 20); do tmux capture-pane -t "$S" -p | grep -q 'READY' && break; sleep 0.5; done`.
+  `for i in $(seq 20); do tmux -L verify-<issue> capture-pane -t app -p | grep -q 'READY' && break; sleep 0.5; done`.
 - Use a throwaway config/home so the user's real setup doesn't skew the result or
   get changed. For Neovim, for example: `nvim --clean -u <minimal-init>`, or point
   `XDG_CONFIG_HOME`/`XDG_DATA_HOME`/`XDG_STATE_HOME` at a temp directory and load
@@ -40,11 +43,11 @@ Tips:
   when you need to see what is drawn on screen or how it reacts to keys.
 - Check error output as well as the happy path: messages, logs, `:messages` in Vim.
 - Before sending input, check the app is still running:
-  `tmux capture-pane -t "$S" -p | grep -q 'app exit=[0-9]'` must find nothing (the
+  `tmux -L verify-<issue> capture-pane -t app -p | grep -q 'app exit=[0-9]'` must find nothing (the
   echoed command line itself contains `app exit=`, so match the digit). Once the
   app exits or hits its limit, keys go to the shell instead. `app exit=124` (or
   137) means it timed out.
-- Always `kill-session`, even when a step fails.
+- Always `kill-server` with your `-L`, even when a step fails.
 
 ## Command-line tools
 
