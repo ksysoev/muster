@@ -1,0 +1,120 @@
+{
+  "steps": [
+    {
+      "commands": [
+        {
+          "id": "run_triage",
+          "type": "run_triage",
+          "payload": {
+            "closed_since": "2026-09-18T10:01:00Z",
+            "repo": "o/r",
+            "tasks": [
+              {
+                "issue": 1
+              },
+              {
+                "issue": 2
+              }
+            ]
+          }
+        }
+      ],
+      "seq": 4
+    },
+    {
+      "commands": [
+        {
+          "id": "run_triage",
+          "type": "run_triage",
+          "payload": {
+            "closed_since": "2026-09-18T10:03:00Z",
+            "repo": "o/r",
+            "tasks": [
+              {
+                "issue": 1
+              },
+              {
+                "issue": 2
+              }
+            ]
+          }
+        }
+      ],
+      "seq": 9
+    },
+    {
+      "commands": [
+        {
+          "id": "finish_run",
+          "type": "finish_run",
+          "payload": {
+            "reason": "nothing ready"
+          }
+        }
+      ],
+      "seq": 14
+    }
+  ],
+  "state": {
+    "seen": {
+      "1": "needs-triage",
+      "2": "needs-triage"
+    },
+    "triage": {
+      "issues": {
+        "1": {
+          "reason": "context deadline exceeded",
+          "tries": 2
+        },
+        "2": {
+          "reason": "context deadline exceeded",
+          "tries": 2
+        }
+      }
+    },
+    "backlog": {
+      "observed_at": "2026-12-17T10:23:00Z",
+      "tasks": {
+        "1": {
+          "title": "Issue 1",
+          "labels": [
+            "needs-triage"
+          ],
+          "number": 1
+        },
+        "2": {
+          "title": "Issue 2",
+          "labels": [
+            "needs-triage"
+          ],
+          "number": 2
+        }
+      },
+      "repo": "o/r",
+      "viewer": "me",
+      "open_issues": [
+        1,
+        2
+      ],
+      "scope": [
+        1,
+        2
+      ],
+      "observed": true
+    },
+    "run": {
+      "started_at": "2026-12-17T10:00:00Z",
+      "config": {
+        "repo": "o/r",
+        "permission_mode": "auto",
+        "parallel": 1,
+        "update_every": 10,
+        "idle_exit": 0,
+        "no_merge": true,
+        "triage": true
+      },
+      "started": true,
+      "finished": false
+    }
+  }
+}

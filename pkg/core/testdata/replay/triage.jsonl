@@ -1,0 +1,26 @@
+{"v":1,"seq":1,"time":"2026-12-17T10:00:00Z","type":"run_started","payload":{"config":{"repo":"o/r","parallel":1,"update_every":10,"idle_exit":0,"permission_mode":"auto","no_merge":true,"triage":true}}}
+{"v":1,"seq":2,"time":"2026-12-17T10:01:00Z","type":"task_observed","payload":{"number":1,"title":"Issue 1"}}
+{"v":1,"seq":3,"time":"2026-12-17T10:01:00Z","type":"backlog_observed","payload":{"repo":"o/r","viewer":"me","open_issues":[1],"tasks":[1]}}
+{"v":1,"seq":4,"time":"2026-12-17T10:01:00Z","type":"worker_starting","payload":{"issue":1,"name":"r-1","worktree":"issue-1"}}
+{"v":1,"seq":5,"time":"2026-12-17T10:02:00Z","type":"worker_started","payload":{"issue":1,"id":"aaaa0001"}}
+{"v":1,"seq":6,"time":"2026-12-17T10:05:00Z","type":"task_observed","payload":{"number":1,"title":"Issue 1"}}
+{"v":1,"seq":7,"time":"2026-12-17T10:05:00Z","type":"task_observed","payload":{"number":2,"title":"Issue 2","labels":["needs-triage"]}}
+{"v":1,"seq":8,"time":"2026-12-17T10:05:00Z","type":"task_observed","payload":{"number":3,"title":"Issue 3","labels":["needs-triage","follow-up"],"body":"Found it.\n\n<!-- follow-up-of: #1 -->"}}
+{"v":1,"seq":9,"time":"2026-12-17T10:05:00Z","type":"backlog_observed","payload":{"repo":"o/r","viewer":"me","open_issues":[1,2,3],"tasks":[1,2,3]}}
+{"v":1,"seq":10,"time":"2026-12-17T10:05:00Z","type":"triage_started","payload":{"issues":[2,3]}}
+{"v":1,"seq":11,"time":"2026-12-17T10:08:00Z","type":"triage_finished","payload":{"verdicts":[{"issue":2,"verdict":"review","question":"Do we want it?","reason":"A product decision."},{"issue":3,"verdict":"accept","reason":"A real bug."}]}}
+{"v":1,"seq":12,"time":"2026-12-17T10:08:00Z","type":"task_observed","payload":{"number":1,"title":"Issue 1"}}
+{"v":1,"seq":13,"time":"2026-12-17T10:08:00Z","type":"task_observed","payload":{"number":2,"title":"Issue 2","labels":["needs-triage"]}}
+{"v":1,"seq":14,"time":"2026-12-17T10:08:00Z","type":"task_observed","payload":{"number":3,"title":"Issue 3","labels":["needs-triage","follow-up"],"body":"Found it.\n\n<!-- follow-up-of: #1 -->"}}
+{"v":1,"seq":15,"time":"2026-12-17T10:08:00Z","type":"backlog_observed","payload":{"repo":"o/r","viewer":"me","open_issues":[1,2,3],"tasks":[1,2,3]}}
+{"v":1,"seq":16,"time":"2026-12-17T10:08:00Z","type":"verdict_applied","payload":{"issue":3,"verdict":"accept","outcome":"applied"}}
+{"v":1,"seq":17,"time":"2026-12-17T10:08:00Z","type":"verdict_applied","payload":{"issue":2,"verdict":"review","outcome":"applied"}}
+{"v":1,"seq":18,"time":"2026-12-17T10:09:00Z","type":"task_observed","payload":{"number":1,"title":"Issue 1"}}
+{"v":1,"seq":19,"time":"2026-12-17T10:09:00Z","type":"task_observed","payload":{"number":2,"title":"Issue 2","labels":["needs-review"]}}
+{"v":1,"seq":20,"time":"2026-12-17T10:09:00Z","type":"task_observed","payload":{"number":3,"title":"Issue 3","labels":["follow-up"],"body":"Found it.\n\n<!-- follow-up-of: #1 -->"}}
+{"v":1,"seq":21,"time":"2026-12-17T10:09:00Z","type":"backlog_observed","payload":{"repo":"o/r","viewer":"me","open_issues":[1,2,3],"tasks":[1,2,3]}}
+{"v":1,"seq":22,"time":"2026-12-17T10:09:00Z","type":"attention_opened","payload":{"kind":"needs_review","issue":2,"text":"Issue 2","why":"Do we want it?"}}
+{"v":1,"seq":23,"time":"2026-12-17T10:20:00Z","type":"worker_finished","payload":{"issue":1,"id":"aaaa0001","status":"stopped","reason":"enough"}}
+{"v":1,"seq":24,"time":"2026-12-17T10:20:00Z","type":"task_observed","payload":{"number":2,"title":"Issue 2","labels":["needs-review"]}}
+{"v":1,"seq":25,"time":"2026-12-17T10:20:00Z","type":"task_observed","payload":{"number":3,"title":"Issue 3","labels":["follow-up"],"body":"<!-- follow-up-of: #1 -->"}}
+{"v":1,"seq":26,"time":"2026-12-17T10:20:00Z","type":"backlog_observed","payload":{"repo":"o/r","viewer":"me","open_issues":[2,3],"tasks":[2,3]}}

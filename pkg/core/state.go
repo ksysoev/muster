@@ -21,6 +21,8 @@ type State struct {
 	Degraded map[string]Degradation `json:"degraded,omitempty"`
 	// Attention holds what needs the user now, in the order it came up.
 	Attention []Attention `json:"attention,omitempty"`
+	// Triage is the triage of the issues that wait for one.
+	Triage Triage `json:"triage,omitzero"`
 	// Backlog is the backlog as last observed.
 	Backlog Backlog `json:"backlog"`
 	// Run is the lifecycle of the run.

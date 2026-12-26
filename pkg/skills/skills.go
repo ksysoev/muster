@@ -1,4 +1,4 @@
-// Package skills holds the skills that muster brings for its workers and writes them to disk, where an agent can read
+// Package skills holds the skills that muster brings for its workers and for triage, and writes them to disk, where an agent can read
 // them. A skill is plain Markdown that any agent can follow: what one agent only needs is said by its runtime.
 package skills
 
@@ -15,8 +15,12 @@ import (
 	"strings"
 )
 
-// implementSkill is the name of the implementation skill.
-const implementSkill = "implement-issue"
+const (
+	// implementSkill is the name of the implementation skill.
+	implementSkill = "implement-issue"
+	// triageSkill is the name of the triage skill.
+	triageSkill = "triage-issues"
+)
 
 // skillFile is the file of a skill that an agent is told to read. It names the others, which are next to it.
 const skillFile = "SKILL.md"
@@ -75,7 +79,7 @@ func description(text string) string {
 }
 
 // Export writes the skill called name to a new directory of that name in dir, and returns the path of its SKILL.md
-// there. The files are those that InstallImplement writes for a worker. dir is made when it is missing.
+// there. The files are those that muster writes for its own sessions. dir is made when it is missing.
 //
 // It returns an error, and writes nothing, when muster brings no skill of that name or when dir already has something
 // of that name, whatever it is.
@@ -134,13 +138,22 @@ func checkName(name string) error {
 }
 
 // InstallImplement writes the implementation skill below stateHome, the base directory of muster's state, and returns
-// the absolute path of its SKILL.md, without symbolic links. The other files of the skill are next to it.
+// the absolute path of its SKILL.md, see installSkill.
+func InstallImplement(stateHome string) (string, error) {
+	return installSkill(stateHome, implementSkill)
+}
+
+// InstallTriage writes the triage skill below stateHome like InstallImplement.
+func InstallTriage(stateHome string) (string, error) { return installSkill(stateHome, triageSkill) }
+
+// installSkill writes the skill called name below stateHome and returns the absolute path of its SKILL.md, without
+// symbolic links. The other files of the skill are next to it.
 //
 // The directory is named after the content of the skill, so another version of muster writes another directory and
 // never changes the files that a running worker reads. Files that are there already are left as they are, unless their
 // content is another one: then they are replaced in one step. An error names the directory.
-func InstallImplement(stateHome string) (string, error) {
-	skill, err := fs.Sub(files, implementSkill)
+func installSkill(stateHome, name string) (string, error) {
+	skill, err := fs.Sub(files, name)
 	if err != nil {
 		return "", fmt.Errorf("failed to read the built-in skill: %w", err)
 	}
@@ -150,7 +163,7 @@ func InstallImplement(stateHome string) (string, error) {
 		return "", err
 	}
 
-	dir := filepath.Join(stateHome, "muster", "skills", implementSkill+"-"+hash)
+	dir := filepath.Join(stateHome, "muster", "skills", name+"-"+hash)
 
 	path, err := install(skill, dir)
 	if err != nil {

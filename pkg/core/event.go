@@ -100,6 +100,17 @@ const (
 	EventFixFailed EventType = "fix_failed"
 	// EventGaveUp records that muster gave up on a pull request and left it to the user. Its payload is GaveUp.
 	EventGaveUp EventType = "gave_up"
+	// EventTriageStarted records that a session is about to judge issues that wait for triage. Its payload is
+	// TriageStarted.
+	EventTriageStarted EventType = "triage_started"
+	// EventTriageFinished records the verdicts of the session, or why it failed, before anything is applied. Its payload
+	// is TriageFinished.
+	EventTriageFinished EventType = "triage_finished"
+	// EventVerdictApplied records that a verdict was applied to its issue, or that the issue was left alone. Its payload
+	// is VerdictSettled.
+	EventVerdictApplied EventType = "verdict_applied"
+	// EventVerdictFailed records that a verdict could not be applied, or only in part. Its payload is VerdictFailed.
+	EventVerdictFailed EventType = "verdict_failed"
 )
 
 // Event is one entry of a run's event log.
@@ -156,6 +167,8 @@ type RunConfig struct {
 	IdleExit int `json:"idle_exit"`
 	// NoMerge is true when passing pull requests are not merged.
 	NoMerge bool `json:"no_merge"`
+	// Triage is true when muster triages the issues that wait for it. Logs written before it could have none.
+	Triage bool `json:"triage,omitempty"`
 }
 
 // RunStarted is the payload of EventRunStarted.

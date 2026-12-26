@@ -1,0 +1,226 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ksysoev/muster/pkg/core"
+)
+
+// verdictJob is the ID of the job that applies a verdict. There is one at a time.
+const verdictJob = "apply_verdict"
+
+// maxFactsFailures is the number of failed reads in a row after which the triage goes on as if a session had failed, so that
+// what never works does not keep the run going for ever. A read that GitHub's rate limit refused is not such a failure.
+const maxFactsFailures = 5
+
+// runTriage has a session judge issues and records its verdicts. Reading what it needs and the session run beside the
+// loop, so that the workers and pull requests are watched meanwhile. The session counts as started once what it needs was
+// read: a read that fails is a failure of core.CallTriage, and core asks again after the next read of the backlog. When
+// ctx is canceled nothing is recorded, and the next run starts a new session.
+func (e *Engine) runTriage(ctx context.Context, cmd *core.Command) error {
+	var p core.RunTriage
+	if err := decode(cmd, &p); err != nil {
+		return err
+	}
+
+	started := e.cfg.Clock.Now()
+	if ctx.Err() != nil || !e.due(core.CallTriage, started) {
+		return ctx.Err()
+	}
+
+	return e.spawn(ctx, string(core.CommandRunTriage), func(jobCtx context.Context) func(context.Context) error {
+		facts, err := e.cfg.TriageTracker.ReadTriageFacts(jobCtx, p)
+
+		return func(ctx context.Context) error {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+
+			if err != nil {
+				return e.factsFailed(ctx, &p, started, err)
+			}
+
+			e.factsFailures = 0
+
+			if err := e.recovered(ctx, core.CallTriage); err != nil {
+				return err
+			}
+
+			if err := e.record(ctx, core.EventTriageStarted, core.NewTriageStarted(&p)); err != nil {
+				return err
+			}
+
+			return e.judge(ctx, &p, &facts)
+		}
+	})
+}
+
+// triageAgain reports whether the triage failed on GitHub and is to be tried again at the time now, for which core needs a
+// fresh backlog.
+func (e *Engine) triageAgain(now time.Time) bool {
+	_, failing := e.state.Degraded[core.CallTriage]
+
+	return failing && !e.inflight[string(core.CommandRunTriage)] && e.due(core.CallTriage, now)
+}
+
+// factsFailed records that the read, begun at the time started, of what the triage p needs failed with err.
+func (e *Engine) factsFailed(ctx context.Context, p *core.RunTriage, started time.Time, err error) error {
+	if degradedErr := e.degraded(ctx, core.ProviderGitHub, core.CallTriage, started, err); degradedErr != nil {
+		return degradedErr
+	}
+
+	if _, limited := errors.AsType[*core.RateLimitError](err); !limited {
+		e.factsFailures++
+	}
+
+	if e.factsFailures < maxFactsFailures {
+		return nil
+	}
+
+	// The next session gets as many reads.
+	e.factsFailures = 0
+
+	if err := e.record(ctx, core.EventTriageStarted, core.NewTriageStarted(p)); err != nil {
+		return err
+	}
+
+	return e.record(ctx, core.EventTriageFinished, core.TriageFinished{Reason: core.LastLine(err)})
+}
+
+// judge has a session judge the issues of p by facts beside the loop and records its verdicts.
+func (e *Engine) judge(ctx context.Context, p *core.RunTriage, facts *core.TriageFacts) error {
+	return e.spawn(ctx, string(core.CommandRunTriage), func(jobCtx context.Context) func(context.Context) error {
+		verdicts, err := e.cfg.Advisor.Triage(jobCtx, *p, facts)
+
+		return func(ctx context.Context) error {
+			if err != nil && ctx.Err() != nil {
+				return ctx.Err()
+			}
+
+			finished := core.TriageFinished{Verdicts: verdicts}
+			if err != nil {
+				finished = core.TriageFinished{Reason: core.LastLine(err)}
+			}
+
+			return e.record(ctx, core.EventTriageFinished, finished)
+		}
+	})
+}
+
+// applyVerdict has a verdict applied to its issue, after those that wait already.
+func (e *Engine) applyVerdict(ctx context.Context, cmd *core.Command) error {
+	var p core.ApplyVerdict
+	if err := decode(cmd, &p); err != nil {
+		return err
+	}
+
+	e.verdicts = append(e.verdicts, p)
+
+	return e.nextVerdict(ctx)
+}
+
+// nextVerdict applies the first of the verdicts that wait beside the loop, unless one is being applied, records what
+// became of it and goes on with the next. While GitHub's rate limit is hit or the triage waits after a failure, all of
+// them are left for core to ask again after the next read of the backlog.
+//
+// A verdict is safe to apply again after it was cut short: the issue is read first, the comment is found by its marker,
+// and the label that makes the issue wait is removed last.
+func (e *Engine) nextVerdict(ctx context.Context) error {
+	if e.inflight[verdictJob] {
+		return nil
+	}
+
+	// One that was asked for twice, or whose issue is not the run's any more, is done with.
+	e.verdicts = slices.DeleteFunc(e.verdicts, func(p core.ApplyVerdict) bool { return !core.VerdictWaits(&e.state, p.Issue) })
+
+	started := e.cfg.Clock.Now()
+	if len(e.verdicts) == 0 || !e.due(core.CallTriage, started) {
+		e.verdicts = nil
+
+		return nil
+	}
+
+	p := e.verdicts[0]
+	e.verdicts = slices.DeleteFunc(e.verdicts, func(o core.ApplyVerdict) bool { return o.Issue == p.Issue })
+
+	return e.spawn(ctx, verdictJob, func(jobCtx context.Context) func(context.Context) error {
+		outcome, err := e.changeIssue(jobCtx, &p)
+
+		return func(ctx context.Context) error {
+			if err := e.verdictApplied(ctx, &p, started, outcome, err); err != nil {
+				return err
+			}
+
+			return e.nextVerdict(ctx)
+		}
+	})
+}
+
+// verdictApplied records what became of p, which was begun at the time started: outcome, or that it failed with err. When
+// GitHub's rate limit was hit, that is a failure of core.CallTriage and none of the verdict.
+func (e *Engine) verdictApplied(
+	ctx context.Context, p *core.ApplyVerdict, started time.Time, outcome core.VerdictOutcome, err error,
+) error {
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	if _, limited := errors.AsType[*core.RateLimitError](err); limited {
+		return e.degraded(ctx, core.ProviderGitHub, core.CallTriage, started, err)
+	}
+
+	// The backlog may have been read meanwhile and show that the issue is not the run's any more.
+	if !core.VerdictWaits(&e.state, p.Issue) {
+		return nil
+	}
+
+	if err != nil {
+		return e.record(ctx, core.EventVerdictFailed, core.VerdictFailed{Issue: p.Issue, Reason: core.LastLine(err)})
+	}
+
+	if err := e.recovered(ctx, core.CallTriage); err != nil {
+		return err
+	}
+
+	return e.record(ctx, core.EventVerdictApplied, core.VerdictSettled{Issue: p.Issue, Decision: p.Decision, Outcome: outcome})
+}
+
+// changeIssue makes the changes of p that were not made yet.
+func (e *Engine) changeIssue(ctx context.Context, p *core.ApplyVerdict) (core.VerdictOutcome, error) {
+	state, err := e.cfg.TriageTracker.ReadIssue(ctx, p.Repo, p.Issue, p.Marker)
+	if err != nil {
+		return "", err
+	}
+
+	waits := slices.ContainsFunc(state.Labels, func(l string) bool { return strings.EqualFold(l, p.RemoveLabel) })
+
+	switch {
+	case !waits && state.Commented:
+		// An earlier try got to its end and could not record it.
+		return core.VerdictApplied, nil
+	case !waits, !state.Open:
+		return core.VerdictLeftAlone, nil
+	}
+
+	if !state.Commented {
+		if err := e.cfg.TriageTracker.CommentIssue(ctx, p.Repo, p.Issue, p.Comment); err != nil {
+			return "", err
+		}
+	}
+
+	if p.AddLabel != nil {
+		if err := e.cfg.TriageTracker.AddLabel(ctx, p.Repo, p.Issue, *p.AddLabel); err != nil {
+			return "", err
+		}
+	}
+
+	if err := e.cfg.TriageTracker.RemoveLabel(ctx, p.Repo, p.Issue, p.RemoveLabel); err != nil {
+		return "", err
+	}
+
+	return core.VerdictApplied, nil
+}

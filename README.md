@@ -24,7 +24,7 @@ muster plan [owner/repo] [--milestone <title or number>] [--parallel <1-5>]
 `muster plan` reads the open issues of a repository (one milestone, or all open issues) through `gh` and prints the work queue: how many issues have each status, the ready issues in the order muster would start them and how many would run at once with `--parallel`, the blocked issues with their blockers, the issues waiting for you (`needs-triage`, `needs-review`, never started) and the issues left out and why (`has-pr`, `assigned`, `tracking`, `skipped`). It starts nothing and writes nothing. Without a repository it uses the origin remote of the current directory.
 
 ```sh
-muster run [owner/repo] [--milestone <title or number>] [--parallel <1-5>] [--rounds <n>] [--no-merge] [--idle-exit <min>] [--permission-mode <mode>] [--agent <claude|kiro>] [--kiro-trust-tools <list>] [--implement-skill <name or path>] [--yes]
+muster run [owner/repo] [--milestone <title or number>] [--parallel <1-5>] [--rounds <n>] [--no-merge] [--idle-exit <min>] [--permission-mode <mode>] [--agent <claude|kiro>] [--kiro-trust-tools <list>] [--implement-skill <name or path>] [--no-triage] [--yes]
 ```
 
 `muster run`, started in a local clone of the repository, works through the queue: it starts a Claude Code worker on each ready issue, in the order `muster plan` shows, with at most `--parallel` at once (1 by default). A worker is a background session named `<repo>-<n>` that follows [muster's own skill](#the-skill-of-the-workers) in the worktree `.claude/worktrees/issue-<n>` (a `WorktreeCreate` hook that moves worktrees is not supported, and `muster run` refuses to start with one, see below). muster watches the workers, tells you what [needs you](#what-needs-you) and prints each one's pull request, as `#n → <url>`, or the reason there is none.
@@ -52,7 +52,7 @@ After each read of the backlog muster prints what changed in it since the one be
 
 Otherwise issues that had a worker, or whose worker could not be started, are not mentioned. A resumed run prints what changed while muster was not running.
 
-With `--idle-exit <min>` the run does not end when nothing is left to do: it prints `queue empty, watching for new issues (<min> min left)` and goes on reading the backlog for that many minutes (up to 720). An issue that starts ends the wait, and the full time counts again once that work is done; so does a pull request that the run has to wait for. An issue that waits for you (`needs-triage`, `needs-review`) does not. When the time runs out, muster reads the backlog once more and the last line says `no new work for <min> min`. The same command continues the same wait after Ctrl-C or a crash; with another `--idle-exit` a new one begins.
+With `--idle-exit <min>` the run does not end when nothing is left to do: it prints `queue empty, watching for new issues (<min> min left)` and goes on reading the backlog for that many minutes (up to 720). An issue that starts ends the wait, and the full time counts again once that work is done; so does a pull request that the run has to wait for. An issue that waits for you (`needs-review`, or `needs-triage` when muster does not [triage](#triage) it) does not. When the time runs out, muster reads the backlog once more and the last line says `no new work for <min> min`. The same command continues the same wait after Ctrl-C or a crash; with another `--idle-exit` a new one begins.
 
 When the pull request is merged, or open with `--no-merge`, muster cleans up: it copies the worker's notes (`brief.md`, `plan.md`, `log.md`, `result.md`) to `implement-issue/<n>` in the repository's git directory and then removes the worker, session and worktree, with `claude rm`. Notes of an earlier attempt that are there already are renamed to `<n>.prev-<timestamp>`, never deleted.
 
@@ -76,6 +76,22 @@ muster skills export <name> <dir>
 `muster skills list` prints the name and a one-line description of each skill that muster brings. `muster skills export` copies one, with its helper files, to `<dir>/<name>/`, as the start of your own, and prints the path of its `SKILL.md`: `muster skills export implement-issue ./skills` writes the files that `muster run` of the same binary gives its workers to `./skills/implement-issue/`. Missing directories are made. When `<dir>/<name>` exists already, the command fails and changes nothing, and a name that muster does not know is refused with the valid ones. Neither command needs network access, a repository or an agent.
 
 An exported skill has the front matter (`name` and `description`) that Claude Code and Kiro CLI need to offer it as an installed skill: export it to `~/.claude/skills` or `~/.kiro/skills` to have it offered in your own sessions. The skill leaves some rules to the program that starts the session, and `muster run` tells them to its workers: where the notes go, what `log.md` and `result.md` look like and how to ask you something. Nobody tells them to a session that you start yourself, so write them into the copy first. The workers of `muster run` follow the built-in one all the same, unless you [choose the copy](#choosing-another-skill).
+
+### Triage
+
+Issues labelled `needs-triage` are not started. That is what workers put on the follow-ups they file, so `muster run` with Claude Code judges these issues itself, and what it accepts is started in the same run:
+
+- One session judges the issues that wait at that moment, up to 20, also those of other people, as long as they are in the scope of the run. It runs beside the workers and takes up none of the `--parallel` slots, and there is only one at a time.
+- **Accepted**: muster comments the reason on the issue and removes `needs-triage`. The issue is started like any other, once its blockers are closed and a slot is free.
+- **Needs review**: a person has to decide. muster comments the question and the reason, adds `needs-review` (and creates the label if the repository has none), removes `needs-triage` and shows you the question. Answer it on the issue and remove `needs-review` to have it started. An issue that looks like a duplicate is one of these, too, and the comment names the other issue; muster closes nothing.
+- muster looks at the issue again right before it changes it, and leaves it alone when it was closed, left the scope of the run, was assigned to someone else or lost `needs-triage` meanwhile. It writes nothing else to GitHub: no other labels, no milestones.
+- An issue with a verdict is judged again only when it gets the label `needs-triage` again, at most 3 times in a run. When the label does not go away, for example because a bot sets it, the issue is left to you.
+- When a session fails, takes longer than 20 minutes or gives no usable verdict for an issue, a second one judges it. After that the issue keeps its label and is shown to you. While GitHub's rate limit is hit or the issues cannot be read, muster waits and tries again. When GitHub refuses to change an issue, muster tries 3 times, about a minute apart, and then leaves it to you; the next `muster run` goes on where it stopped.
+- The run does not end while issues are being judged or wait for it. It prints one line per verdict; the status table, `muster status` and the final report show them as well.
+
+The session is a `claude -p` with your login, so it counts towards your plan's limits like a worker. It can read the files that are committed on the default branch of `origin`, as last fetched, and those that muster writes for it to the run's state directory (the issues with their comments, where follow-ups came from, the milestone, and the open and recently closed issues), and nothing else: it does not see your checkout with what is ignored or not committed there, and it has no shell, no network tools, no MCP servers and no tool that writes. It ignores your Claude Code settings and hooks, so a login or an API key that is configured only in a settings file is not available to it. Anyone who can open an issue writes something that the session reads, and what it answers is posted under your account. muster removes email addresses from it, as the session may know that of your account, and nobody is notified by an `@name` in it. An accepted issue is worked on without anyone else looking at it, whoever wrote it: **if `needs-triage` is what keeps issues of strangers from your workers, for example because an issue template sets it in a public repository, use `--no-triage`.** The session follows a skill that muster brings, [pkg/skills/triage-issues](pkg/skills/triage-issues/SKILL.md).
+
+To turn it off, use `--no-triage`, `MUSTER_NO_TRIAGE=true` or `no_triage: true` in the config file: no session is started, nothing is written to the issues, and you are told of every `needs-triage` issue. A run with `--agent kiro` does not triage yet and behaves the same way.
 
 ### The skill of the workers
 
@@ -163,7 +179,7 @@ muster answer <issue> [text] [--milestone <title or number>] [--repo owner/repo]
 - a worker waits for a permission, asks a question or waits in a dialog;
 - a worker still waits 10 minutes after your answer reached it;
 - a worker is idle with no result: at once when an open pull request closes its issue, otherwise after 20 minutes;
-- an issue has the label `needs-triage` or `needs-review`. It is not started until you remove the label. An issue that got the label after its worker was started is listed too;
+- an issue has the label `needs-review`, or `needs-triage` and muster does not [triage](#triage) it or got no verdict. It is not started until you remove the label. When triage left the issue to you, its question is shown. An issue that got the label after its worker was started is listed too;
 - `claude agents` has failed for 5 minutes, so muster cannot see the workers.
 
 To be told elsewhere, set `notify_command` in the config file (or `MUSTER_NOTIFY_COMMAND`):

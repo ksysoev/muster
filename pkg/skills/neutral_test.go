@@ -150,22 +150,35 @@ var link = regexp.MustCompile(`\]\(([^)#]+)[^)]*\)`)
 
 // A skill links only to files that are written next to it.
 func TestSkills_Links(t *testing.T) {
-	entries, err := files.ReadDir(implementSkill)
+	list, err := List()
 	require.NoError(t, err)
 
-	linked := map[string]bool{}
+	for _, skill := range list {
+		t.Run(skill.Name, func(t *testing.T) { checkLinks(t, skill.Name) })
+	}
+}
+
+// checkLinks checks that the files of the skill called name link to each other, and to nothing else.
+func checkLinks(t *testing.T, name string) {
+	t.Helper()
+
+	entries, err := files.ReadDir(name)
+	require.NoError(t, err)
+
+	// Nothing has to link to the file that an agent is told to read.
+	linked := map[string]bool{skillFile: true}
 
 	for _, entry := range entries {
-		data, err := files.ReadFile(implementSkill + "/" + entry.Name())
+		data, err := files.ReadFile(name + "/" + entry.Name())
 		require.NoError(t, err)
 
 		for _, m := range link.FindAllStringSubmatch(string(data), -1) {
-			_, err := files.ReadFile(implementSkill + "/" + m[1])
+			_, err := files.ReadFile(name + "/" + m[1])
 			require.NoError(t, err, "%s links to %s", entry.Name(), m[1])
 
 			linked[m[1]] = true
 		}
 	}
 
-	assert.Len(t, linked, len(entries), "every file of the skill is linked from another")
+	assert.Len(t, linked, len(entries), "every other file of the skill is linked from another")
 }

@@ -34,6 +34,8 @@ type Command struct {
 	Dir string
 	// Args are the arguments of the program.
 	Args []string
+	// Stdin is what the program reads from its standard input, nothing when empty.
+	Stdin []byte
 	// Timeout limits the run only when the context has no deadline; 0 adds no limit.
 	Timeout time.Duration
 	// Group says what the end of the context kills. It is required.
@@ -65,7 +67,7 @@ type Failure struct {
 // the terminal does not reach it. A nil Failure means that the program ended with status 0, also when a program it
 // started kept the output open for longer than five seconds. A deadline of ctx is never shortened or extended. A
 // Command without a valid Group gives a Failure with only Err set, and nothing is started.
-func Run(ctx context.Context, c Command) (Output, *Failure) {
+func Run(ctx context.Context, c Command) (Output, *Failure) { //nolint:gocritic // hugeParam: copied once per process
 	if c.Group != GroupOwn && c.Group != GroupKilled {
 		return Output{}, &Failure{Err: ErrNoGroup}
 	}
@@ -85,6 +87,10 @@ func Run(ctx context.Context, c Command) (Output, *Failure) {
 	cmd.Stderr = &stderr
 	cmd.WaitDelay = waitDelay
 	setGroup(cmd, c.Group)
+
+	if len(c.Stdin) > 0 {
+		cmd.Stdin = bytes.NewReader(c.Stdin)
+	}
 
 	err := cmd.Run()
 	out := Output{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}

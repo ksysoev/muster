@@ -41,7 +41,7 @@ func attentionText(item *core.Attention, s *core.State, hints core.Hints) string
 		what = ref + " needs triage" + detail(item.Text)
 		action = "triage it, with /review-issues or by hand, and remove the label needs-triage" + notBefore
 	case core.AttentionNeedsReview:
-		what = ref + " needs review" + detail(item.Text)
+		what = ref + " needs review" + detail(item.Text) + within(item.Why)
 		action = "review it, with /review-issues " + ref[1:] + " or by hand, and remove the label needs-review" + notBefore
 	case core.AttentionNotClosed:
 		what = ref + " is still open although its pull request was merged (" + item.Text + ")"

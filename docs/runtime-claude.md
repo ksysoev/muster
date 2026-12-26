@@ -141,6 +141,22 @@ Nothing breaks: there is a way to message a worker, so the fix loop (#13) and `m
 - #12 and #13 (delivery): use `claude stop <id>` before `--resume`, verify `woke session`, and treat `started a copy` as a failed delivery to clean up. Do not send to a worker that is working or blocked on a permission prompt or dialog.
 - #8 (finished workers): `claude stop` leaves the worktree and job directory; only `claude rm` deletes them.
 
+## 6. The triage session
+
+Triage runs `claude -p <prompt> --output-format json --no-session-persistence --restricted --strict-mcp-config --permission-mode dontAsk --tools=Read,Grep,Glob --disallowedTools=mcp__* --add-dir=<facts> --add-dir=<skill>` in an export of the committed files of origin's default branch as last fetched (`git ls-tree` and `git cat-file`, so without filters and attributes, and without links and files over 1 MiB), which is removed afterwards. Seen with Claude Code **2.1.357** and a subscription login:
+
+- The session had the tools `Glob`, `Grep` and `Read`, and no others. It read files in the current directory and in the added ones. A read elsewhere was refused, as `--restricted` confines the file tools to the working directory and the added ones. It wrote no file.
+- It is not in `claude agents`, so it is not taken for a worker.
+- Asked for it, the session knew the email address of the logged-in account, the current directory and the operating system, but no memory, `CLAUDE.md` or git status. What the session writes is published, so muster removes email addresses from it.
+- The output is one JSON object. `result` is the last message, and `is_error` says that the session failed. The runtime looks at `is_error` whatever `subtype` and the exit status are.
+
+From the documentation, not tried:
+
+- `--restricted` ignores the settings of the user and the project, hooks included. `--tools` says nothing about MCP tools, so those are denied by name, too. `--bare` is no alternative, as it does not work with a subscription login.
+- `claude -p` counts towards the plan's limits like other sessions. An `ANTHROPIC_API_KEY` in the environment is always used by it; `muster run` asks before it bills metered usage, as for the workers.
+
+The prompt comes first because `--tools` and `--add-dir` take several values.
+
 ## Fixtures
 
 All under `pkg/runtime/claude/testdata/`, from real runs of Claude Code 2.1.337, redacted: home and repository paths replaced by `/home/user` and `/work/repo`, session ids replaced by `aaaa000N` (short) and `aaaa000N-0000-4000-8000-00000000000N` (UUID), the plan-limit line removed from the logs, the worker prompt of `question-blocked` replaced by a generic one. Timestamps and `pid`s are kept.

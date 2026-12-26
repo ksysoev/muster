@@ -34,6 +34,10 @@ const (
 	CommandGiveUp CommandType = "give_up"
 	// CommandWaitForWork makes the run wait for new issues before it ends. Its payload is WaitForWork.
 	CommandWaitForWork CommandType = "wait_for_work"
+	// CommandRunTriage has a session judge the issues that wait for triage. Its payload is RunTriage.
+	CommandRunTriage CommandType = "run_triage"
+	// CommandApplyVerdict applies the verdict of a triage to its issue. Its payload is ApplyVerdict.
+	CommandApplyVerdict CommandType = "apply_verdict"
 	// CommandFinishRun ends the run. Its payload is FinishRun.
 	CommandFinishRun CommandType = "finish_run"
 )

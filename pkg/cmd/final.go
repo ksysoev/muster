@@ -52,6 +52,7 @@ func (r *finalReport) print(w io.Writer) {
 		}
 	}
 
+	section(w, "Triaged", r.triaged())
 	section(w, "Merged", merged)
 	section(w, "Given up on", gaveUp)
 	section(w, "Held (draft)", held)
@@ -356,12 +357,7 @@ func (r *finalReport) watched() []string {
 		return append(lines, "no new work came up")
 	}
 
-	refs := make([]string, 0, len(s.Watch.Started))
-	for _, issue := range s.Watch.Started {
-		refs = append(refs, issueRef(issue))
-	}
-
-	return append(lines, "started meanwhile: "+strings.Join(refs, ", "))
+	return append(lines, "started meanwhile: "+issueRefs(s.Watch.Started))
 }
 
 // currentMilestone returns the title the run's milestone has on GitHub as of the last backlog read, which differs from

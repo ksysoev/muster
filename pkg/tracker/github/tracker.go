@@ -30,9 +30,13 @@ const ghExitAuth = 4
 // authTimeout limits the check of the login, which asks GitHub.
 const authTimeout = 30 * time.Second
 
-var _ core.Tracker = (*Tracker)(nil)
+var (
+	_ core.Tracker       = (*Tracker)(nil)
+	_ core.TriageTracker = (*Tracker)(nil)
+)
 
-// Tracker reads a GitHub repository's backlog through gh. It implements core.Tracker.
+// Tracker reads a GitHub repository's backlog, and changes the issues that were triaged, through gh. It implements
+// core.Tracker and core.TriageTracker.
 type Tracker struct {
 	gh Runner
 }
@@ -284,12 +288,12 @@ type connection[T any] struct {
 	PageInfo pageInfo `json:"pageInfo"`
 }
 
-// repositoryData is the data of a query on a repository with one paginated connection, named by the query alias
-// "page", and the repository's canonical name.
-type repositoryData[T any] struct {
+// repositoryData is the data of a query on a repository with one field, named by the query alias "page", which is
+// mostly a paginated connection, and the repository's canonical name.
+type repositoryData[P any] struct {
 	Repository *struct {
-		NameWithOwner string        `json:"nameWithOwner"`
-		Page          connection[T] `json:"page"`
+		Page          P      `json:"page"`
+		NameWithOwner string `json:"nameWithOwner"`
 	} `json:"repository"`
 }
 
@@ -307,20 +311,25 @@ const fieldFlag = "-f"
 // paginate runs query, whose paginated connection is aliased "page" and takes $cursor, once per page with vars
 // ("name=value" pairs) and returns the nodes of every page.
 func paginate[T any](ctx context.Context, r *repoQuery, query string, vars ...string) ([]T, error) {
+	return paginateUntil(ctx, r, query, func([]T) bool { return false }, vars...)
+}
+
+// paginateUntil is paginate, but reads no further page once enough returns true for the nodes read so far.
+func paginateUntil[T any](ctx context.Context, r *repoQuery, query string, enough func([]T) bool, vars ...string) ([]T, error) {
 	var (
 		nodes  []T
 		cursor string
 	)
 
 	for {
-		page, err := queryPage[T](ctx, r, query, cursor, vars)
+		page, err := queryPage[connection[T]](ctx, r, query, cursor, vars)
 		if err != nil {
 			return nil, err
 		}
 
 		nodes = append(nodes, page.Nodes...)
 
-		if !page.PageInfo.HasNextPage {
+		if !page.PageInfo.HasNextPage || enough(nodes) {
 			return nodes, nil
 		}
 
@@ -332,9 +341,9 @@ func paginate[T any](ctx context.Context, r *repoQuery, query string, vars ...st
 	}
 }
 
-// queryPage runs query, as paginate describes it, for the page after cursor, the first one when that is empty. It
-// records the repository's canonical name in r.
-func queryPage[T any](ctx context.Context, r *repoQuery, query, cursor string, vars []string) (*connection[T], error) {
+// queryPage runs query, as paginate describes it, for the page after cursor, the first one when that is empty, and
+// returns the field aliased "page". It records the repository's canonical name in r.
+func queryPage[P any](ctx context.Context, r *repoQuery, query, cursor string, vars []string) (*P, error) {
 	args := []string{
 		"api", "graphql", fieldFlag, "query=" + query, fieldFlag, "owner=" + r.owner, fieldFlag, "name=" + r.name,
 	}
@@ -352,7 +361,7 @@ func queryPage[T any](ctx context.Context, r *repoQuery, query, cursor string, v
 		return nil, r.queryError(err)
 	}
 
-	var resp graphQLResponse[repositoryData[T]]
+	var resp graphQLResponse[repositoryData[P]]
 	if err := json.Unmarshal(out, &resp); err != nil {
 		return nil, fmt.Errorf("%w: bad response: %w", ErrGraphQL, err)
 	}
