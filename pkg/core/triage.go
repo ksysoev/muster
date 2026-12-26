@@ -180,7 +180,8 @@ type VerdictOutcome string
 const (
 	// VerdictApplied is a verdict that was commented on the issue and whose labels are set.
 	VerdictApplied VerdictOutcome = "applied"
-	// VerdictLeftAlone is one whose issue was closed or lost the triage label before the verdict was applied.
+	// VerdictLeftAlone is one whose issue was closed, was reopened, lost the triage label or was not in the VerdictScope any
+	// more before the verdict was applied.
 	VerdictLeftAlone VerdictOutcome = "left_alone"
 	// VerdictClosedDuplicate is a verdict TriageDuplicate that was commented on the issue, which is closed now.
 	VerdictClosedDuplicate VerdictOutcome = "closed"
@@ -265,6 +266,38 @@ func VerdictWaits(s *State, issue int) bool {
 	_, taken := s.Workers[issue]
 
 	return t.waits() && (!taken || !t.closes())
+}
+
+// VerdictScope tells whether an issue, as it was just read, is still one that the run may change. It follows the rules by
+// which BuildQueue leaves issues out, so that an issue which is left alone is not judged again right away.
+type VerdictScope struct {
+	viewer          string
+	milestone       string
+	milestoneNumber int
+}
+
+// NewVerdictScope returns the scope of the run with the state s, as of the last read of the backlog.
+func NewVerdictScope(s *State) VerdictScope {
+	return VerdictScope{viewer: s.Backlog.Viewer, milestone: s.Backlog.Milestone, milestoneNumber: s.Backlog.MilestoneNumber}
+}
+
+// Has reports whether issue is not assigned to someone else, has no open pull request and is in the milestone of the run,
+// if that has one. It says nothing about whether the issue is open or has the triage label.
+func (v *VerdictScope) Has(issue *IssueState) bool {
+	return !assignedToOther(issue.Assignees, v.viewer) && !issue.HasPR && v.inMilestone(issue)
+}
+
+// inMilestone reports whether issue is in the milestone of the run. The title only counts when the number is not known, as
+// the milestone may have been renamed since the backlog was read.
+func (v *VerdictScope) inMilestone(issue *IssueState) bool {
+	switch {
+	case v.milestoneNumber != 0:
+		return issue.MilestoneNumber == v.milestoneNumber
+	case v.milestone != "":
+		return issue.Milestone == v.milestone
+	default:
+		return true
+	}
 }
 
 // awaitsDetail reports whether issue is the original of a duplicate whose detail is still to be commented on it. A worker

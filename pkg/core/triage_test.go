@@ -299,6 +299,58 @@ func TestTriage_LeftAlone(t *testing.T) {
 	assert.Empty(t, s.state.triageQuestion(1))
 }
 
+// An issue that was left alone, as someone else has it, is judged again once it is unassigned.
+func TestTriage_LeftAloneWhileAssigned(t *testing.T) {
+	assigned := untriagedIssue(1)
+	assigned.Assignees = []string{"ann"}
+
+	s, _ := triagingRun(t, untriagedIssue(1))
+	s.judged(2*time.Minute, []int{1}, TriageFinished{Verdicts: []TriageVerdict{accept(1)}})
+	s.do(4*time.Minute, EventVerdictApplied, VerdictSettled{Issue: 1, Decision: TriageAccept, Outcome: VerdictLeftAlone})
+
+	s.reads(5*time.Minute, assigned, untriagedIssue(2))
+	assert.Equal(t, []TriageTask{{Issue: 2}}, payload[RunTriage](t, &s.state, "run_triage").Tasks)
+	s.reads(4*time.Minute+closeGrace, assigned, untriagedIssue(2))
+	assert.Equal(t, []TriageTask{{Issue: 2}}, payload[RunTriage](t, &s.state, "run_triage").Tasks)
+	s.reads(5*time.Minute+closeGrace, untriagedIssue(1), untriagedIssue(2))
+	assert.Equal(t, []TriageTask{{Issue: 1}, {Issue: 2}}, payload[RunTriage](t, &s.state, "run_triage").Tasks)
+}
+
+func TestVerdictScope_InMilestone(t *testing.T) {
+	inV1 := IssueState{Milestone: "v1", MilestoneNumber: 4}
+
+	tests := []struct {
+		name    string
+		backlog Backlog
+		issue   IssueState
+		want    bool
+	}{
+		{name: "run without a milestone", issue: inV1, want: true},
+		{name: "same number, renamed", backlog: Backlog{Milestone: "v0", MilestoneNumber: 4}, issue: inV1, want: true},
+		{name: "same title, another number", backlog: Backlog{Milestone: "v1", MilestoneNumber: 5}, issue: inV1},
+		{name: "number not known, same title", backlog: Backlog{Milestone: "v1"}, issue: inV1, want: true},
+		{name: "number not known, another title", backlog: Backlog{Milestone: "v2"}, issue: inV1},
+		{name: "number not known, no milestone", backlog: Backlog{Milestone: "v1"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			scope := NewVerdictScope(&State{Backlog: tt.backlog})
+			assert.Equal(t, tt.want, scope.Has(&tt.issue))
+		})
+	}
+}
+
+// The number of the milestone that was read is kept, and is gone with the milestone.
+func TestReduce_BacklogMilestoneNumber(t *testing.T) {
+	s, _ := triagingRun(t)
+	s.do(2*time.Minute, EventBacklogObserved, BacklogObserved{Repo: "o/r", Milestone: "v1", MilestoneNumber: 4})
+	assert.Equal(t, 4, s.state.Backlog.MilestoneNumber)
+
+	s.do(3*time.Minute, EventBacklogObserved, BacklogObserved{Repo: "o/r"})
+	assert.Zero(t, s.state.Backlog.MilestoneNumber)
+}
+
 // What puts the label back does not get a comment for each time.
 func TestTriage_LabelStays(t *testing.T) {
 	s, _ := triagingRun(t, untriagedIssue(1))

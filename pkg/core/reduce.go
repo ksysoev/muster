@@ -323,6 +323,7 @@ func applyBacklogObserved(s *State, e *Event) error {
 
 	backlog.Repo = p.Repo
 	backlog.Milestone = p.Milestone
+	backlog.MilestoneNumber = p.MilestoneNumber
 	backlog.Viewer = p.Viewer
 	backlog.OpenIssues = slices.Clone(p.OpenIssues)
 	backlog.Scope = slices.Clone(p.Tasks)

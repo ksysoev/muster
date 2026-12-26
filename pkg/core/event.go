@@ -316,6 +316,9 @@ type BacklogObserved struct {
 	// Unread are issues of the repository that a body names as blockers and that are not open, but of which it was not read
 	// what they were closed as. They block, as nobody knows that they are done.
 	Unread []int `json:"unread,omitempty"`
+	// MilestoneNumber is the number of Milestone, which a rename keeps. It is 0 without a milestone and in a log from before
+	// it was recorded.
+	MilestoneNumber int `json:"milestone_number,omitempty"`
 }
 
 // BacklogRead is one complete read of a backlog by a Tracker: the facts of every issue in scope and the event that

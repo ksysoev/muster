@@ -100,7 +100,7 @@ func (t *Tracker) ReadBacklog(ctx context.Context, repo, milestone string, numbe
 	if ms == nil {
 		read.Backlog.OpenIssues = slices.Clone(read.Backlog.Tasks)
 	} else {
-		read.Backlog.Milestone = ms.Title
+		read.Backlog.Milestone, read.Backlog.MilestoneNumber = ms.Title, ms.Number
 
 		if read.Backlog.OpenIssues, err = r.openNumbers(ctx); err != nil {
 			return core.BacklogRead{}, fmt.Errorf("failed to read open issues of %s: %w", repo, err)
