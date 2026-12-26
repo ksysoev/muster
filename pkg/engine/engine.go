@@ -124,6 +124,8 @@ type Engine struct {
 	factsFailures int
 	// backlogFailures is the number of reads of the backlog that failed in a row.
 	backlogFailures int
+	// limitOver is true once the time of a wait for a usage limit has come, until a read of the backlog ends the wait.
+	limitOver bool
 	// workersUnread is true while some workers cannot be read although their sessions can be listed, so that it is
 	// logged once.
 	workersUnread bool
@@ -596,13 +598,20 @@ func (e *Engine) leaveStarting(ctx context.Context, issue int, err error) error 
 // watching reports whether the run has an active worker with a session or a pull request that waits, has issues judged
 // or waits for new work or for a usage limit to reset.
 func (e *Engine) watching() bool {
-	// Which issues wait for the reset is not known before the first read of a resumed run.
-	if l, limited := core.TriageLimited(&e.state); limited && l.Waits() && !e.state.Backlog.Observed {
-		return true
+	return core.WaitsForWork(&e.state) || len(e.state.Triage.Judging) > 0 || len(e.activeWorkers()) > 0 ||
+		len(core.WaitingPRs(&e.state)) > 0 || e.awaitsReset()
+}
+
+// awaitsReset reports whether issues wait for a usage limit to reset whose time has not come. Once it has, only a read of
+// the backlog is missing.
+func (e *Engine) awaitsReset() bool {
+	l, limited := core.TriageLimited(&e.state)
+	if !limited || !l.Waits() || core.TriageWaitOver(&e.state, e.cfg.Clock.Now()) {
+		return false
 	}
 
-	return core.WaitsForWork(&e.state) || len(e.state.Triage.Judging) > 0 || len(e.activeWorkers()) > 0 ||
-		len(core.WaitingPRs(&e.state)) > 0 || len(core.WaitingForLimit(&e.state)) > 0
+	// Which issues wait is not known before the first read of a resumed run.
+	return !e.state.Backlog.Observed || len(core.WaitingForLimit(&e.state)) > 0
 }
 
 // recordStarted records the session ref of the worker for issue.
@@ -856,8 +865,16 @@ func (e *Engine) observeBacklog(ctx context.Context) error {
 
 	started := e.cfg.Clock.Now()
 
+	// The read that ends the wait gets its own tries: the failures that were put up with meanwhile do not count.
+	limitOver := core.TriageWaitOver(&e.state, started)
+	if limitOver && !e.limitOver {
+		e.backlogFailures = 0
+	}
+
+	e.limitOver = limitOver
+
 	wanted := !e.state.Backlog.Observed || e.state.Backlog.Stale || core.IdleUnchecked(&e.state) || e.triageAgain(started) ||
-		core.TriageWaitOver(&e.state, started)
+		limitOver
 	if (!wanted || e.backlogFailures > 0) && time.Now().Before(e.nextBacklog) {
 		return nil
 	}
@@ -928,8 +945,8 @@ func (e *Engine) backlogFailed(ctx context.Context, started time.Time, err error
 
 	e.backlogFailures++
 
-	// A run that waited for new work had read the backlog, if perhaps in an earlier process.
-	unread := !e.state.Backlog.Observed && e.state.Idle == nil
+	// A run that waited for new work or for a usage limit had read the backlog, if perhaps in an earlier process.
+	unread := !e.state.Backlog.Observed && e.state.Idle == nil && !e.limitOver
 
 	if !e.watching() && (unread || e.backlogFailures >= maxBacklogFailures) {
 		return err

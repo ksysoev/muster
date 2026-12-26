@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/observe"
 	"github.com/ksysoev/muster/pkg/runtime/claude"
 	"github.com/ksysoev/muster/pkg/store"
 )
@@ -73,6 +74,12 @@ func (f *limitFixture) session(fail func(now time.Time) error, verdicts ...core.
 // run runs a new engine that triages and reads the backlog as often as every says.
 func (f *limitFixture) run(t *testing.T, every time.Duration) {
 	t.Helper()
+	require.NoError(t, f.tryRun(t, every))
+}
+
+// tryRun is run for one that may fail, and returns why.
+func (f *limitFixture) tryRun(t *testing.T, every time.Duration) error {
+	t.Helper()
 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -80,7 +87,7 @@ func (f *limitFixture) run(t *testing.T, every time.Duration) {
 	cfg := testConfig()
 	cfg.Triage = true
 
-	require.NoError(t, New(Config{
+	err := New(Config{
 		Store: f.store, Tracker: f.tracker, Forge: f.forge, Runtime: f.runtime, Advisor: f.advisor, TriageTracker: f.changes,
 		PollInterval: time.Millisecond, PullRequestInterval: time.Nanosecond, BacklogInterval: every,
 		Clock: f.clock, Hints: claude.Hints{}, inline: true,
@@ -88,8 +95,10 @@ func (f *limitFixture) run(t *testing.T, every time.Duration) {
 			f.events = append(f.events, e)
 			f.state = *s
 		},
-	}).Run(ctx, cfg))
+	}).Run(ctx, cfg)
 	require.NoError(t, ctx.Err(), "the run did not end by itself")
+
+	return err
 }
 
 // at returns when the events of type typ were recorded.
@@ -203,6 +212,32 @@ func TestEngine_TriageLimit_LeftToTheUser(t *testing.T) {
 			assert.Equal(t, "You've hit your weekly limit", f.state.Triage.Issues[7].Reason[len("triage: "):])
 		})
 	}
+}
+
+// Once the reset is past, a run with nothing else to do gives up as any other, after as many failures.
+func TestEngine_TriageLimit_GivesUpAfterTheReset(t *testing.T) {
+	const reset = 10 * time.Hour
+
+	f := newLimitFixture(t, func(read int) bool { return read > 2 })
+	f.session(limitIn("session limit", 5*time.Hour))
+
+	require.ErrorIs(t, f.tryRun(t, time.Nanosecond), observe.ErrUnreadable)
+
+	l, ok := core.TriageLimited(&f.state)
+	require.True(t, ok)
+
+	after := 0
+
+	for _, at := range f.at(core.EventProviderDegraded) {
+		if at.After(l.Until) {
+			after++
+		}
+
+		assert.True(t, at.Before(startTime.Add(reset)), "it does not go on for ever")
+	}
+
+	assert.GreaterOrEqual(t, after, maxBacklogFailures-1, "the failures before the reset do not count")
+	assert.LessOrEqual(t, after, maxBacklogFailures+1)
 }
 
 // A resumed run that waits does not know its issues before the first read, which may fail.
