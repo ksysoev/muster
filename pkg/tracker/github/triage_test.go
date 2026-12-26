@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -153,9 +154,16 @@ func TestTracker_ReadIssue(t *testing.T) {
 	issue := func(comment string) answered {
 		return page(`{"number":7,"state":"OPEN","labels":{"nodes":[{"name":"needs-triage"}]},"comments":{"nodes":[` + comment + `]}}`)
 	}
-	open := core.IssueState{Open: true, Labels: []string{"needs-triage"}}
+	open := core.IssueState{Exists: true, Open: true, Labels: []string{"needs-triage"}}
 	commented := open
 	commented.Commented = true
+
+	withPR := func(state string) answered {
+		return page(`{"number":7,"state":"OPEN","repository":{"nameWithOwner":"O/r"},"labels":{"nodes":[{"name":"needs-triage"}]},
+			"openPRs":{"nodes":[{"state":"` + state + `"}]}}`)
+	}
+	hasPR := open
+	hasPR.HasPR = true
 
 	tests := []struct {
 		name   string
@@ -166,7 +174,10 @@ func TestTracker_ReadIssue(t *testing.T) {
 		{name: "not commented", answer: issue(`{"body":"Hello","viewerDidAuthor":true}`), want: open},
 		{name: "commented", answer: issue(`{"body":"Yes <!-- m -->","viewerDidAuthor":true}`), want: commented},
 		{name: "quoted by someone else", answer: issue(`{"body":"Yes <!-- m -->","viewerDidAuthor":false}`), want: open},
-		{name: "closed", answer: page(`{"number":7,"state":"CLOSED"}`), want: core.IssueState{Labels: []string{}}},
+		{name: "closed", answer: page(`{"number":7,"state":"CLOSED"}`), want: core.IssueState{Exists: true, Labels: []string{}}},
+		{name: "open pull request", answer: withPR("OPEN"), want: hasPR},
+		{name: "merged pull request", answer: withPR("MERGED"), want: open},
+		{name: "transferred", answer: page(`{"number":1,"state":"OPEN","repository":{"nameWithOwner":"o/other"}}`)},
 		{name: "not there", answer: noIssue},
 		{name: "fails", answer: answered{err: ghFailure("gh: HTTP 502")}, fails: true},
 	}
@@ -180,6 +191,25 @@ func TestTracker_ReadIssue(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+func TestTracker_CloseDuplicate(t *testing.T) {
+	ids := map[string]answered{"issue(number: 7)": page(`{"id":"I_7"}`), "issue(number: 3)": page(`{"id":"I_3"}`), "closeIssue": {}}
+	tracker, calls := script(t, ids)
+
+	require.NoError(t, tracker.CloseDuplicate(t.Context(), "o/r", 7, 3))
+	require.Len(t, *calls, 3)
+	assert.Contains(t, (*calls)[2], "stateReason: DUPLICATE, duplicateIssueId: $original")
+	assert.True(t, strings.HasSuffix((*calls)[2], " -f issue=I_7 -f original=I_3"), (*calls)[2])
+
+	for name, key := range map[string]string{"failed to look up issue #3": "issue(number: 3)", "failed to close issue #7": "closeIssue"} {
+		answers := maps.Clone(ids)
+		answers[key] = answered{err: ghFailure("gh: HTTP 502")}
+		tracker, _ = script(t, answers)
+		require.ErrorContains(t, tracker.CloseDuplicate(t.Context(), "o/r", 7, 3), name)
+	}
+
+	require.Error(t, tracker.CloseDuplicate(t.Context(), "nonsense", 7, 3))
 }
 
 func TestTracker_CommentIssue(t *testing.T) {

@@ -23,6 +23,8 @@ const issueFactsQuery = `query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     nameWithOwner
     page: issue(number: %d) {
+      repository { nameWithOwner }
+      openPRs: closedByPullRequestsReferences(first: 10, includeClosedPrs: false) { nodes { state } }
       number title body state createdAt closedAt
       author { login }
       milestone { title description }
@@ -31,6 +33,19 @@ const issueFactsQuery = `query($owner: String!, $name: String!) {
       closedByPullRequestsReferences(first: 10, includeClosedPrs: true) { nodes { title body state url } }
     }
   }
+}`
+
+// issueIDQuery reads the node ID of one issue, whose number is passed as in issueFactsQuery.
+const issueIDQuery = `query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    page: issue(number: %d) { id }
+  }
+}`
+
+// closeDuplicateMutation closes an issue as a duplicate of another one, both given by their node IDs.
+const closeDuplicateMutation = `mutation($issue: ID!, $original: ID!) {
+  closeIssue(input: {issueId: $issue, stateReason: DUPLICATE, duplicateIssueId: $original}) { issue { state } }
 }`
 
 // listFactsQuery lists issues of a repository, the last updated first. %s is what selects them.
@@ -72,9 +87,17 @@ type factsNode struct {
 		Title       string `json:"title"`
 		Description string `json:"description"`
 	} `json:"milestone"`
-	Title  string `json:"title"`
-	Body   string `json:"body"`
-	State  string `json:"state"`
+	Repository struct {
+		NameWithOwner string `json:"nameWithOwner"`
+	} `json:"repository"`
+	Title   string `json:"title"`
+	Body    string `json:"body"`
+	State   string `json:"state"`
+	OpenPRs struct {
+		Nodes []struct {
+			State string `json:"state"`
+		} `json:"nodes"`
+	} `json:"openPRs"`
 	Labels struct {
 		Nodes []struct {
 			Name string `json:"name"`
@@ -254,7 +277,8 @@ func (r *repoQuery) issue(ctx context.Context, number int) (*factsNode, bool, er
 }
 
 // ReadIssue returns whether the issue numbered issue of repo is open, its labels and whether the user gh is logged in as
-// wrote one of its last 100 comments with marker in it. An issue that is not there is not open.
+// wrote one of its last 100 comments with marker in it, and whether an open pull request closes it. It returns the zero
+// value for an issue that is not there or was transferred to another repository.
 func (t *Tracker) ReadIssue(ctx context.Context, repo string, issue int, marker string) (core.IssueState, error) {
 	r, err := t.query(repo)
 	if err != nil {
@@ -266,7 +290,16 @@ func (t *Tracker) ReadIssue(ctx context.Context, repo string, issue int, marker 
 		return core.IssueState{}, err
 	}
 
-	state := core.IssueState{Open: node.State == stateOpen, Labels: node.labels()}
+	// GitHub answers with the issue in its new repository when it was transferred.
+	if name := node.Repository.NameWithOwner; name != "" && !strings.EqualFold(name, r.nameWithOwner) {
+		return core.IssueState{}, nil
+	}
+
+	state := core.IssueState{Exists: true, Open: node.State == stateOpen, Labels: node.labels()}
+
+	for _, pr := range node.OpenPRs.Nodes {
+		state.HasPR = state.HasPR || pr.State == stateOpen
+	}
 
 	for i := range node.Comments.Nodes {
 		c := &node.Comments.Nodes[i]
@@ -313,6 +346,36 @@ func (t *Tracker) RemoveLabel(ctx context.Context, repo string, issue int, name 
 	}
 
 	return err
+}
+
+// CloseDuplicate closes the issue numbered issue of repo as a duplicate of its issue original.
+func (t *Tracker) CloseDuplicate(ctx context.Context, repo string, issue, original int) error {
+	r, err := t.query(repo)
+	if err != nil {
+		return err
+	}
+
+	var vars []string
+
+	for _, field := range []struct {
+		name   string
+		number int
+	}{{name: "issue", number: issue}, {name: "original", number: original}} {
+		node, err := queryPage[struct {
+			ID string `json:"id"`
+		}](ctx, r, fmt.Sprintf(issueIDQuery, field.number), "", nil)
+		if err != nil {
+			return fmt.Errorf("failed to look up issue #%d of %s: %w", field.number, repo, err)
+		}
+
+		vars = append(vars, field.name+"="+node.ID)
+	}
+
+	if _, err := t.gh.Run(ctx, graphQLArgs(closeDuplicateMutation, vars...)...); err != nil {
+		return fmt.Errorf("failed to close issue #%d as a duplicate of #%d: %w", issue, original, r.queryError(err))
+	}
+
+	return nil
 }
 
 // issuePath returns the path of a part of the issue numbered issue, below its repository in GitHub's REST API.

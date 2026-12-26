@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -96,6 +97,7 @@ func (f *triageFixture) changed() []string {
 var (
 	waitsForTriage = core.IssueState{Open: true, Labels: []string{"Needs-Triage"}}
 	reviewSeven    = core.TriageVerdict{Issue: 7, Decision: core.TriageReview, Question: "Do we want it?", Reason: "Unclear."}
+	duplicateSeven = core.TriageVerdict{Issue: 7, Decision: core.TriageDuplicate, Original: 3, Reason: "Same crash.", Detail: "On Linux."}
 	acceptSeven    = core.TriageVerdict{Issue: 7, Decision: core.TriageAccept, Reason: "A real bug."}
 )
 
@@ -331,4 +333,181 @@ func TestEngine_Triage_Interrupted(t *testing.T) {
 	require.Error(t, ctx.Err())
 	assert.NotContains(t, f.types(), core.EventTriageFinished)
 	assert.Equal(t, []int{7}, f.state.Triage.Judging)
+}
+
+// changedIssues returns the calls that changed GitHub with the issue they changed, in order.
+func (f *triageFixture) changedIssues() []string {
+	var calls []string
+
+	for i := range f.changes.Calls {
+		c := &f.changes.Calls[i]
+		if c.Method != "ReadIssue" && c.Method != "ReadTriageFacts" {
+			calls = append(calls, fmt.Sprintf("%s %d", c.Method, c.Arguments.Int(2)))
+		}
+	}
+
+	return calls
+}
+
+// allows expects any changes of issues and the read of the original of the duplicate.
+func (f *triageFixture) allows(original core.IssueState) {
+	f.changes.EXPECT().ReadIssue(mock.Anything, "o/r", 3, mock.Anything).Return(original, nil).Maybe()
+	f.changes.EXPECT().CommentIssue(mock.Anything, "o/r", mock.Anything, mock.Anything).Return(nil).Maybe()
+	f.changes.EXPECT().AddLabel(mock.Anything, "o/r", 7, mock.Anything).Return(nil).Maybe()
+	f.changes.EXPECT().RemoveLabel(mock.Anything, "o/r", 7, "needs-triage").Return(nil).Maybe()
+}
+
+// gone makes the tracker report that issue 7 is closed, for one read.
+func (f *triageFixture) gone() {
+	f.tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "", 0).
+		Return(core.BacklogRead{Backlog: core.BacklogObserved{Repo: "o/r", Viewer: "me"}}, nil).Once()
+}
+
+func TestEngine_Triage_DuplicateIsClosed(t *testing.T) {
+	f := newTriageFixture(t)
+	f.labeled("needs-triage")
+	f.judges(nil, duplicateSeven)
+	f.looks(waitsForTriage, nil)
+	f.allows(core.IssueState{Exists: true, Open: true})
+	f.changes.EXPECT().CloseDuplicate(mock.Anything, "o/r", 7, 3).Return(nil).Once()
+	f.gone()
+
+	require.NoError(t, f.run(t.Context()))
+	assert.Equal(t, core.ReasonDone, f.state.Run.FinishReason)
+	assert.Equal(t, []string{"CommentIssue 3", "CommentIssue 7", "CloseDuplicate 7", "RemoveLabel 7"}, f.changedIssues())
+	assert.NotContains(t, f.types(), core.EventIssueChanged, "it is not reported as gone as well")
+	assert.Equal(t, f.state.Triage, f.replayed(t).Triage)
+}
+
+// The original was closed since it was judged: a person is asked, and nothing is closed.
+func TestEngine_Triage_OriginalWasClosed(t *testing.T) {
+	f := newTriageFixture(t)
+	f.labeled("needs-triage").Times(2)
+	f.judges(nil, duplicateSeven)
+	f.looks(waitsForTriage, nil)
+	f.looks(waitsForTriage, nil)
+	f.allows(core.IssueState{Exists: true})
+	f.labeled("needs-review")
+
+	require.NoError(t, f.run(t.Context()))
+	assert.Equal(t, []string{"CommentIssue 7", "AddLabel 7", "RemoveLabel 7"}, f.changedIssues())
+	assert.Equal(t, "#3 is closed. Does it really cover this issue?", f.state.Triage.Verdicts[0].Question)
+}
+
+// Wherever a run is stopped, the next one makes the steps that are missing, and no comment twice.
+func TestEngine_Triage_DuplicateSteps(t *testing.T) {
+	failure := errors.New("HTTP 502")
+	open := core.IssueState{Exists: true, Open: true}
+	commented := core.IssueState{Exists: true, Open: true, Commented: true}
+	labels := []string{"needs-triage"}
+
+	tests := []struct {
+		fails    string
+		name     string
+		want     core.VerdictOutcome
+		calls    []string
+		issue    core.IssueState
+		original core.IssueState
+		noDetail bool
+	}{
+		{
+			name: "from the start", issue: core.IssueState{Exists: true, Open: true, Labels: labels}, original: open,
+			calls: []string{"CommentIssue 3", "CommentIssue 7", "CloseDuplicate 7", "RemoveLabel 7"}, want: core.VerdictClosedDuplicate,
+		},
+		{
+			name: "nothing new for the original", issue: core.IssueState{Exists: true, Open: true, Labels: labels}, original: open,
+			noDetail: true, calls: []string{"CommentIssue 7", "CloseDuplicate 7", "RemoveLabel 7"}, want: core.VerdictClosedDuplicate,
+		},
+		{
+			name: "after the comment on the original", issue: core.IssueState{Exists: true, Open: true, Labels: labels}, original: commented,
+			calls: []string{"CommentIssue 7", "CloseDuplicate 7", "RemoveLabel 7"}, want: core.VerdictClosedDuplicate,
+		},
+		{
+			name: "after both comments", issue: core.IssueState{Exists: true, Open: true, Commented: true, Labels: labels}, original: commented,
+			calls: []string{"CloseDuplicate 7", "RemoveLabel 7"}, want: core.VerdictClosedDuplicate,
+		},
+		{
+			name: "after the close", issue: core.IssueState{Exists: true, Commented: true, Labels: labels},
+			calls: []string{"RemoveLabel 7"}, want: core.VerdictClosedDuplicate,
+		},
+		{name: "after everything", issue: core.IssueState{Exists: true, Commented: true}, want: core.VerdictClosedDuplicate},
+		{name: "closed by someone else", issue: core.IssueState{Exists: true, Labels: labels}, want: core.VerdictLeftAlone},
+		{name: "lost the label", issue: commented, want: core.VerdictLeftAlone},
+		{
+			name: "has a pull request", issue: core.IssueState{Exists: true, Open: true, HasPR: true, Labels: labels},
+			want: core.VerdictLeftAlone,
+		},
+		{
+			name: "original closed", issue: core.IssueState{Exists: true, Open: true, Commented: true, Labels: labels},
+			original: core.IssueState{Exists: true, Commented: true}, want: core.VerdictOriginalClosed,
+		},
+		{name: "no original", issue: core.IssueState{Exists: true, Open: true, Labels: labels}, want: core.VerdictOriginalMissing},
+		{
+			name: "not closed", issue: core.IssueState{Exists: true, Open: true, Labels: labels}, original: open, fails: "CloseDuplicate",
+			calls: []string{"CommentIssue 3", "CommentIssue 7", "CloseDuplicate 7"},
+		},
+		{
+			name: "label stays", issue: core.IssueState{Exists: true, Commented: true, Labels: labels}, fails: "RemoveLabel",
+			calls: []string{"RemoveLabel 7"},
+		},
+		{
+			name: "original not commented", issue: core.IssueState{Exists: true, Open: true, Labels: labels}, original: open,
+			fails: "CommentIssue", calls: []string{"CommentIssue 3"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := func(method string) error {
+				if tt.fails == method {
+					return failure
+				}
+
+				return nil
+			}
+
+			f := newTriageFixture(t)
+			f.changes.EXPECT().ReadIssue(mock.Anything, "o/r", 7, "m7").Return(tt.issue, nil).Once()
+			f.changes.EXPECT().ReadIssue(mock.Anything, "o/r", 3, "m3").Return(tt.original, nil).Maybe()
+			f.changes.EXPECT().CommentIssue(mock.Anything, "o/r", 3, "detail").Return(result("CommentIssue")).Maybe()
+			f.changes.EXPECT().CommentIssue(mock.Anything, "o/r", 7, "reason").Return(nil).Maybe()
+			f.changes.EXPECT().CloseDuplicate(mock.Anything, "o/r", 7, 3).Return(result("CloseDuplicate")).Maybe()
+			f.changes.EXPECT().RemoveLabel(mock.Anything, "o/r", 7, "needs-triage").Return(result("RemoveLabel")).Maybe()
+
+			p := core.ApplyVerdict{
+				Repo: "o/r", Issue: 7, Decision: core.TriageDuplicate, Comment: "reason", Marker: "m7", RemoveLabel: "needs-triage",
+				Duplicate: &core.DuplicateOf{Original: 3, Comment: "detail", Marker: "m3"},
+			}
+			if tt.noDetail {
+				p.Duplicate.Comment = ""
+			}
+
+			e := New(Config{TriageTracker: f.changes})
+			got, err := e.changeIssue(t.Context(), &p)
+
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.calls, f.changedIssues())
+
+			if tt.fails == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, failure)
+			}
+		})
+	}
+}
+
+func TestEngine_Triage_OriginalNotRead(t *testing.T) {
+	failure := errors.New("HTTP 502")
+
+	f := newTriageFixture(t)
+	f.looks(waitsForTriage, nil)
+	f.changes.EXPECT().ReadIssue(mock.Anything, "o/r", 3, "m3").Return(core.IssueState{}, failure).Once()
+
+	e := New(Config{TriageTracker: f.changes})
+	_, err := e.changeIssue(t.Context(), &core.ApplyVerdict{
+		Repo: "o/r", Issue: 7, RemoveLabel: "needs-triage", Duplicate: &core.DuplicateOf{Original: 3, Marker: "m3"},
+	})
+	require.ErrorIs(t, err, failure)
+	assert.Empty(t, f.changedIssues())
 }
