@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -246,6 +247,30 @@ func TestResumedTrust(t *testing.T) {
 
 			assert.Equal(t, tt.want, got)
 			assert.Equal(t, tt.wantOut, change)
+		})
+	}
+}
+
+func TestSkillTrustWarning(t *testing.T) {
+	tests := []struct {
+		name  string
+		agent string
+		tools []string
+		want  bool
+	}{
+		{name: "all tools", agent: agentKiro},
+		{name: "no tools", agent: agentKiro, tools: []string{}, want: true},
+		{name: "no tool that reads", agent: agentKiro, tools: []string{"execute_bash", "fs_write"}, want: true},
+		{name: "fs_read", agent: agentKiro, tools: []string{"fs_write", "fs_read"}},
+		{name: "a pattern", agent: agentKiro, tools: []string{"fs_*"}},
+		{name: "claude", agent: agentClaude, tools: []string{}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := skillTrustWarning(&runConfig{Agent: tt.agent, KiroTrustTools: tt.tools})
+
+			assert.Equal(t, tt.want, strings.HasPrefix(got, "Warning: kiro_trust_tools has no fs_read"), got)
 		})
 	}
 }

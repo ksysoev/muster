@@ -284,7 +284,7 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, every *
 			cleanText(movedFrom), cfg.Repo, dir)
 	}
 
-	_, _ = fmt.Fprint(cmd.OutOrStdout(), trustChange)
+	_, _ = fmt.Fprint(cmd.OutOrStdout(), trustChange, skillTrustWarning(cfg))
 
 	hints := agent.hints
 	report := &reporter{w: cmd.OutOrStdout(), notifier: notify, hints: hints, jobNotes: agent.jobNotes, jobsDir: agent.jobsDir}

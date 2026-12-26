@@ -531,8 +531,14 @@ func TestRun_KiroTrustToolsOnResume(t *testing.T) {
 			// The agent line, the configuration and then, once the checks passed and right before the run goes on, the change.
 			assert.Contains(t, second.messages(), "The run goes on with agent kiro, which it was started with.\nrepo: o/repo\n")
 			assert.Contains(t, second.messages(), tt.wantOut)
+			// With no tools, a warning follows that the workers may not read the skill.
+			notes := tt.wantChange
+			if strings.Contains(tt.wantOut, "(none)") {
+				notes += "Warning: kiro_trust_tools has no fs_read, so the workers may not be able to read the skill they are to follow.\n"
+			}
+
 			assert.Regexp(t,
-				`(?s)\nagent: kiro\nkiro_trust_tools: [^\n]*\n(?:[a-z_]+: [^\n]*\n)*`+regexp.QuoteMeta(tt.wantChange)+`Resuming the run started at `,
+				`(?s)\nagent: kiro\nkiro_trust_tools: [^\n]*\n(?:[a-z_]+: [^\n]*\n)*`+regexp.QuoteMeta(notes)+`Resuming the run started at `,
 				second.messages())
 
 			if tt.wantChange == "" {

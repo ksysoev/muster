@@ -37,8 +37,8 @@ func Contract(notes string) string {
 			"muster reads these files there:",
 		"- brief.md: the goal, the acceptance criteria and the scope, once you know them.",
 		"- plan.md: the plan, once it is made.",
-		"- log.md: what was done, one entry per step, added at the end. An entry begins with one of these headings, " +
-			"which muster shows as your progress; use no other headings in this file:",
+		"- log.md: one entry per step, added at the end of the file. Add the heading of a step when you begin it, as muster " +
+			"shows the last one as what you are doing now, and below it what was done. The headings are these, and no others:",
 		"## Exploration",
 		"## Plan",
 		"## Implementation",
