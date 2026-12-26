@@ -116,7 +116,8 @@ esac
 // what the file head-4<n> says to the merge gate, its branch feat/4<n>, whose deletion is written to deleted.
 //
 // Issue 31 is there, a follow-up of issue 7 that waits for it, while the file labels-31 is, which has one label per line
-// and which adding and removing a label changes. Comments on it are added to comments-31, those on issue 7 to comments-7.
+// and which adding and removing a label changes. Its author is me, or what the file author-31 says as JSON.
+// Comments on it are added to comments-31, those on issue 7 to comments-7.
 // Closing it as a duplicate is written to closes and makes closed-31, unless the file refuse-close is there.
 const fakeGHScript = `cd '%GITHUB%' || exit 1
 labels_31() { sed 's/.*/{"name":"&"}/' labels-31 | paste -sd, -; }
@@ -167,6 +168,7 @@ case "$1 $2" in
   [ -f closed-8 ] || nodes="$nodes"',{"number":8,"title":"Eight"}'
   [ -f labels-31 ] && [ ! -f closed-31 ] &&
     nodes="$nodes"',{"number":31,"title":"Follow-up","body":"Blocked by: #7 <!-- follow-up-of: #7 -->",
+    '"$(cat author-31 2>/dev/null || echo '"authorAssociation":"NONE","author":{"login":"me"}')"',
     "labels":{"nodes":['"$(labels_31)"']}}'
   refs=""
   [ -f pr-40 ] && [ "$(cat pr-40)" = OPEN ] &&

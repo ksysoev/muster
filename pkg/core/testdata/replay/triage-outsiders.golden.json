@@ -1,0 +1,403 @@
+{
+  "steps": [
+    {
+      "commands": [
+        {
+          "id": "run_triage",
+          "type": "run_triage",
+          "payload": {
+            "closed_since": "2026-09-18T10:01:00Z",
+            "repo": "o/r",
+            "tasks": [
+              {
+                "author": {
+                  "login": "ann",
+                  "relation": "none"
+                },
+                "issue": 1
+              },
+              {
+                "author": {
+                  "login": "bob",
+                  "relation": "member"
+                },
+                "issue": 2
+              },
+              {
+                "author": {
+                  "login": "olga",
+                  "relation": "owner"
+                },
+                "issue": 3
+              },
+              {
+                "author": {
+                  "login": "me",
+                  "relation": "none"
+                },
+                "issue": 4
+              },
+              {
+                "author": {
+                  "relation": "none"
+                },
+                "issue": 5
+              },
+              {
+                "author": {
+                  "login": "carl",
+                  "relation": "collaborator"
+                },
+                "issue": 6
+              },
+              {
+                "author": {
+                  "login": "dan",
+                  "relation": "contributor"
+                },
+                "issue": 7
+              }
+            ]
+          }
+        }
+      ],
+      "seq": 9
+    },
+    {
+      "commands": [
+        {
+          "id": "apply_verdict/3",
+          "type": "apply_verdict",
+          "payload": {
+            "repo": "o/r",
+            "verdict": "accept",
+            "comment": "**Triage: accepted.** A real bug.\n\n\u003c!-- muster-triage: 1797501840-11 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-11 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 3
+          }
+        },
+        {
+          "id": "apply_verdict/4",
+          "type": "apply_verdict",
+          "payload": {
+            "repo": "o/r",
+            "verdict": "accept",
+            "comment": "**Triage: accepted.** A real bug.\n\n\u003c!-- muster-triage: 1797501840-11 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-11 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 4
+          }
+        },
+        {
+          "id": "apply_verdict/6",
+          "type": "apply_verdict",
+          "payload": {
+            "repo": "o/r",
+            "verdict": "accept",
+            "comment": "**Triage: accepted.** A real bug.\n\n\u003c!-- muster-triage: 1797501840-11 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-11 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 6
+          }
+        },
+        {
+          "id": "apply_verdict/1",
+          "type": "apply_verdict",
+          "payload": {
+            "add_label": {
+              "name": "needs-review",
+              "color": "d93f0b",
+              "description": "Waits for a person to decide"
+            },
+            "repo": "o/r",
+            "verdict": "review",
+            "comment": "**Triage: needs review.** Is this to be worked on? Its author, ann, is not part of the project, so a person has to decide. Triage would accept it: A real bug.\n\n\u003c!-- muster-triage: 1797501840-11 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-11 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 1
+          }
+        },
+        {
+          "id": "apply_verdict/2",
+          "type": "apply_verdict",
+          "payload": {
+            "add_label": {
+              "name": "needs-review",
+              "color": "d93f0b",
+              "description": "Waits for a person to decide"
+            },
+            "repo": "o/r",
+            "verdict": "review",
+            "comment": "**Triage: needs review.** Is this a duplicate of #1? That one waits for a decision, too.\n\nSame concern.\n\n\u003c!-- muster-triage: 1797501840-11 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-11 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 2
+          }
+        },
+        {
+          "id": "apply_verdict/5",
+          "type": "apply_verdict",
+          "payload": {
+            "add_label": {
+              "name": "needs-review",
+              "color": "d93f0b",
+              "description": "Waits for a person to decide"
+            },
+            "repo": "o/r",
+            "verdict": "review",
+            "comment": "**Triage: needs review.** Is this to be worked on? Its author is not known, so a person has to decide. Triage would accept it: A real bug.\n\n\u003c!-- muster-triage: 1797501840-11 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-11 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 5
+          }
+        }
+      ],
+      "seq": 19
+    },
+    {
+      "commands": [
+        {
+          "id": "start_worker/3",
+          "type": "start_worker",
+          "payload": {
+            "repo": "o/r",
+            "name": "r-3",
+            "worktree": "issue-3",
+            "permission_mode": "auto",
+            "issue": 3
+          }
+        }
+      ],
+      "seq": 33
+    },
+    {
+      "commands": [
+        {
+          "id": "start_worker/1",
+          "type": "start_worker",
+          "payload": {
+            "repo": "o/r",
+            "name": "r-1",
+            "worktree": "issue-1",
+            "permission_mode": "auto",
+            "issue": 1
+          }
+        }
+      ],
+      "seq": 38
+    }
+  ],
+  "state": {
+    "seen": {
+      "1": "needs-review",
+      "2": "needs-review",
+      "3": "ready",
+      "4": "ready",
+      "5": "needs-review",
+      "6": "ready"
+    },
+    "attention": [
+      {
+        "opened_at": "2026-12-17T10:06:00Z",
+        "kind": "needs_review",
+        "text": "Issue 1",
+        "why": "Is this to be worked on? Its author, ann, is not part of the project, so a person has to decide. Triage would accept it: A real bug.",
+        "issue": 1,
+        "id": 34
+      }
+    ],
+    "triage": {
+      "issues": {
+        "1": {
+          "settled_at": "2026-12-17T10:05:00Z",
+          "verdict": {
+            "verdict": "review",
+            "question": "Is this to be worked on? Its author, ann, is not part of the project, so a person has to decide. Triage would accept it: A real bug.",
+            "issue": 1
+          },
+          "key": "1797501840-11",
+          "outcome": "applied",
+          "rounds": 1,
+          "unlabeled": true
+        },
+        "2": {
+          "settled_at": "2026-12-17T10:05:00Z",
+          "verdict": {
+            "verdict": "review",
+            "reason": "Same concern.",
+            "question": "Is this a duplicate of #1? That one waits for a decision, too.",
+            "issue": 2,
+            "duplicate_of": 1
+          },
+          "key": "1797501840-11",
+          "outcome": "applied",
+          "rounds": 1,
+          "unlabeled": true
+        },
+        "3": {
+          "settled_at": "2026-12-17T10:05:00Z",
+          "verdict": {
+            "verdict": "accept",
+            "reason": "A real bug.",
+            "issue": 3
+          },
+          "key": "1797501840-11",
+          "outcome": "applied",
+          "rounds": 1,
+          "unlabeled": true
+        },
+        "4": {
+          "settled_at": "2026-12-17T10:05:00Z",
+          "verdict": {
+            "verdict": "accept",
+            "reason": "A real bug.",
+            "issue": 4
+          },
+          "key": "1797501840-11",
+          "outcome": "applied",
+          "rounds": 1,
+          "unlabeled": true
+        },
+        "5": {
+          "settled_at": "2026-12-17T10:05:00Z",
+          "verdict": {
+            "verdict": "review",
+            "question": "Is this to be worked on? Its author is not known, so a person has to decide. Triage would accept it: A real bug.",
+            "issue": 5
+          },
+          "key": "1797501840-11",
+          "outcome": "applied",
+          "rounds": 1,
+          "unlabeled": true
+        },
+        "6": {
+          "settled_at": "2026-12-17T10:05:00Z",
+          "verdict": {
+            "verdict": "accept",
+            "reason": "A real bug.",
+            "issue": 6
+          },
+          "key": "1797501840-11",
+          "outcome": "applied",
+          "rounds": 1,
+          "unlabeled": true
+        },
+        "7": {
+          "settled_at": "2026-12-17T10:05:00Z",
+          "verdict": {
+            "verdict": "duplicate",
+            "reason": "Same concern.",
+            "issue": 7,
+            "duplicate_of": 3
+          },
+          "key": "1797501840-11",
+          "outcome": "closed",
+          "rounds": 1,
+          "unlabeled": true
+        }
+      },
+      "verdicts": [
+        {
+          "verdict": "accept",
+          "reason": "A real bug.",
+          "issue": 3
+        },
+        {
+          "verdict": "accept",
+          "reason": "A real bug.",
+          "issue": 4
+        },
+        {
+          "verdict": "accept",
+          "reason": "A real bug.",
+          "issue": 6
+        },
+        {
+          "verdict": "review",
+          "question": "Is this to be worked on? Its author, ann, is not part of the project, so a person has to decide. Triage would accept it: A real bug.",
+          "issue": 1
+        },
+        {
+          "verdict": "review",
+          "reason": "Same concern.",
+          "question": "Is this a duplicate of #1? That one waits for a decision, too.",
+          "issue": 2,
+          "duplicate_of": 1
+        },
+        {
+          "verdict": "review",
+          "question": "Is this to be worked on? Its author is not known, so a person has to decide. Triage would accept it: A real bug.",
+          "issue": 5
+        },
+        {
+          "verdict": "duplicate",
+          "reason": "Same concern.",
+          "issue": 7,
+          "duplicate_of": 3
+        }
+      ]
+    },
+    "backlog": {
+      "observed_at": "2026-12-17T10:07:00Z",
+      "tasks": {
+        "1": {
+          "author": {
+            "login": "ann",
+            "relation": "none"
+          },
+          "title": "Issue 1",
+          "number": 1
+        },
+        "2": {
+          "author": {
+            "login": "bob",
+            "relation": "member"
+          },
+          "title": "Issue 2",
+          "labels": [
+            "needs-review"
+          ],
+          "number": 2
+        },
+        "5": {
+          "author": {
+            "relation": "none"
+          },
+          "title": "Issue 5",
+          "labels": [
+            "needs-review"
+          ],
+          "number": 5
+        }
+      },
+      "repo": "o/r",
+      "viewer": "me",
+      "open_issues": [
+        1,
+        2,
+        5
+      ],
+      "scope": [
+        1,
+        2,
+        5
+      ],
+      "observed": true
+    },
+    "run": {
+      "started_at": "2026-12-17T10:00:00Z",
+      "config": {
+        "repo": "o/r",
+        "permission_mode": "auto",
+        "parallel": 1,
+        "update_every": 10,
+        "idle_exit": 0,
+        "no_merge": true,
+        "triage": true
+      },
+      "started": true,
+      "finished": false
+    }
+  }
+}

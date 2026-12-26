@@ -79,27 +79,31 @@ func review(issue int) TriageVerdict {
 }
 
 func TestTriage_OneBatchBesideAWorker(t *testing.T) {
+	me := &Author{Login: "me", Relation: AuthorOwner}
+	second := untriagedIssue(2)
+	second.Author = me
 	followUp := untriagedIssue(3)
+	followUp.Author = me
 	followUp.Labels = append(followUp.Labels, "follow-up")
 	followUp.Body = "<!-- follow-up-of: #1 -->"
 
-	s, cmds := triagingRun(t, TaskObserved{Number: 1}, untriagedIssue(2), followUp)
+	s, cmds := triagingRun(t, TaskObserved{Number: 1}, second, followUp)
 	assert.ElementsMatch(t, []string{"run_triage", "start_worker/1"}, cmds, "the triage takes no slot")
 
 	p := payload[RunTriage](t, &s.state, "run_triage")
-	assert.Equal(t, []TriageTask{{Issue: 2}, {Issue: 3, Source: 1}}, p.Tasks)
+	assert.Equal(t, []TriageTask{{Issue: 2, Author: me}, {Issue: 3, Source: 1, Author: me}}, p.Tasks)
 	assert.Equal(t, s.state.Backlog.ObservedAt.Add(-closedWindow), p.ClosedSince)
 
 	s.do(time.Minute, EventTriageStarted, NewTriageStarted(&p))
 	assert.Equal(t, []int{2, 3}, s.state.Triage.Judging)
 
 	// An issue that comes meanwhile waits for the next session.
-	assert.NotContains(t, s.reads(2*time.Minute, TaskObserved{Number: 1}, untriagedIssue(2), followUp, untriagedIssue(4)), "run_triage")
+	assert.NotContains(t, s.reads(2*time.Minute, TaskObserved{Number: 1}, second, followUp, untriagedIssue(4)), "run_triage")
 
 	assert.Empty(t, s.do(3*time.Minute, EventTriageFinished, TriageFinished{Verdicts: []TriageVerdict{review(2), accept(3)}}),
 		"the issues are looked at again first")
 
-	cmds = s.reads(3*time.Minute, TaskObserved{Number: 1}, untriagedIssue(2), followUp)
+	cmds = s.reads(3*time.Minute, TaskObserved{Number: 1}, second, followUp)
 	assert.Equal(t, []string{"apply_verdict/3", "apply_verdict/2"}, cmds[:2], "accepted ones first")
 }
 
