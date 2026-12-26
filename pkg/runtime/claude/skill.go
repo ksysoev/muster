@@ -68,7 +68,8 @@ func readRules(path string) string {
 
 	if filepath.Base(path) == workfiles.SkillFile {
 		dir := filepath.Dir(path)
-		rules = append([]string{readRule(dir, "/**"), readRule(resolvePath(dir), "/**")}, linkRules(resolvePath(dir))...)
+		links, _ := linkRules(resolvePath(dir))
+		rules = append([]string{readRule(dir, "/**"), readRule(resolvePath(dir), "/**")}, links...)
 	}
 
 	var unique []string
@@ -83,12 +84,10 @@ func readRules(path string) string {
 }
 
 // linkRules returns the rules for what the links in the skill directory dir lead to outside it, as when a dotfiles
-// manager links every file of a skill. What cannot be read is skipped: the worker has to ask for it.
-func linkRules(dir string) []string {
-	var (
-		rules []string
-		seen  int
-	)
+// manager links every file of a skill. What cannot be read is skipped: the worker has to ask for it. whole is false when
+// dir has more than maxSkillEntries files and directories, so that not all were looked at.
+func linkRules(dir string) (rules []string, whole bool) {
+	seen := 0
 
 	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		seen++
@@ -103,7 +102,7 @@ func linkRules(dir string) []string {
 		return nil
 	})
 
-	return rules
+	return rules, seen <= maxSkillEntries
 }
 
 // linkRule returns the rule for what the link at path leads to, or none when that is in the directory dir or is not there.

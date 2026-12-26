@@ -100,7 +100,16 @@ func (a *Advisor) skillFor(copied string) (string, error) {
 		return "", noSkillError(a.skill.Name, roots)
 	}
 
-	return readableSkill(path, copied)
+	return readableSkill(path, a.dir, copied)
+}
+
+// CheckSkill returns an error when no session could be given the skill, although it is there: when it is too large, or when
+// the session would see the checkout with it. It returns an error wrapping ErrNoSkill for an installed one that is not there.
+func (a *Advisor) CheckSkill() error {
+	copied := filepath.Join(a.work, "skill")
+	_, err := a.skillFor(copied)
+
+	return errors.Join(err, os.RemoveAll(copied))
 }
 
 // args returns the arguments of a session that follows the skill in the file skill and reads the facts in dir. It has the

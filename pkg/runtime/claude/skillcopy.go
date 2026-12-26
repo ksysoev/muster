@@ -11,21 +11,36 @@ import (
 	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 )
 
-// errSkillFile is wrapped by the error for a skill file that cannot be copied for a triage session.
-var errSkillFile = errors.New("not a regular file of at most 1 MiB")
+// The errors for a triage skill that a session cannot be given.
+var (
+	errSkillFile    = errors.New("not a regular file of at most 1 MiB")
+	errSkillTooMany = errors.New("the directory of the skill has more than 1000 files, put the skill in a directory of its own")
+	errSkillExposes = errors.New("the triage session can read everything next to a SKILL.md, and next to this one is the checkout: " +
+		"put the skill in a directory of its own")
+)
+
+// gitDir is the entry of a clone that holds its git directory, or says where that is.
+const gitDir = ".git"
 
 // readableSkill returns the path of the skill file at path for a session that can read whole directories only, and none of
 // their links that lead elsewhere. The directory of the path returned holds nothing but the skill.
 //
-// That is the file itself when it is named SKILL.md, and so has a directory of its own, without such links. Any other file
-// may be next to files that have nothing to do with it, which the session must not see. Then the skill is copied to
-// the directory dest, which is made anew.
-func readableSkill(path, dest string) (string, error) {
+// That is the file itself when it is named SKILL.md, and so has a directory of its own, without such links and without a git
+// directory. Any other file may be next to files that have nothing to do with it, which the session must not see. Then the
+// skill is copied to the directory dest, which is made anew. A SKILL.md whose directory has the directory checkout in it is
+// refused, as the session must not see that.
+func readableSkill(path, checkout, dest string) (string, error) {
 	dir, name := resolvePath(filepath.Dir(path)), filepath.Base(path)
 	whole := name == workfiles.SkillFile
 
-	if whole && len(linkRules(dir)) == 0 {
-		return filepath.Join(dir, name), nil
+	if whole {
+		if rel, err := filepath.Rel(dir, resolvePath(checkout)); err == nil && filepath.IsLocal(rel) {
+			return "", fmt.Errorf("%w: %s", errSkillExposes, path)
+		}
+
+		if links, all := linkRules(dir); all && len(links) == 0 && isGone(filepath.Join(dir, gitDir)) {
+			return filepath.Join(dir, name), nil
+		}
 	}
 
 	if err := os.RemoveAll(dest); err != nil {
@@ -36,35 +51,39 @@ func readableSkill(path, dest string) (string, error) {
 		return "", fmt.Errorf("failed to make the directory for the triage skill: %w", err)
 	}
 
-	// The skill file comes first, so that the limit on the others never leaves it out.
+	// The skill cannot do without its own file, unlike the others.
 	if err := copyFile(filepath.Join(dir, name), filepath.Join(dest, name)); err != nil {
 		return "", fmt.Errorf("failed to copy the triage skill: %w", err)
 	}
 
 	if whole {
 		left := maxSkillEntries
-		copyDir(dir, dest, &left)
+		if err := copyDir(dir, dest, &left); err != nil {
+			return "", err
+		}
 	}
 
 	return filepath.Join(resolvePath(dest), name), nil
 }
 
 // copyDir copies the files in src that are not in dest yet, at any depth, to dest, and what links lead to in place of the
-// links. left is how many more files and directories are copied, which also ends a circle of links. The skill may do
-// without a file that cannot be copied, so that is only logged.
-func copyDir(src, dest string, left *int) {
+// links, but no git directory. left is how many more files and directories may be copied. When there are more, as in a circle
+// of links, it returns errSkillTooMany. The skill may do without a file that cannot be copied, so that is only logged.
+func copyDir(src, dest string, left *int) error {
 	entries, err := os.ReadDir(src)
 	if err != nil {
 		slog.Warn("Directory of the triage skill not copied", slog.String("path", src), slog.Any("error", err))
 
-		return
+		return nil
 	}
 
 	for _, entry := range entries {
-		if *left <= 0 {
-			slog.Warn("Triage skill not copied as a whole, it has too many files", slog.String("path", src))
+		if entry.Name() == gitDir {
+			continue
+		}
 
-			return
+		if *left <= 0 {
+			return fmt.Errorf("%w: %s", errSkillTooMany, src)
 		}
 
 		*left--
@@ -78,8 +97,12 @@ func copyDir(src, dest string, left *int) {
 
 		switch {
 		case err == nil && info.IsDir():
-			if err = os.Mkdir(to, 0o700); err == nil {
-				copyDir(from, to, left)
+			if err = os.Mkdir(to, 0o700); err != nil {
+				break
+			}
+
+			if err := copyDir(from, to, left); err != nil {
+				return err
 			}
 		case err == nil:
 			err = copyFile(from, to)
@@ -89,6 +112,8 @@ func copyDir(src, dest string, left *int) {
 			slog.Warn("File of the triage skill not copied", slog.String("path", from), slog.Any("error", err))
 		}
 	}
+
+	return nil
 }
 
 // copyFile copies the regular file at src, or the one that a link there leads to, to dest.

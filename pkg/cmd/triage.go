@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -56,10 +58,14 @@ func newTriage(cfg *runConfig, tracker core.TriageTracker, stateHome, runDir str
 		return triagePorts{}, err
 	}
 
-	return triagePorts{
-		advisor: claude.NewAdvisor(claude.ExecRunner{}, cfg.Checkout, configDir, skill, filepath.Join(runDir, "triage")),
-		tracker: tracker, skill: skill.Name,
-	}, nil
+	advisor := claude.NewAdvisor(claude.ExecRunner{}, cfg.Checkout, configDir, skill, filepath.Join(runDir, "triage"))
+
+	// A skill that is not installed is left to the other checks before a run, which report all that is missing together.
+	if err := advisor.CheckSkill(); err != nil && !errors.Is(err, claude.ErrNoSkill) {
+		return triagePorts{}, fmt.Errorf("nothing was started: invalid %s: %w", keyTriageSkill, err)
+	}
+
+	return triagePorts{advisor: advisor, tracker: tracker, skill: skill.Name}, nil
 }
 
 // triage prints the step of the triage that e records, where s is the state after e.

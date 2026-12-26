@@ -322,6 +322,8 @@ func TestRun_TriageSkillRefused(t *testing.T) {
 			"startup checks failed, nothing was started", "skill not found for Claude Code: there is no gone/SKILL.md in ", ".claude/skills",
 		}},
 		{name: "no file", value: "./gone.md", want: []string{"nothing was started: invalid triage_skill: ", "/gone.md"}},
+		{name: "too large", value: "./large.md", want: []string{"nothing was started: invalid triage_skill: ", "at most 1 MiB"}},
+		{name: "in the checkout itself", value: "./SKILL.md", want: []string{"nothing was started: invalid triage_skill: ", "the checkout"}},
 		{name: "empty", want: []string{"invalid triage_skill: it is empty"}},
 		{name: "no name", value: "a b", want: []string{`invalid triage_skill "a b"`}},
 	}
@@ -329,6 +331,8 @@ func TestRun_TriageSkillRefused(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			w := followUpWorld(t)
+			w.write(t, "x", w.repo, "SKILL.md")
+			w.write(t, strings.Repeat("x", 1<<20+1), w.repo, "large.md")
 
 			var out output
 
