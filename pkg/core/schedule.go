@@ -136,7 +136,8 @@ func (sc *schedule) next() (int, bool) {
 			continue
 		}
 
-		if !sc.state.awaitsDetail(number) {
+		// One that is to be closed may be closed already, which the engine finds out first.
+		if !sc.state.closesDuplicate(number) && !sc.state.awaitsDetail(number) {
 			return number, true
 		}
 	}

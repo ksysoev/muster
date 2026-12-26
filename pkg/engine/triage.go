@@ -208,8 +208,15 @@ func (e *Engine) closeDuplicate(
 		}
 
 		return core.VerdictClosedDuplicate, nil
-	case !state.Open, !waits, state.HasPR, state.Reopened:
-		// Whoever reopened it after an earlier try had closed it does not take it for a duplicate.
+	case !state.Open, !waits, state.HasPR:
+		return core.VerdictLeftAlone, nil
+	case state.Reopened:
+		// Whoever reopened it after an earlier try had closed it does not take it for a duplicate. The label is what that
+		// try left over, and would have the issue judged and closed again.
+		if err := e.cfg.TriageTracker.RemoveLabel(ctx, p.Repo, p.Issue, p.RemoveLabel); err != nil {
+			return "", err
+		}
+
 		return core.VerdictLeftAlone, nil
 	}
 

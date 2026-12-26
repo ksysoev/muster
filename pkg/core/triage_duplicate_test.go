@@ -249,3 +249,12 @@ func TestTriage_DuplicateOfAnOlderVersion(t *testing.T) {
 	assert.Equal(t, TriageReview, s.state.Triage.Verdicts[0].Decision)
 	assert.Equal(t, "Is this a duplicate of #9?", s.state.triageQuestion(2))
 }
+
+// GitHub shows an issue as ready that muster may have closed without recording it. It is looked at before it is started.
+func TestTriage_DuplicateIsNotStartedBeforeItIsSettled(t *testing.T) {
+	s := duplicateRun(t)
+	assert.Equal(t, []string{"apply_verdict/2"}, s.reads(5*time.Minute, TaskObserved{Number: 2}))
+
+	s.do(6*time.Minute, EventVerdictApplied, VerdictSettled{Issue: 2, Decision: TriageDuplicate, Outcome: VerdictLeftAlone})
+	assert.Equal(t, []string{"start_worker/2"}, s.reads(7*time.Minute, TaskObserved{Number: 2}))
+}

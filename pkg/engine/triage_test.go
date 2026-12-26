@@ -434,7 +434,7 @@ func TestEngine_Triage_DuplicateSteps(t *testing.T) {
 		{name: "closed by someone else", issue: core.IssueState{Exists: true, Labels: labels}, want: core.VerdictLeftAlone},
 		{name: "lost the label", issue: commented, want: core.VerdictLeftAlone},
 		{
-			name: "reopened after an earlier close", want: core.VerdictLeftAlone,
+			name: "reopened after an earlier close", want: core.VerdictLeftAlone, calls: []string{"RemoveLabel 7"},
 			issue: core.IssueState{Exists: true, Open: true, Commented: true, Reopened: true, Labels: labels},
 		},
 		{
