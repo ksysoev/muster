@@ -71,6 +71,55 @@ func (_c *MockTriageTracker_AddLabel_Call) RunAndReturn(run func(context.Context
 	return _c
 }
 
+// CloseDuplicate provides a mock function with given fields: ctx, repo, issue, original
+func (_m *MockTriageTracker) CloseDuplicate(ctx context.Context, repo string, issue int, original int) error {
+	ret := _m.Called(ctx, repo, issue, original)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CloseDuplicate")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, string, int, int) error); ok {
+		r0 = rf(ctx, repo, issue, original)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// MockTriageTracker_CloseDuplicate_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CloseDuplicate'
+type MockTriageTracker_CloseDuplicate_Call struct {
+	*mock.Call
+}
+
+// CloseDuplicate is a helper method to define mock.On call
+//   - ctx context.Context
+//   - repo string
+//   - issue int
+//   - original int
+func (_e *MockTriageTracker_Expecter) CloseDuplicate(ctx interface{}, repo interface{}, issue interface{}, original interface{}) *MockTriageTracker_CloseDuplicate_Call {
+	return &MockTriageTracker_CloseDuplicate_Call{Call: _e.mock.On("CloseDuplicate", ctx, repo, issue, original)}
+}
+
+func (_c *MockTriageTracker_CloseDuplicate_Call) Run(run func(ctx context.Context, repo string, issue int, original int)) *MockTriageTracker_CloseDuplicate_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(string), args[2].(int), args[3].(int))
+	})
+	return _c
+}
+
+func (_c *MockTriageTracker_CloseDuplicate_Call) Return(_a0 error) *MockTriageTracker_CloseDuplicate_Call {
+	_c.Call.Return(_a0)
+	return _c
+}
+
+func (_c *MockTriageTracker_CloseDuplicate_Call) RunAndReturn(run func(context.Context, string, int, int) error) *MockTriageTracker_CloseDuplicate_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // CommentIssue provides a mock function with given fields: ctx, repo, issue, body
 func (_m *MockTriageTracker) CommentIssue(ctx context.Context, repo string, issue int, body string) error {
 	ret := _m.Called(ctx, repo, issue, body)

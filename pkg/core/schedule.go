@@ -128,8 +128,12 @@ func newSchedule(s *State) *schedule {
 // next returns the first ready issue of the queue that had no worker yet.
 func (sc *schedule) next() (int, bool) {
 	for i := range sc.queue {
-		if _, ok := sc.state.Workers[sc.queue[i].Number]; !ok && sc.queue[i].Status == StatusReady {
-			return sc.queue[i].Number, true
+		number := sc.queue[i].Number
+
+		// GitHub may still show an issue as open that muster closed a moment ago.
+		t := sc.state.Triage.Issues[number]
+		if _, ok := sc.state.Workers[number]; !ok && sc.queue[i].Status == StatusReady && !t.closedLately() {
+			return number, true
 		}
 	}
 

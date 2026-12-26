@@ -1,0 +1,247 @@
+package core
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func duplicate(issue, original int) TriageVerdict {
+	return TriageVerdict{Issue: issue, Decision: TriageDuplicate, Original: original, Reason: "Same crash."}
+}
+
+// duplicateRun is a run whose session said that issue 2 is a duplicate of issue 9, and that read the backlog again.
+func duplicateRun(t *testing.T) *story {
+	t.Helper()
+
+	s, _ := triagingRun(t, untriagedIssue(2), TaskObserved{Number: 9, Labels: []string{"needs-review"}})
+	s.judged(2*time.Minute, []int{2}, TriageFinished{Verdicts: []TriageVerdict{duplicate(2, 9)}})
+	s.reads(4*time.Minute, untriagedIssue(2), TaskObserved{Number: 9, Labels: []string{"needs-review"}})
+
+	return s
+}
+
+// closed records that issue 2 was closed.
+func (s *story) closed(at time.Duration) {
+	s.t.Helper()
+	s.do(at, EventVerdictApplied, VerdictSettled{Issue: 2, Decision: TriageDuplicate, Outcome: VerdictClosedDuplicate})
+}
+
+func TestTriage_DuplicateIsClosed(t *testing.T) {
+	s := duplicateRun(t)
+
+	p := payload[ApplyVerdict](t, &s.state, "apply_verdict/2")
+	assert.Equal(t, "**Triage: duplicate of #9.** Same crash.\n\n"+p.Marker, p.Comment)
+	assert.Nil(t, p.AddLabel)
+	require.NotNil(t, p.Duplicate)
+	assert.Equal(t, DuplicateOf{Original: 9, Marker: p.Duplicate.Marker}, *p.Duplicate, "nothing new for the original")
+
+	s.closed(5 * time.Minute)
+	assert.Equal(t, []TriageVerdict{duplicate(2, 9)}, s.state.Triage.Verdicts)
+
+	// GitHub may show it as open without the label for a moment.
+	reviewed := TaskObserved{Number: 9, Labels: []string{"needs-review"}}
+	assert.NotContains(t, s.reads(6*time.Minute, TaskObserved{Number: 2}, reviewed), "start_worker/2")
+	assert.Empty(t, BacklogChanges(&s.state))
+
+	assert.Equal(t, []string{"finish_run"}, s.reads(7*time.Minute, reviewed))
+	assert.Empty(t, BacklogChanges(&s.state), "the user was told by the verdict")
+	assert.False(t, TriageUnsettled(&s.state))
+
+	// Someone reopens it.
+	assert.Contains(t, s.reads(8*time.Minute, TaskObserved{Number: 2}, reviewed), "start_worker/2")
+	assert.Contains(t, s.reads(9*time.Minute, untriagedIssue(2), reviewed), "run_triage")
+}
+
+// An issue that is reopened before any read showed it closed is taken up again once the lag of GitHub cannot explain it.
+func TestTriage_DuplicateReopenedAtOnce(t *testing.T) {
+	for name, tt := range map[string]struct {
+		want string
+		task TaskObserved
+	}{
+		"with the label":    {task: untriagedIssue(2), want: "run_triage"},
+		"without the label": {task: TaskObserved{Number: 2}, want: "start_worker/2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := duplicateRun(t)
+			s.closed(5 * time.Minute)
+			assert.Empty(t, s.reads(6*time.Minute, tt.task))
+			assert.Equal(t, []string{tt.want}, s.reads(5*time.Minute+closeGrace, tt.task))
+		})
+	}
+}
+
+func TestTriage_DuplicateDetailGoesToTheOriginal(t *testing.T) {
+	s, _ := triagingRun(t, untriagedIssue(1), untriagedIssue(2))
+	v := duplicate(2, 1)
+	v.Detail = "Also on Linux, says @ann."
+	s.judged(2*time.Minute, []int{1, 2}, TriageFinished{Verdicts: []TriageVerdict{v, accept(1)}})
+
+	accepted := payload[ApplyVerdict](t, &s.state, "apply_verdict/1")
+	assert.Equal(t, []string{"apply_verdict/1"}, s.reads(3*time.Minute, untriagedIssue(1), untriagedIssue(2)),
+		"the duplicate waits until its original is accepted")
+
+	s.do(4*time.Minute, EventVerdictApplied, VerdictSettled{Issue: 1, Decision: TriageAccept, Outcome: VerdictApplied})
+	assert.Contains(t, s.reads(5*time.Minute, TaskObserved{Number: 1}, untriagedIssue(2)), "apply_verdict/2")
+
+	p := payload[ApplyVerdict](t, &s.state, "apply_verdict/2")
+	assert.Equal(t, "**Triage: #2 is a duplicate of this issue.** What it adds: Also on Linux, says @\u200bann.\n\n"+p.Duplicate.Marker,
+		p.Duplicate.Comment)
+	assert.NotContains(t, accepted.Comment, p.Duplicate.Marker, "the comment of the original's own verdict is another one")
+	assert.NotEqual(t, p.Marker, p.Duplicate.Marker)
+}
+
+// A duplicate does not wait for ever for an original whose verdict GitHub refuses.
+func TestTriage_DuplicateOfOneThatCannotBeAccepted(t *testing.T) {
+	s, _ := triagingRun(t, untriagedIssue(1), untriagedIssue(2))
+	s.judged(2*time.Minute, []int{1, 2}, TriageFinished{Verdicts: []TriageVerdict{duplicate(2, 1), accept(1)}})
+
+	var cmds []string
+
+	for i := range MaxApplyTries {
+		at := time.Duration(4+2*i) * time.Minute
+		s.do(at, EventVerdictFailed, VerdictFailed{Issue: 1, Reason: "HTTP 502"})
+		cmds = s.reads(at+time.Minute, untriagedIssue(1), untriagedIssue(2))
+	}
+
+	assert.Equal(t, []string{"apply_verdict/2"}, cmds)
+}
+
+func TestTriage_DoubtfulDuplicateIsNotClosed(t *testing.T) {
+	elsewhere := duplicate(1, 0)
+	elsewhere.OriginalText = "o/other#5"
+
+	tests := []struct {
+		name     string
+		want     string
+		verdicts []TriageVerdict
+	}{
+		{
+			name: "itself", verdicts: []TriageVerdict{duplicate(1, 1), accept(2)},
+			want: "Which issue is this a duplicate of, if any? Triage named this one itself.",
+		},
+		{
+			name: "of another repository", verdicts: []TriageVerdict{elsewhere, accept(2)},
+			want: "Is this a duplicate of o/other#5, which is no issue of this repository?",
+		},
+		{
+			name: "of a duplicate", verdicts: []TriageVerdict{duplicate(1, 2), duplicate(2, 9)},
+			want: "Is this a duplicate of #2? Triage took that for a duplicate as well.",
+		},
+		{
+			name: "of each other", verdicts: []TriageVerdict{duplicate(1, 2), duplicate(2, 1)},
+			want: "Is this a duplicate of #2? Triage took that for a duplicate as well.",
+		},
+		{
+			name: "of one to review", verdicts: []TriageVerdict{duplicate(1, 2), review(2)},
+			want: "Is this a duplicate of #2? That one waits for a decision, too.",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _ := triagingRun(t, untriagedIssue(1), untriagedIssue(2))
+			s.judged(2*time.Minute, []int{1, 2}, TriageFinished{Verdicts: tt.verdicts})
+
+			p := payload[ApplyVerdict](t, &s.state, "apply_verdict/1")
+			assert.Nil(t, p.Duplicate)
+			require.NotNil(t, p.AddLabel)
+			assert.Equal(t, "needs-review", p.AddLabel.Name)
+			assert.Equal(t, "**Triage: needs review.** "+tt.want+"\n\nSame crash.\n\n"+p.Marker, p.Comment)
+		})
+	}
+}
+
+func TestTriage_OriginalIsNotOpen(t *testing.T) {
+	for outcome, want := range map[VerdictOutcome]string{
+		VerdictOriginalClosed:  "#9 is closed. Does it really cover this issue?",
+		VerdictOriginalMissing: "Which issue is this a duplicate of, if any? Triage named #9, which is no issue of this repository.",
+	} {
+		t.Run(string(outcome), func(t *testing.T) {
+			s := duplicateRun(t)
+			before := payload[ApplyVerdict](t, &s.state, "apply_verdict/2").Marker
+
+			s.do(5*time.Minute, EventVerdictApplied, VerdictSettled{Issue: 2, Decision: TriageDuplicate, Outcome: outcome})
+			assert.Empty(t, s.state.Triage.Verdicts, "nothing was applied yet")
+			assert.Contains(t, s.reads(6*time.Minute, untriagedIssue(2)), "apply_verdict/2")
+
+			p := payload[ApplyVerdict](t, &s.state, "apply_verdict/2")
+			assert.Nil(t, p.Duplicate)
+			require.NotNil(t, p.AddLabel)
+			assert.Contains(t, p.Comment, "**Triage: needs review.** "+want)
+			assert.NotEqual(t, before, p.Marker, "the question is asked also when the comment about the duplicate was written")
+
+			s.do(7*time.Minute, EventVerdictApplied, VerdictSettled{Issue: 2, Decision: TriageReview, Outcome: VerdictApplied})
+			s.reads(8*time.Minute, TaskObserved{Number: 2, Labels: []string{"needs-review"}})
+			assert.Equal(t, []AttentionOpened{{Kind: AttentionNeedsReview, Issue: 2, Why: want}}, issueAttention(&s.state))
+		})
+	}
+}
+
+// An issue that a worker is on is not closed, however the worker came to it.
+func TestTriage_DuplicateWithAWorker(t *testing.T) {
+	s := duplicateRun(t)
+	require.True(t, VerdictWaits(&s.state, 2))
+
+	s.state.Workers = map[int]Worker{2: {Issue: 2, ID: "aaaa0001", Phase: PhaseWorking}}
+	assert.False(t, VerdictWaits(&s.state, 2))
+
+	cmds, err := verdictCommands(&s.state)
+	require.NoError(t, err)
+	assert.Empty(t, cmds)
+
+	s.reads(5*time.Minute, untriagedIssue(2))
+	assert.False(t, Triaging(&s.state), "the verdict is dropped")
+}
+
+func TestTriage_DuplicateWithAPullRequest(t *testing.T) {
+	s := duplicateRun(t)
+	withPR := untriagedIssue(2)
+	withPR.ClosingPRs = []PullRef{{Number: 40, Open: true}}
+
+	assert.NotContains(t, s.reads(5*time.Minute, withPR), "apply_verdict/2")
+	assert.False(t, VerdictWaits(&s.state, 2))
+}
+
+// An issue that is closed when the run goes on may have been closed by muster, which could not record it.
+func TestTriage_DuplicateResumedAfterTheClose(t *testing.T) {
+	resumed := func(t *testing.T) *story {
+		t.Helper()
+
+		s := duplicateRun(t)
+		s.do(time.Hour, EventRunResumed, RunResumed{Config: s.state.Run.Config})
+		assert.Equal(t, []string{"apply_verdict/2"}, s.reads(time.Hour, TaskObserved{Number: 9, Labels: []string{"needs-review"}}))
+		assert.Empty(t, BacklogChanges(&s.state), "it is not reported as gone before it is known")
+
+		return s
+	}
+
+	t.Run("by muster", func(t *testing.T) {
+		s := resumed(t)
+		s.closed(time.Hour)
+
+		// Stopped once more before the next read.
+		s.do(2*time.Hour, EventRunResumed, RunResumed{Config: s.state.Run.Config})
+		assert.Equal(t, []string{"finish_run"}, s.reads(2*time.Hour, TaskObserved{Number: 9, Labels: []string{"needs-review"}}))
+		assert.Empty(t, BacklogChanges(&s.state))
+	})
+
+	t.Run("by someone else", func(t *testing.T) {
+		s := resumed(t)
+		s.do(time.Hour, EventVerdictApplied, VerdictSettled{Issue: 2, Decision: TriageDuplicate, Outcome: VerdictLeftAlone})
+		s.reads(time.Hour+time.Minute, TaskObserved{Number: 9, Labels: []string{"needs-review"}})
+		assert.Equal(t, []IssueChanged{{Kind: ChangeGone, Issue: 2}}, BacklogChanges(&s.state))
+	})
+}
+
+// Older versions asked a person about every duplicate, and a log of them is read the same way.
+func TestTriage_DuplicateOfAnOlderVersion(t *testing.T) {
+	s := duplicateRun(t)
+	s.do(5*time.Minute, EventVerdictApplied, VerdictSettled{Issue: 2, Decision: TriageDuplicate, Outcome: VerdictApplied})
+
+	require.Len(t, s.state.Triage.Verdicts, 1)
+	assert.Equal(t, TriageReview, s.state.Triage.Verdicts[0].Decision)
+	assert.Equal(t, "Is this a duplicate of #9?", s.state.triageQuestion(2))
+}

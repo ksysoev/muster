@@ -45,7 +45,7 @@ const (
 	TriageAccept TriageDecision = "accept"
 	// TriageReview is an issue that a person has to decide on.
 	TriageReview TriageDecision = "review"
-	// TriageDuplicate is an issue that another one covers. It is treated as TriageReview for now.
+	// TriageDuplicate is an issue that another open one covers. It is closed.
 	TriageDuplicate TriageDecision = "duplicate"
 )
 
@@ -59,25 +59,28 @@ type TriageVerdict struct {
 	Question string `json:"question,omitempty"`
 	// Detail is what a duplicate says that the original does not.
 	Detail string `json:"detail,omitempty"`
+	// OriginalText is what the session gave as the original of a duplicate when that is no issue number, such as an issue
+	// of another repository.
+	OriginalText string `json:"duplicate_of_text,omitempty"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`
 	// Original is the issue that covers a duplicate, 0 for the other decisions.
 	Original int `json:"duplicate_of,omitempty"`
 }
 
-// Accepted reports whether the issue can be worked on. Any other usable verdict leaves it to a person.
+// Accepted reports whether the issue can be worked on.
 func (v *TriageVerdict) Accepted() bool { return v.Decision == TriageAccept }
 
-// Ask returns the question a person has to answer, or "" for an issue that is accepted.
-func (v *TriageVerdict) Ask() string {
-	switch v.Decision {
-	case TriageReview:
-		return v.Question
-	case TriageDuplicate:
-		return "Is this a duplicate of #" + strconv.Itoa(v.Original) + "?"
-	default:
-		return ""
+// toReview returns v, a duplicate that is not to be closed, as a verdict that asks a person question.
+func (v *TriageVerdict) toReview(question string) TriageVerdict {
+	out := *v
+	out.Decision, out.Question, out.Detail = TriageReview, question, ""
+
+	if v.Detail != "" {
+		out.Reason += "\n\nWhat this issue adds: " + v.Detail
 	}
+
+	return out
 }
 
 // unusable says why v cannot be applied, or returns "" when it can.
@@ -89,8 +92,8 @@ func (v *TriageVerdict) unusable() string {
 			return "the verdict review has no question"
 		}
 	case TriageDuplicate:
-		if v.Original <= 0 || v.Original == v.Issue {
-			return "the verdict duplicate names no other issue"
+		if v.Original <= 0 && v.OriginalText == "" {
+			return "the verdict duplicate names no issue"
 		}
 	default:
 		return fmt.Sprintf("unknown verdict %q", v.Decision)
@@ -120,24 +123,32 @@ func (v *TriageVerdict) trimmed() TriageVerdict {
 	}
 
 	out := *v
-	out.Reason, out.Question, out.Detail = cut(v.Reason), cut(v.Question), cut(v.Detail)
+	out.Reason, out.Question, out.Detail, out.OriginalText = cut(v.Reason), cut(v.Question), cut(v.Detail), cut(v.OriginalText)
 
 	return out
 }
 
 // comment returns the body of the comment that tells about v on its issue. It ends in marker.
 func (v *TriageVerdict) comment(marker string) string {
-	parts := []string{"**Triage: accepted.** " + v.Reason}
-	if !v.Accepted() {
-		parts = []string{"**Triage: needs review.** " + v.Ask(), v.Reason}
+	var text string
+
+	switch v.Decision {
+	case TriageAccept:
+		text = "**Triage: accepted.** " + v.Reason
+	case TriageDuplicate:
+		text = "**Triage: duplicate of " + issueRef(v.Original) + ".** " + v.Reason
+	default:
+		text = "**Triage: needs review.** " + v.Question + "\n\n" + v.Reason
 	}
 
-	if v.Decision == TriageDuplicate && v.Detail != "" {
-		parts = append(parts, "What this issue adds: "+v.Detail)
-	}
-
-	return strings.Join(append(parts, marker), "\n\n")
+	return text + "\n\n" + marker
 }
+
+// issueRef returns issue as GitHub links it.
+func issueRef(issue int) string { return "#" + strconv.Itoa(issue) }
+
+// triageMarker returns the marker of the comment that key stands for.
+func triageMarker(key string) string { return "<!-- muster-triage: " + key + " -->" }
 
 // VerdictOutcome is what became of a verdict.
 type VerdictOutcome string
@@ -148,6 +159,14 @@ const (
 	VerdictApplied VerdictOutcome = "applied"
 	// VerdictLeftAlone is one whose issue was closed or lost the triage label before the verdict was applied.
 	VerdictLeftAlone VerdictOutcome = "left_alone"
+	// VerdictClosedDuplicate is a verdict TriageDuplicate that was commented on the issue, which is closed now.
+	VerdictClosedDuplicate VerdictOutcome = "closed"
+	// VerdictOriginalClosed is a verdict TriageDuplicate that was not applied, as the original is not open any more. A
+	// person is asked instead.
+	VerdictOriginalClosed VerdictOutcome = "original_closed"
+	// VerdictOriginalMissing is one that was not applied, as the repository has no issue with the number of the original. A
+	// person is asked instead.
+	VerdictOriginalMissing VerdictOutcome = "original_missing"
 )
 
 // Triage is what a run knows of the triage of its issues.
@@ -196,11 +215,26 @@ func (t *TriagedIssue) waits() bool {
 // lags reports whether the verdict of t was applied and no read of the backlog has shown that yet.
 func (t *TriagedIssue) lags() bool { return t.Outcome != "" && !t.Unlabeled && !t.Stuck }
 
-// VerdictWaits reports whether a verdict on issue is still to be applied.
+// closes reports whether the verdict of t is still to be applied and closes the issue.
+func (t *TriagedIssue) closes() bool { return t.waits() && t.Verdict.Decision == TriageDuplicate }
+
+// closedLately reports whether t was closed as a duplicate and no read of the backlog has shown that yet.
+func (t *TriagedIssue) closedLately() bool { return t.Outcome == VerdictClosedDuplicate && t.lags() }
+
+// VerdictWaits reports whether a verdict on issue is still to be applied. One that closes an issue with a worker is not.
 func VerdictWaits(s *State, issue int) bool {
 	t := s.Triage.Issues[issue]
+	_, taken := s.Workers[issue]
 
-	return t.waits()
+	return t.waits() && (!taken || !t.closes())
+}
+
+// closesDuplicate reports whether muster is about to close issue as a duplicate, or did so and was stopped before it could
+// record that.
+func (s *State) closesDuplicate(issue int) bool {
+	t := s.Triage.Issues[issue]
+
+	return s.Run.Config.Triage && t.closes()
 }
 
 // TriageTask is one issue to judge.
@@ -248,6 +282,8 @@ type ApplyVerdict struct {
 	// AddLabel is the label to add, or nil for none. It is added before RemoveLabel is removed, so that the issue is never
 	// without both and taken for one that can be started.
 	AddLabel *Label `json:"add_label,omitempty"`
+	// Duplicate says what the issue is closed as a duplicate of, or is nil for an issue that stays open.
+	Duplicate *DuplicateOf `json:"duplicate,omitempty"`
 	// Repo is the repository as "owner/repo".
 	Repo string `json:"repo"`
 	// Decision is the verdict.
@@ -260,6 +296,16 @@ type ApplyVerdict struct {
 	RemoveLabel string `json:"remove_label"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`
+}
+
+// DuplicateOf is what ApplyVerdict needs to close an issue as a duplicate.
+type DuplicateOf struct {
+	// Comment is the body of the comment on the original, which contains Marker. It is empty when there is nothing to add.
+	Comment string `json:"comment,omitempty"`
+	// Marker is a text that no other comment contains. An original with a comment that does is not commented again.
+	Marker string `json:"marker"`
+	// Original is the number of the issue that covers the duplicate. The duplicate is only closed while that is open.
+	Original int `json:"original"`
 }
 
 // TriageStarted is the payload of EventTriageStarted.
@@ -418,7 +464,7 @@ func (sc *schedule) triageCommands() ([]Command, error) {
 }
 
 // verdictCommands returns the commands that apply the verdicts that were not applied yet: accepted issues first, then
-// by number.
+// by number. A duplicate waits until its original was accepted on GitHub, too.
 func verdictCommands(s *State) ([]Command, error) {
 	if !s.Run.active() || !s.Run.Config.Triage {
 		return nil, nil
@@ -426,25 +472,17 @@ func verdictCommands(s *State) ([]Command, error) {
 
 	var accepts, others []Command
 
-	rules := DefaultRules()
-
 	for _, issue := range slices.Sorted(maps.Keys(s.Triage.Issues)) {
 		t := s.Triage.Issues[issue]
-		if !t.waits() {
+		if !VerdictWaits(s, issue) {
 			continue
 		}
 
-		marker := "<!-- muster-triage: " + t.Key + " -->"
-		p := ApplyVerdict{
-			Repo: s.Backlog.Repo, Issue: issue, Decision: t.Verdict.Decision, Comment: t.Verdict.comment(marker), Marker: marker,
-			RemoveLabel: rules.TriageLabel,
+		if original := s.Triage.Issues[t.Verdict.Original]; t.closes() && original.waits() && original.Verdict.Accepted() {
+			continue
 		}
 
-		if !t.Verdict.Accepted() {
-			p.AddLabel = &Label{Name: rules.ReviewLabel, Color: "d93f0b", Description: "Waits for a person to decide"}
-		}
-
-		cmd, err := newCommand("apply_verdict/"+strconv.Itoa(issue), CommandApplyVerdict, p)
+		cmd, err := newCommand("apply_verdict/"+strconv.Itoa(issue), CommandApplyVerdict, t.apply(s.Backlog.Repo))
 		if err != nil {
 			return nil, err
 		}
@@ -457,6 +495,30 @@ func verdictCommands(s *State) ([]Command, error) {
 	}
 
 	return append(accepts, others...), nil
+}
+
+// apply returns what applies the verdict of t to its issue in repo.
+func (t *TriagedIssue) apply(repo string) ApplyVerdict {
+	v, rules, marker := t.Verdict, DefaultRules(), triageMarker(t.Key)
+
+	p := ApplyVerdict{
+		Repo: repo, Issue: v.Issue, Decision: v.Decision, Comment: v.comment(marker), Marker: marker, RemoveLabel: rules.TriageLabel,
+	}
+
+	switch v.Decision {
+	case TriageReview:
+		p.AddLabel = &Label{Name: rules.ReviewLabel, Color: "d93f0b", Description: "Waits for a person to decide"}
+	case TriageDuplicate:
+		// The verdicts of a session share their key, and the original may have a comment about its own.
+		p.Duplicate = &DuplicateOf{Original: v.Original, Marker: triageMarker(t.Key + " duplicate " + strconv.Itoa(v.Issue))}
+		if v.Detail != "" {
+			p.Duplicate.Comment = "**Triage: " + issueRef(v.Issue) + " is a duplicate of this issue.** What it adds: " + v.Detail +
+				"\n\n" + p.Duplicate.Marker
+		}
+	default:
+	}
+
+	return p
 }
 
 // withVerdicts returns the commands that apply the verdicts that were not applied yet, followed by those of decide.
@@ -523,11 +585,23 @@ func applyTriageFinished(s *State, e *Event) error {
 		return err
 	}
 
+	batch := make(map[int]TriageDecision, len(s.Triage.Judging))
+
+	for _, issue := range s.Triage.Judging {
+		if verdict, reason := usableVerdict(&p, issue); reason == "" {
+			batch[issue] = verdict.Decision
+		}
+	}
+
 	for _, issue := range s.Triage.Judging {
 		t := s.Triage.Issues[issue]
 
 		verdict, reason := usableVerdict(&p, issue)
 		if reason == "" {
+			if question := verdict.doubt(batch); question != "" {
+				verdict = verdict.toReview(question)
+			}
+
 			t.Verdict, t.Reason = &verdict, ""
 			t.Key = strconv.FormatInt(e.Time.Unix(), 10) + "-" + strconv.FormatUint(e.Seq, 10)
 		} else {
@@ -542,6 +616,29 @@ func applyTriageFinished(s *State, e *Event) error {
 	s.Backlog.Stale = true
 
 	return nil
+}
+
+// doubt returns what a person is asked about v when it is a duplicate that cannot be closed whatever GitHub says, or "".
+// batch holds the usable verdicts of the session.
+func (v *TriageVerdict) doubt(batch map[int]TriageDecision) string {
+	if v.Decision != TriageDuplicate {
+		return ""
+	}
+
+	original := issueRef(v.Original)
+
+	switch decision := batch[v.Original]; {
+	case v.Original <= 0:
+		return "Is this a duplicate of " + v.OriginalText + ", which is no issue of this repository?"
+	case v.Original == v.Issue:
+		return "Which issue is this a duplicate of, if any? Triage named this one itself."
+	case decision == TriageDuplicate:
+		return "Is this a duplicate of " + original + "? Triage took that for a duplicate as well."
+	case decision == TriageReview:
+		return "Is this a duplicate of " + original + "? That one waits for a decision, too."
+	default:
+		return ""
+	}
 }
 
 // usableVerdict returns the verdict of p for issue, or why there is none that can be used.
@@ -594,18 +691,64 @@ func applyVerdictApplied(s *State, e *Event) error {
 		return err
 	}
 
-	switch p.Outcome {
-	case VerdictApplied:
-		s.Triage.Verdicts = append(slices.Clone(s.Triage.Verdicts), *t.Verdict)
-		t.Rounds++
-	case VerdictLeftAlone:
-	default:
-		return invalidEvent(e, fmt.Sprintf("unknown outcome %q", p.Outcome))
+	if question, asks := duplicateQuestion(p.Outcome, t.Verdict); asks {
+		// The question gets a comment of its own, also when the one about the duplicate was written already.
+		review := t.Verdict.toReview(question)
+		t.Verdict, t.Key, t.Failures, t.Reason = &review, t.Key+" review", 0, ""
+	} else {
+		if err := t.settle(s, p.Outcome); err != nil {
+			return invalidEvent(e, err.Error())
+		}
+
+		t.Outcome, t.SettledAt, t.Reason = p.Outcome, e.Time, ""
 	}
 
-	t.Outcome, t.SettledAt, t.Reason = p.Outcome, e.Time, ""
 	s.setTriaged(p.Issue, &t)
 	s.Backlog.Stale = true
+
+	return nil
+}
+
+// duplicateQuestion returns what a person is asked about the duplicate v when outcome says that its original does not
+// allow to close it. It returns false for any other outcome or verdict.
+func duplicateQuestion(outcome VerdictOutcome, v *TriageVerdict) (string, bool) {
+	original := issueRef(v.Original)
+
+	switch {
+	case v.Decision != TriageDuplicate:
+		return "", false
+	case outcome == VerdictOriginalClosed:
+		return original + " is closed. Does it really cover this issue?", true
+	case outcome == VerdictOriginalMissing:
+		return "Which issue is this a duplicate of, if any? Triage named " + original + ", which is no issue of this repository.", true
+	default:
+		return "", false
+	}
+}
+
+// settle adds the verdict of t to those of the run when outcome says that it was applied. It returns an error for an
+// outcome that the verdict cannot have.
+func (t *TriagedIssue) settle(s *State, outcome VerdictOutcome) error {
+	v := *t.Verdict
+
+	switch {
+	case outcome == VerdictLeftAlone:
+		return nil
+	case outcome == VerdictApplied && v.Decision == TriageDuplicate:
+		// Older versions left duplicates to a person.
+		v = v.toReview("Is this a duplicate of " + issueRef(v.Original) + "?")
+		t.Verdict = &v
+	case outcome == VerdictApplied:
+	case outcome == VerdictClosedDuplicate && v.Decision == TriageDuplicate:
+		// The user is told of it now, and not once more when it is gone from the backlog.
+		s.Seen = maps.Clone(s.Seen)
+		delete(s.Seen, v.Issue)
+	default:
+		return fmt.Errorf("a verdict %s cannot be %q", v.Decision, outcome)
+	}
+
+	s.Triage.Verdicts = append(slices.Clone(s.Triage.Verdicts), v)
+	t.Rounds++
 
 	return nil
 }
@@ -647,6 +790,16 @@ func (s *State) followTriage(queue []QueueItem) (settled []int) {
 		t := s.Triage.Issues[issue]
 
 		next := t.after(items[issue], s.Backlog.ObservedAt)
+
+		switch {
+		case !t.closes():
+		case !VerdictWaits(s, issue):
+			next = TriagedIssue{Rounds: t.Rounds}
+		case items[issue] == nil && !slices.Contains(s.Backlog.OpenIssues, issue):
+			// It may be muster that closed it before it was stopped. That is found out when the verdict is applied.
+			next = t
+		}
+
 		if next.Unlabeled && !t.Unlabeled && t.Outcome == VerdictApplied {
 			settled = append(settled, issue)
 		}
@@ -671,13 +824,15 @@ func (t *TriagedIssue) after(item *QueueItem, now time.Time) TriagedIssue {
 		if item == nil || (labeled && item.Status != StatusNeedsTriage) {
 			return anew
 		}
+	case t.closedLately() && item != nil && now.Sub(t.SettledAt) < closeGrace:
+		// GitHub may still show it as open for a moment.
 	case t.Outcome != "" && !labeled:
 		next.Unlabeled = true
 	case t.Unlabeled:
 		return anew
 	case t.lags() && now.Sub(t.SettledAt) >= closeGrace:
 		// GitHub may show an old label for a moment, but not for so long.
-		if t.Outcome == VerdictLeftAlone {
+		if t.Outcome == VerdictLeftAlone || t.Outcome == VerdictClosedDuplicate {
 			return anew
 		}
 
@@ -702,7 +857,7 @@ func (sc *schedule) triageHolds(issue int) bool {
 // triageQuestion returns the question that triage asked about issue when it left the issue to a person, or "".
 func (s *State) triageQuestion(issue int) string {
 	if t := s.Triage.Issues[issue]; t.Outcome == VerdictApplied {
-		return t.Verdict.Ask()
+		return t.Verdict.Question
 	}
 
 	return ""
