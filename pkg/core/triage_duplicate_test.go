@@ -344,6 +344,32 @@ func TestTriage_OriginalOpenAfterTheMerge(t *testing.T) {
 	assert.Empty(t, p.Duplicate.PullRequest)
 }
 
+// A pull request that is gone from the original may have been closed without a merge, and then nobody works on that any more.
+func TestTriage_OriginalLostItsPullRequest(t *testing.T) {
+	const url = "https://github.com/o/r/pull/40"
+
+	for name, reported := range map[string]bool{"reported": true, "not reported": false} {
+		t.Run(name, func(t *testing.T) {
+			finished := WorkerFinished{Issue: 1, ID: "aaaa0001", Status: ResultStopped, Reason: "Too big."}
+			if reported {
+				finished = WorkerFinished{Issue: 1, ID: "aaaa0001", Status: ResultPROpen, PRURL: url}
+			}
+
+			s := originalRun(t, "On Linux.", finished)
+			s.reads(7*time.Minute, TaskObserved{Number: 1, ClosingPRs: []PullRef{{Number: 40, Open: true}}}, untriagedIssue(2))
+			s.reads(8*time.Minute, TaskObserved{Number: 1}, untriagedIssue(2))
+
+			if reported {
+				s.do(8*time.Minute, EventPullRequestObserved, PullRequestObserved{Issue: 1, URL: url, State: PullRequestClosed})
+				s.reads(9*time.Minute, TaskObserved{Number: 1}, untriagedIssue(2))
+			}
+
+			require.False(t, s.state.Workers[1].MergedAt.IsZero(), "it looks like a merge")
+			assert.False(t, payload[ApplyVerdict](t, &s.state, "apply_verdict/2").Duplicate.InProgress)
+		})
+	}
+}
+
 func TestTriage_DetailOfAnOriginalInProgressIsAsked(t *testing.T) {
 	for pr, want := range map[string]string{
 		"": "#1 is already being worked on. Does that cover this, which is to be checked and not a requirement: On Linux.",

@@ -406,8 +406,8 @@ type VerdictSettled struct {
 	Outcome VerdictOutcome `json:"outcome"`
 	// Decision is the verdict.
 	Decision TriageDecision `json:"verdict"`
-	// PullRequest is the URL of the open pull request for the original when Outcome is VerdictOriginalInProgress. It is empty
-	// when there is none.
+	// PullRequest is the URL of the pull request for the original when Outcome is VerdictOriginalInProgress, which is open or
+	// was merged a moment ago. It is empty when there is none.
 	PullRequest string `json:"pull_request,omitempty"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`
@@ -607,7 +607,8 @@ func InProgress(s *State, issue int) (working bool, pr string) {
 		return false, ""
 	}
 
-	merged := closing(&s.Backlog, &w)
+	// A pull request that is only gone from the issue may have been closed without a merge.
+	merged := w.PullRequest == PullRequestMerged && closing(&s.Backlog, &w)
 	if merged || w.PullRequest.maybeOpen() {
 		pr = w.PRURL()
 	}
