@@ -272,3 +272,16 @@ func TestAdvisor_Triage_ChosenSkill(t *testing.T) {
 		Triage(t.Context(), core.RunTriage{Repo: "o/r"}, &core.TriageFacts{})
 	require.ErrorIs(t, err, fs.ErrNotExist)
 }
+
+// CLAUDE_CONFIG_DIR may be a relative path, and the session does not run in the directory that it is meant from.
+func TestAdvisor_skillFor_RelativeConfigDir(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	t.Chdir(dir)
+	writeFile(t, "x", dir, "config", "skills", "mine", "SKILL.md")
+
+	a := NewAdvisor(NewMockRunner(t), t.TempDir(), "config", workfiles.Skill{Name: "mine"}, t.TempDir())
+	got, err := a.skillFor(filepath.Join(a.work, "skill"))
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(dir, "config", "skills", "mine", "SKILL.md"), got)
+}

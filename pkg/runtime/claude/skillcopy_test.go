@@ -33,7 +33,8 @@ func TestReadableSkill(t *testing.T) {
 	link(filepath.Join(base, "gone"), "linked", "dangling")
 
 	writeFile(t, "cloned", base, "cloned", "SKILL.md")
-	writeFile(t, "token", base, "cloned", ".git", "config")
+	writeFile(t, "token", base, "cloned", "vendor", "rules", ".git", "config")
+	writeFile(t, "rules", base, "cloned", "vendor", "rules", "x.md")
 
 	checkout, dest := filepath.Join(base, "repo"), filepath.Join(base, "work", "skill")
 	writeFile(t, "old", dest, "old.md")
@@ -53,9 +54,7 @@ func TestReadableSkill(t *testing.T) {
 	assert.Equal(t, "stored", readAll(t, got))
 	assert.Equal(t, "guide", readAll(t, dest, "docs", "guide.md"))
 	assert.Equal(t, "own", readAll(t, dest, "sub", "own.md"))
-	links, whole := linkRules(dest)
-	assert.Empty(t, links, "no link is left")
-	assert.True(t, whole)
+	assert.Empty(t, linkRules(dest), "no link is left")
 
 	for _, name := range []string{"old.md", "private.md", "large.bin", "dangling"} {
 		assert.NoFileExists(t, filepath.Join(dest, name))
@@ -72,7 +71,8 @@ func TestReadableSkill(t *testing.T) {
 	got, err = readableSkill(filepath.Join(base, "cloned", "SKILL.md"), checkout, dest)
 	require.NoError(t, err)
 	assert.Equal(t, "cloned", readAll(t, got))
-	assert.NoDirExists(t, filepath.Join(filepath.Dir(got), ".git"), "it may hold a token")
+	assert.Equal(t, "rules", readAll(t, dest, "vendor", "rules", "x.md"))
+	assert.NoDirExists(t, filepath.Join(dest, "vendor", "rules", ".git"), "it may hold a token")
 }
 
 func TestReadableSkill_Fails(t *testing.T) {
@@ -92,9 +92,12 @@ func TestReadableSkill_Fails(t *testing.T) {
 	_, err = readableSkill(filepath.Join(dir, "x.md"), dir+"/repo", filepath.Join(dir, "x.md", "work"))
 	require.Error(t, err, "no copy can be written")
 
-	// A circle of links, and more files than are looked at for links.
+	// Links that lead in circles, and more files than are looked at for links.
 	writeFile(t, "x", dir, "circle", "SKILL.md")
-	require.NoError(t, os.Symlink(dir, filepath.Join(dir, "circle", "A")))
+	writeFile(t, "x", dir, "ring", "x.md")
+	require.NoError(t, os.Symlink(filepath.Join(dir, "ring"), filepath.Join(dir, "ring", "B")))
+	require.NoError(t, os.Symlink(filepath.Join(dir, "ring"), filepath.Join(dir, "ring", "C")))
+	require.NoError(t, os.Symlink(filepath.Join(dir, "ring"), filepath.Join(dir, "circle", "A")))
 
 	for i := range maxSkillEntries {
 		writeFile(t, "", dir, "many", "a", strconv.Itoa(i))
@@ -111,5 +114,46 @@ func TestReadableSkill_Fails(t *testing.T) {
 	for _, checkout := range []string{"circle", "circle/deep/repo"} {
 		_, err = readableSkill(filepath.Join(dir, "circle", "SKILL.md"), filepath.Join(dir, checkout), t.TempDir())
 		require.ErrorIs(t, err, errSkillExposes, checkout)
+	}
+}
+
+// The files of a checkout reach no session, however the skill comes by them.
+func TestReadableSkill_Exposes(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	checkout := filepath.Join(base, "Src", "repo")
+	writeFile(t, "x", checkout, "SKILL.md")
+	writeFile(t, "x", checkout, "skills", "x", "SKILL.md")
+	writeFile(t, "x", base, "Src", "SKILL.md")
+	writeFile(t, "x", base, "worktree", "SKILL.md")
+	writeFile(t, "gitdir: "+checkout+"/.git/worktrees/wt\n", base, "worktree", ".git")
+	writeFile(t, "x", base, "submodule", "SKILL.md")
+	writeFile(t, "gitdir: ../.git/modules/skill\n", base, "submodule", ".git")
+
+	for name, target := range map[string]string{
+		"linked": checkout, "above": filepath.Dir(checkout), "inside": filepath.Join(checkout, "skills"),
+	} {
+		writeFile(t, "x", base, name, "SKILL.md")
+		require.NoError(t, os.Symlink(target, filepath.Join(base, name, "z")))
+	}
+
+	tests := map[string]bool{
+		"Src/repo": true, "Src": true, "worktree": true, "linked": true, "above": true,
+		"inside": false, "submodule": false, "Src/repo/skills/x": false,
+	}
+
+	// Where the file system ignores case, a path may be typed in another one.
+	if _, err := os.Stat(filepath.Join(base, "src", "REPO")); err == nil {
+		tests["src/REPO"] = true
+	}
+
+	for dir, exposed := range tests {
+		_, err := readableSkill(filepath.Join(base, dir, "SKILL.md"), checkout, filepath.Join(t.TempDir(), "skill"))
+		if exposed {
+			require.ErrorIs(t, err, errSkillExposes, dir)
+		} else {
+			require.NoError(t, err, dir)
+		}
 	}
 }

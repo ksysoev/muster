@@ -100,6 +100,12 @@ func (a *Advisor) skillFor(copied string) (string, error) {
 		return "", noSkillError(a.skill.Name, roots)
 	}
 
+	// Claude Code's directory may be a relative path, and the session runs in another directory.
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("failed to find the triage skill: %w", err)
+	}
+
 	return readableSkill(path, a.dir, copied)
 }
 
