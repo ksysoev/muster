@@ -248,6 +248,17 @@ func TestAdvisor_Triage_ChosenSkill(t *testing.T) {
 	require.ErrorIs(t, err, ErrNoSkill)
 	require.ErrorContains(t, err, `the link ".kiro/skills/broken" leads to "../../shared/gone"`)
 
+	// The skill is looked up in the commit that was exported, also when origin had to be asked which one that is.
+	gitIn(t, repo.dir, "remote", "set-head", "origin", "--delete")
+
+	runner := NewMockSessionRunner(t)
+	runner.EXPECT().RunSession(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		Return(Output{Stdout: []byte(verdictStream)}, nil).Once()
+
+	_, err = NewAdvisor(runner, repo.dir, workfiles.Skill{Name: "linked"}, t.TempDir()).
+		Triage(t.Context(), core.RunTriage{Repo: "o/r"}, &core.TriageFacts{})
+	require.NoError(t, err)
+
 	writeFile(t, "x", repo.dir, workfiles.SkillFile)
 	require.Error(t, NewAdvisor(nil, repo.dir, workfiles.Skill{File: filepath.Join(repo.dir, workfiles.SkillFile)}, t.TempDir()).CheckSkill(),
 		"the session would see the checkout")

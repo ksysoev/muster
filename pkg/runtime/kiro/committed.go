@@ -85,7 +85,7 @@ func committedFile(ctx context.Context, git gitCall, ref, file string) (string, 
 				return "", w.outside()
 			}
 
-			w.dir = strings.TrimPrefix(path.Dir(w.dir), ".")
+			w.dir = parentDir(w.dir)
 
 			continue
 		}
@@ -117,6 +117,15 @@ func committedFile(ctx context.Context, git gitCall, ref, file string) (string, 
 	}
 
 	return "", w.missing()
+}
+
+// parentDir returns the directory that has dir, empty for the root.
+func parentDir(dir string) string {
+	if parent := path.Dir(dir); parent != "." {
+		return parent
+	}
+
+	return ""
 }
 
 // follow goes on at target, where the link at the path link leads.

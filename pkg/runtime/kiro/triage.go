@@ -89,13 +89,14 @@ func (a *Advisor) Triage(ctx context.Context, cmd core.RunTriage, facts *core.Tr
 		return nil, err
 	}
 
-	if err := workfiles.ExportCommitted(ctx, git, a.dir, repo); err != nil {
+	commit, err := workfiles.ExportCommitted(ctx, git, a.dir, repo)
+	if err != nil {
 		return nil, err
 	}
 
 	skill, err := a.skillFor(session)
 	if errors.Is(err, ErrNoSkill) {
-		skill, err = a.committedSkill(ctx, repo)
+		skill, err = a.committedSkill(ctx, repo, commit)
 	}
 
 	if err != nil {
@@ -196,10 +197,10 @@ func (a *Advisor) skillFor(session string) (string, error) {
 	return workfiles.CopySkill(path, a.dir, filepath.Join(session, "skill"))
 }
 
-// committedSkill returns the path of the file of the installed skill in repo, which has the files of the default branch of
-// origin. They are there without links, so the path is that of the file that the links lead to. It returns an error
-// wrapping ErrNoSkill when the skill is not there.
-func (a *Advisor) committedSkill(ctx context.Context, repo string) (string, error) {
+// committedSkill returns the path of the file of the installed skill in repo, which has the files of commit, that of the
+// default branch of origin. They are there without links, so the path is that of the file that the links lead to. It
+// returns an error wrapping ErrNoSkill when the skill is not there.
+func (a *Advisor) committedSkill(ctx context.Context, repo, commit string) (string, error) {
 	call := func(ctx context.Context, args ...string) (string, error) {
 		out, err := git(ctx, a.dir, nil, args...)
 
@@ -209,7 +210,7 @@ func (a *Advisor) committedSkill(ctx context.Context, repo string) (string, erro
 	errs := []error{fmt.Errorf("%w: %s is neither the user's nor on the default branch of origin", ErrNoSkill, a.skill.Name)}
 
 	for _, root := range repoSkillRoots() {
-		file, err := committedFile(ctx, call, "refs/remotes/origin/HEAD", root+"/"+a.skill.Name+"/"+workfiles.SkillFile)
+		file, err := committedFile(ctx, call, commit, root+"/"+a.skill.Name+"/"+workfiles.SkillFile)
 		if err != nil {
 			if !errors.Is(err, errNotCommitted) {
 				errs = append(errs, err)

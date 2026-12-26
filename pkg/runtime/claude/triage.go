@@ -77,7 +77,7 @@ func (a *Advisor) Triage(ctx context.Context, cmd core.RunTriage, facts *core.Tr
 		return nil, err
 	}
 
-	if err := workfiles.ExportCommitted(ctx, git, a.dir, repo); err != nil {
+	if _, err := workfiles.ExportCommitted(ctx, git, a.dir, repo); err != nil {
 		return nil, err
 	}
 

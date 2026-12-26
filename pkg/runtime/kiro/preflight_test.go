@@ -164,6 +164,14 @@ func TestRuntime_CheckSkill_Links(t *testing.T) {
 		{name: "skill", links: map[string]string{"ROOT/my-skill": "../../shared/it"}, files: []string{"shared/it/SKILL.md"}},
 		{name: "file", links: map[string]string{"ROOT/my-skill/SKILL.md": "../../../prompt.md"}, files: []string{"prompt.md"}},
 		{
+			name:  "skill next to the skills directory",
+			links: map[string]string{"ROOT/my-skill": "../shared/it"}, files: []string{"ROOT/../shared/it/SKILL.md"},
+		},
+		{
+			name:  "file of another skill",
+			links: map[string]string{"ROOT/my-skill/SKILL.md": "../other/SKILL.md"}, files: []string{"ROOT/other/SKILL.md"},
+		},
+		{
 			name:  "chain with odd elements",
 			links: map[string]string{"ROOT/my-skill": "../..//a/./b/", "a": "real", "real/b": "../shared"}, files: []string{"shared/SKILL.md"},
 		},
@@ -246,7 +254,7 @@ func TestRuntime_CheckSkill_Links(t *testing.T) {
 				}
 
 				for _, file := range tt.files {
-					writeFile(t, "x", tr.dir, file)
+					writeFile(t, "x", tr.dir, fill(file))
 				}
 
 				pushAll(t, tr)

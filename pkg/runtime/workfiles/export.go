@@ -40,31 +40,32 @@ type blob struct {
 // as a file with secrets that git ignores or a commit that was not pushed. Left out are also links, which can lead
 // anywhere, files larger than 1 MiB and what is over 200 MiB in all.
 //
-// The files are written as they are stored: no filter of the repository runs, as one may decrypt them.
-func ExportCommitted(ctx context.Context, git Git, dir, dest string) error {
+// The files are written as they are stored: no filter of the repository runs, as one may decrypt them. It returns the
+// commit that has them.
+func ExportCommitted(ctx context.Context, git Git, dir, dest string) (commit string, err error) {
 	if err := os.RemoveAll(dest); err != nil {
-		return fmt.Errorf("failed to remove an earlier export of the repository: %w", err)
+		return "", fmt.Errorf("failed to remove an earlier export of the repository: %w", err)
 	}
 
 	if err := os.MkdirAll(dest, 0o700); err != nil {
-		return fmt.Errorf("failed to make the directory for the export of the repository: %w", err)
+		return "", fmt.Errorf("failed to make the directory for the export of the repository: %w", err)
 	}
 
-	ref, err := defaultBranch(ctx, git, dir)
+	commit, err = defaultBranch(ctx, git, dir)
 	if err != nil {
-		return fmt.Errorf("failed to find the default branch of origin: %w", err)
+		return "", fmt.Errorf("failed to find the default branch of origin: %w", err)
 	}
 
-	blobs, err := listBlobs(ctx, git, dir, ref)
+	blobs, err := listBlobs(ctx, git, dir, commit)
 	if err != nil {
-		return fmt.Errorf("failed to list the files of %s: %w", ref, err)
+		return "", fmt.Errorf("failed to list the files of %s: %w", commit, err)
 	}
 
 	if err := writeBlobs(ctx, git, dir, dest, blobs); err != nil {
-		return fmt.Errorf("failed to export the files of %s: %w", ref, err)
+		return "", fmt.Errorf("failed to export the files of %s: %w", commit, err)
 	}
 
-	return nil
+	return commit, nil
 }
 
 // symrefPattern matches the line of "git ls-remote --symref origin HEAD" that names the default branch.
