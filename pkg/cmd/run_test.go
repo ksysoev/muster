@@ -340,6 +340,7 @@ func TestRun_HelpDocumentsOptions(t *testing.T) {
 		`(claude, kiro); a resumed run keeps the one it was started with (default "claude")`, "MUSTER_AGENT",
 		"--kiro-trust-tools", "empty for none (default: all tools)", "kiro-cli chat --resume-id <id>",
 		"--implement-skill", "MUSTER_IMPLEMENT_SKILL", "/<name> <issue url> [rounds]", "QUESTION: line",
+		"The value built-in is the", "or built-in for the one muster brings (default: built-in)",
 		"--triage-skill", "MUSTER_TRIAGE_SKILL", `{"issue": 32, "verdict": "review", "question": "...", "reason": "..."}`,
 		"MUSTER_", "notify_command", "Precedence: flag, environment, config file, default",
 	} {

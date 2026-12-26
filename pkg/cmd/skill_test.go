@@ -18,16 +18,16 @@ import (
 )
 
 func TestRun_SkillSettings(t *testing.T) {
-	for key, value := range map[string]func(*runConfig) string{
-		"implement_skill": func(cfg *runConfig) string { return cfg.ImplementSkill },
-		"triage_skill":    func(cfg *runConfig) string { return cfg.TriageSkill },
+	for key, value := range map[string]func(*runConfig) (string, bool){
+		"implement_skill": func(cfg *runConfig) (string, bool) { return cfg.ImplementSkill, cfg.ImplementSkillSet },
+		"triage_skill":    func(cfg *runConfig) (string, bool) { return cfg.TriageSkill, cfg.TriageSkillSet },
 	} {
 		t.Run(key, func(t *testing.T) { testSkillSetting(t, key, value) })
 	}
 }
 
-// testSkillSetting checks how the setting key, which chooses a skill and which value returns, is read.
-func testSkillSetting(t *testing.T, key string, value func(*runConfig) string) {
+// testSkillSetting checks how the setting key, which chooses a skill, is read. value returns it and whether it was given.
+func testSkillSetting(t *testing.T, key string, value func(*runConfig) (string, bool)) {
 	t.Helper()
 
 	t.Chdir(t.TempDir())
@@ -39,7 +39,7 @@ func testSkillSetting(t *testing.T, key string, value func(*runConfig) string) {
 	require.NoError(t, err)
 
 	flag := "--" + flagName(key)
-	empty := "invalid " + key + ": it is empty"
+	empty := "invalid " + key + ": it is empty, give the name of an installed skill, the path of a file, or built-in for "
 
 	env := func(value string) map[string]string {
 		return map[string]string{"MUSTER_" + strings.ToUpper(key): value}
@@ -52,8 +52,16 @@ func testSkillSetting(t *testing.T, key string, value func(*runConfig) string) {
 		want    string
 		wantErr string
 		args    []string
+		unset   bool
 	}{
-		{name: "unset is the built-in one"},
+		{name: "unset is the built-in one", unset: true},
+		{name: "built-in flag over env and file", file: key + ": x\n", env: env("y"), args: []string{flag, "built-in"}},
+		{name: "built-in env over file", file: key + ": x\n", env: env(" built-in ")},
+		{name: "built-in in file", file: key + ": built-in\n"},
+		{name: "env over built-in in file", file: key + ": built-in\n", env: env("y"), want: "y"},
+		{name: "flag over built-in env", env: env("built-in"), args: []string{flag, "z"}, want: "z"},
+		{name: "path of one named built-in", args: []string{flag, "./built-in"}, want: filepath.Join(dir, "built-in")},
+		{name: "built-in in other letters is a name", args: []string{flag, "Built-In"}, want: "Built-In"},
 		{name: "file", file: key + ": from-file\n", want: "from-file"},
 		{name: "env over file", file: key + ": from-file\n", env: env(" from-env "), want: "from-env"},
 		{name: "flag over env and file", file: key + ": x\n", env: env("y"), args: []string{flag, "z"}, want: "z"},
@@ -109,8 +117,24 @@ func testSkillSetting(t *testing.T, key string, value func(*runConfig) string) {
 			}
 
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, value(cfg))
+
+			got, set := value(cfg)
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, !tt.unset, set)
 		})
+	}
+}
+
+// With --no-triage a triage skill that is not valid counts as not given, so that a resumed run keeps its own.
+func TestRun_InvalidTriageSkillWithoutTriage(t *testing.T) {
+	for _, value := range []string{"", "a b"} {
+		cmd := newRunCommand(&cmdFlags{})
+		require.NoError(t, cmd.Flags().Parse([]string{"--no-triage", "--triage-skill", value}))
+
+		cfg, err := loadRunConfig(t.Context(), nil, "", cmd.Flags(), []string{"o/r"})
+		require.NoError(t, err)
+		assert.False(t, cfg.TriageSkillSet)
+		assert.Empty(t, cfg.TriageSkill)
 	}
 }
 
@@ -188,6 +212,7 @@ func TestResumeSkills(t *testing.T) {
 		wantOut  string
 		moved    string
 		started  bool
+		builtIn  bool // given as built-in
 	}{
 		{name: "moved, file of the checkout", started: true, moved: "/old", recorded: "/old/p/x.md", want: "/new/p/x.md"},
 		{name: "moved, same file given", started: true, moved: "/old", recorded: "/old/x.md", given: "/new/x.md", want: "/new/x.md"},
@@ -205,6 +230,17 @@ func TestResumeSkills(t *testing.T) {
 		},
 		{name: "old log with one", started: true, given: "a", want: "a", wantOut: "implement_skill changes from (built-in) to a.\n"},
 		{
+			name: "resume with built-in", started: true, recorded: "a", builtIn: true,
+			wantOut: "implement_skill changes from a to (built-in).\n",
+		},
+		{
+			name: "moved, resume with built-in", started: true, moved: "/old", recorded: "/old/x.md", builtIn: true,
+			wantOut: "implement_skill changes from /new/x.md to (built-in).\n",
+		},
+		{name: "old log with built-in", started: true, builtIn: true},
+		{name: "new run, built-in", builtIn: true},
+		{name: "old log with an installed skill named built-in", started: true, recorded: "built-in", want: "built-in"},
+		{
 			name: "control characters are dropped", started: true, recorded: "/a\x1b[31m.md", given: "b", want: "b",
 			wantOut: "implement_skill changes from " + cleanText("/a\x1b[31m.md") + " to b.\n",
 		},
@@ -213,14 +249,15 @@ func TestResumeSkills(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			run := &core.Run{Started: tt.started, Config: core.RunConfig{ImplementSkill: tt.recorded}}
-			cfg := &runConfig{ImplementSkill: tt.given, Checkout: "/new"}
+			set := tt.builtIn || tt.given != ""
+			cfg := &runConfig{ImplementSkill: tt.given, ImplementSkillSet: set, Checkout: "/new"}
 
 			assert.Equal(t, tt.wantOut, resumeSkills(cfg, run, tt.moved))
 			assert.Equal(t, tt.want, cfg.ImplementSkill)
 			assert.Empty(t, cfg.TriageSkill)
 
 			run = &core.Run{Started: tt.started, Config: core.RunConfig{TriageSkill: tt.recorded}}
-			cfg = &runConfig{TriageSkill: tt.given, Checkout: "/new"}
+			cfg = &runConfig{TriageSkill: tt.given, TriageSkillSet: set, Checkout: "/new"}
 
 			assert.Equal(t, strings.ReplaceAll(tt.wantOut, "implement_skill", "triage_skill"), resumeSkills(cfg, run, tt.moved))
 			assert.Equal(t, tt.want, cfg.TriageSkill)
@@ -408,6 +445,11 @@ func TestRun_ImplementSkillOnResume(t *testing.T) {
 			name: "one replaces the built-in", resume: "two", want: "two", wantPrompt: " /two ",
 			wantChange: "implement_skill changes from (built-in) to two.\n",
 		},
+		{
+			name: "built-in replaces a name", start: "one", resume: "built-in", wantPrompt: "/muster/skills/implement-issue-",
+			wantChange: "implement_skill changes from one to (built-in).\n",
+		},
+		{name: "built-in for built-in says nothing", resume: "built-in", wantPrompt: "/muster/skills/implement-issue-"},
 		{name: "one that is not there changes nothing", start: "one", resume: "three", wantErr: "skill not found for Claude Code"},
 	}
 
@@ -416,6 +458,7 @@ func TestRun_ImplementSkillOnResume(t *testing.T) {
 			w := newWorld(t)
 			w.write(t, "x", w.config, "skills", "one", "SKILL.md")
 			w.write(t, "x", w.config, "skills", "two", "SKILL.md")
+			w.write(t, "x", w.config, "skills", "built-in", "SKILL.md") // never used
 			w.write(t, "x", w.repo, "x.md")
 
 			repo, err := filepath.EvalSymlinks(w.repo)
@@ -480,6 +523,12 @@ func TestRun_ImplementSkillOnResume(t *testing.T) {
 			status, err := statusCmd(t)
 			require.NoError(t, err)
 			assert.Contains(t, status, "\nimplement_skill: "+skillText(want)+"\n")
+
+			var third output
+
+			require.NoError(t, w.muster(t.Context(), &third))
+			assert.Contains(t, third.messages(), "\nimplement_skill: "+skillText(want)+"\n", "a later resume keeps it")
+			assert.NotContains(t, third.messages(), "implement_skill changes")
 		})
 	}
 }
