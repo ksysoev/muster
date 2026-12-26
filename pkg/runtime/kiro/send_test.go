@@ -167,8 +167,8 @@ func TestRuntime_SendMessage_Sent(t *testing.T) {
 			require.NoError(t, err)
 
 			want := []string{
-				tr.r.worktreePath("issue-7"), "chat", "--resume-id", questionID, "--no-interactive", "--output-format",
-				"stream-json", tt.wantTrust, answerIntro + "blue",
+				tr.r.worktreePath("issue-7"), "chat", "--resume-id", questionID, "--no-interactive", "--agent-engine=v3",
+				"--output-format", "stream-json", tt.wantTrust, answerIntro + "blue",
 			}
 			assert.Equal(t, strings.Join(want, "\n")+"\n", string(args))
 
@@ -184,6 +184,88 @@ func TestRuntime_SendMessage_Sent(t *testing.T) {
 			assert.Equal(t, first.StartedAt, j.StartedAt)
 		})
 	}
+}
+
+// The engine is named only for a worker whose own stream says that it runs on v3, also one of an older muster.
+func TestRuntime_SendFix_Engine(t *testing.T) {
+	const v2ID = "4ea434ea-dbc8-450c-b91d-e877c4d70e45"
+
+	tests := []struct {
+		name    string
+		id      string
+		started string
+		named   bool
+	}{
+		{name: "runs on v3", id: questionID, started: `{"type":"runStarted","data":{"engine":"v3"}}`, named: true},
+		{name: "runs on v2", id: v2ID, started: `{"type":"runStarted","data":{"engine":"v2"}}`},
+		{name: "does not say", id: questionID, started: `{"type":"runStarted","data":{}}`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tr := newTestRepo(t)
+			dir := tr.r.jobDir("issue-7")
+
+			require.NoError(t, os.MkdirAll(tr.r.worktreePath("issue-7"), 0o750))
+			// What a later run says does not count: the session stays with its first engine.
+			writeFile(t, strings.Join([]string{
+				tt.started,
+				`{"type":"runFinished","data":{"sessionId":"` + tt.id + `","status":"success","finalText":"Done."}}`,
+				`{"type":"runStarted","data":{"engine":"v3"}}`,
+				`{"type":"runFinished","data":{"sessionId":"` + tt.id + `","status":"success","finalText":"Done."}}`,
+			}, "\n")+"\n", dir, streamFile)
+			require.NoError(t, writeJob(dir, &job{
+				Worktree: "issue-7", WorktreePath: tr.r.worktreePath("issue-7"), SessionID: tt.id, Issue: 7,
+			}))
+
+			log := resumeWith(t, resumedFor(t, tt.id), "0", "0")
+
+			err := tr.r.SendFix(t.Context(), core.DeliverFix{ID: tt.id, Worktree: "issue-7", Text: "fix it"})
+			tr.killResumedAtEnd(t, 0)
+			require.NoError(t, err)
+
+			tr.awaitExit(t)
+
+			want := []string{tr.r.worktreePath("issue-7"), "chat", "--resume-id", tt.id, "--no-interactive"}
+			if tt.named {
+				want = append(want, "--agent-engine=v3")
+			}
+
+			want = append(want, "--output-format", "stream-json", "--trust-all-tools", "fix it")
+			assert.Equal(t, strings.Join(want, "\n")+"\n", readOr(log))
+		})
+	}
+}
+
+// A kiro-cli that lost the engine since the worker was started takes no message, and the reason says what to do. What an
+// earlier run wrote to the error file is not taken for the reason.
+func TestRuntime_SendMessage_NoEngine(t *testing.T) {
+	tr := newTestRepo(t)
+	askedAt := tr.askingWorker(t)
+	first := tr.pid(t)
+	cmd := core.SendMessage{ID: questionID, Worktree: "issue-7", Issue: 7, Text: "blue", AskedAt: askedAt}
+	before, _ := tr.streamOf(t)
+
+	resumeWith(t, "", "0", "0")
+	t.Setenv("FAKE_NO_ENGINE", "1")
+
+	err := tr.r.SendMessage(t.Context(), cmd)
+	tr.killResumedAtEnd(t, first)
+	require.ErrorIs(t, err, core.ErrNotSent)
+	require.ErrorIs(t, err, ErrNoEngine)
+
+	after, _ := tr.streamOf(t)
+	assert.Equal(t, before, after, "the stream is put back")
+
+	t.Setenv("FAKE_NO_ENGINE", "")
+	t.Setenv("FAKE_STDERR", "error: something broke")
+	t.Setenv("FAKE_EXIT", "1")
+
+	err = tr.r.SendMessage(t.Context(), cmd)
+	tr.killResumedAtEnd(t, first)
+	require.ErrorIs(t, err, core.ErrNotSent)
+	require.NotErrorIs(t, err, ErrNoEngine)
+	require.ErrorContains(t, err, "error: something broke")
 }
 
 func TestRuntime_SendMessage_RepeatAfterSuccess(t *testing.T) {

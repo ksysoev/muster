@@ -34,6 +34,10 @@ func TestRuntime_StartWorker(t *testing.T) {
 			name: "trusts the tools of the setting", trust: []string{"read", "shell"}, rounds: new(2),
 			wantFlag: "--trust-tools=read,shell", wantURL: "https://github.com/o/repo/issues/7. Review rounds: 2. Follow ",
 		},
+		{
+			name: "trusts no tools", trust: []string{}, wantFlag: "--trust-tools=",
+			wantURL: "https://github.com/o/repo/issues/7. Follow ",
+		},
 	}
 
 	for _, tt := range tests {
@@ -86,12 +90,14 @@ func TestRuntime_StartWorker(t *testing.T) {
 			args, err := os.ReadFile(log)
 			require.NoError(t, err)
 
-			lines := strings.SplitN(string(args), "\n", 7)
-			require.Len(t, lines, 7)
-			assert.Equal(t, []string{worktree, "chat", "--no-interactive", "--output-format", "stream-json", tt.wantFlag}, lines[:6])
-			assert.True(t, strings.HasPrefix(lines[6], tt.wantPrompt), lines[6])
-			assert.Contains(t, lines[6], tt.wantURL)
-			assert.Contains(t, lines[6], "\n\n"+workfiles.Contract(filepath.Join(jobDir, "implement-issue", "7"))+"\n\nKiro: ")
+			lines := strings.SplitN(string(args), "\n", 8)
+			require.Len(t, lines, 8)
+			assert.Equal(t, []string{
+				worktree, "chat", "--no-interactive", "--agent-engine=v3", "--output-format", "stream-json", tt.wantFlag,
+			}, lines[:7])
+			assert.True(t, strings.HasPrefix(lines[7], tt.wantPrompt), lines[7])
+			assert.Contains(t, lines[7], tt.wantURL)
+			assert.Contains(t, lines[7], "\n\n"+workfiles.Contract(filepath.Join(jobDir, "implement-issue", "7"))+"\n\nKiro: ")
 			assert.DirExists(t, filepath.Join(jobDir, "implement-issue", "7"))
 		})
 	}
@@ -169,6 +175,64 @@ func TestRuntime_StartWorker_ExitsWithoutSession(t *testing.T) {
 	assert.NoDirExists(t, tr.r.worktreePath("issue-7"), "the worktree is removed")
 	assert.NoDirExists(t, tr.r.jobDir("issue-7"), "the job directory is removed")
 	assert.NotContains(t, gitIn(t, tr.dir, "worktree", "list"), "issue-7")
+}
+
+// A kiro-cli that cannot run the engine is named as the reason, with what to do, and nothing of the start is left.
+func TestRuntime_StartWorker_NoEngine(t *testing.T) {
+	tests := []struct {
+		want     error
+		name     string
+		stderr   string
+		says     string
+		stream   []string
+		noEngine bool
+	}{
+		{
+			name: "it does not know the option", noEngine: true, want: ErrNoEngine,
+			says: "update Kiro CLI with kiro-cli update (error: unexpected argument '--agent-engine' found)",
+		},
+		{
+			name: "it does not know the engine", want: ErrNoEngine,
+			stderr: "error: invalid value 'v3' for '--agent-engine <ENGINE>'\n  [possible values: v1, v2]\n\nFor more information, try '--help'.",
+			says:   "(error: invalid value 'v3' for '--agent-engine <ENGINE>')",
+		},
+		{
+			name: "it cannot start the engine", want: ErrEngineFailed,
+			stream: []string{`{"type":"runError","data":{"sessionId":null,"stage":"launch","message":"failed to spawn the v3 engine: node"}}`},
+			stderr: "error: failed to spawn the v3 engine: node",
+			says:   "update or reinstall Kiro CLI (failed to spawn the v3 engine: node)",
+		},
+		{
+			name: "the engine ends at once", want: ErrEngineFailed,
+			stream: []string{
+				`{"type":"runStarted","data":{"engine":"v3"}}`,
+				`{"type":"runError","data":{"sessionId":null,"stage":"init","message":"server shut down unexpectedly"}}`,
+			},
+			stderr: "Node.js v22.23.4\nerror: ACP initialize failed",
+			says:   "update or reinstall Kiro CLI (server shut down unexpectedly)",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tr := newTestRepo(t)
+			t.Setenv("FAKE_STREAM", streamFor(t, tt.stream...))
+			t.Setenv("FAKE_STDERR", tt.stderr)
+			t.Setenv("FAKE_EXIT", "1")
+
+			if tt.noEngine {
+				t.Setenv("FAKE_NO_ENGINE", "1")
+			}
+
+			_, err := tr.r.StartWorker(t.Context(), startCmd())
+
+			require.ErrorIs(t, err, tt.want)
+			require.ErrorContains(t, err, tt.says)
+			require.NotErrorIs(t, err, core.ErrStartUnknown)
+			assert.NoDirExists(t, tr.r.worktreePath("issue-7"), "the worktree is removed")
+			assert.NoDirExists(t, tr.r.jobDir("issue-7"), "the job directory is removed")
+		})
+	}
 }
 
 func TestRuntime_StartWorker_NoDefaultBranch(t *testing.T) {

@@ -35,6 +35,11 @@ const (
 	outputFormat = "--output-format"
 	// streamJSON is one JSON event per line.
 	streamJSON = "stream-json"
+	// engineFlag names the engine that muster is built on. Without it kiro-cli takes the one of the user's settings or,
+	// when they name none, one that depends on the tools that are trusted.
+	engineFlag = "--agent-engine=" + engineV3
+	// engineV3 is that engine, also as the stream of a run names it.
+	engineV3 = "v3"
 )
 
 // ErrNotFound is returned when the kiro-cli executable cannot be found.

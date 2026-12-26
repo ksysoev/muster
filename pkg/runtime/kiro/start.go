@@ -44,7 +44,8 @@ var ErrJobLeft = errors.New("a job directory is left from an earlier worker")
 // error wrapping core.ErrStartUnknown when kiro-cli was started but gave no session id in time, or when ctx was
 // canceled meanwhile: FindWorker finds it later from the job directory. Any other error means no worker runs, and what
 // was made for it is removed. A cmd.Worktree that is not the name of a worktree is refused with an error wrapping
-// ErrInvalidName before anything is touched.
+// ErrInvalidName before anything is touched. A kiro-cli that does not know or cannot run the engine of the workers gives
+// an error wrapping ErrNoEngine or ErrEngineFailed.
 //
 //nolint:gocritic // hugeParam: the signature is core.Runtime's
 func (r *Runtime) StartWorker(ctx context.Context, cmd core.StartWorker) (core.WorkerRef, error) {
@@ -94,11 +95,23 @@ func (r *Runtime) StartWorker(ctx context.Context, cmd core.StartWorker) (core.W
 		return core.WorkerRef{}, fmt.Errorf("%w: kiro-cli (pid %d) gave no session id within %s, see %s",
 			core.ErrStartUnknown, pid, r.startWait, filepath.Join(jobDir, streamFile))
 	default:
-		why := lastLine(filepath.Join(jobDir, stderrFile))
-		err := fmt.Errorf("kiro-cli exited before it started a session: %s", orNothing(why))
-
-		return core.WorkerRef{}, errors.Join(err, r.undoStart(ctx, path, jobDir))
+		return core.WorkerRef{}, errors.Join(noSession(jobDir), r.undoStart(ctx, path, jobDir))
 	}
+}
+
+// noSession returns the error for a kiro-cli that exited before it started a session, from what it wrote to the job
+// directory jobDir. It wraps ErrNoEngine or ErrEngineFailed when the engine is why.
+func noSession(jobDir string) error {
+	stderr := filepath.Join(jobDir, stderrFile)
+
+	// A stream that cannot be read only leaves the reason out.
+	res, _ := readResumed(filepath.Join(jobDir, streamFile), 0, "")
+
+	if err := engineError(res.runError, stderr, 0); err != nil {
+		return fmt.Errorf("kiro-cli exited before it started a session: %w", err)
+	}
+
+	return fmt.Errorf("kiro-cli exited before it started a session: %s", orNothing(lastLine(stderr)))
 }
 
 // orNothing returns s, or a word for nothing when s is empty.
@@ -228,7 +241,9 @@ func (r *Runtime) launch(cmd *core.StartWorker, jobDir string, j *job) (int, err
 
 	defer func() { _ = stderr.Close() }()
 
-	args := []string{chatCommand, noInteractive, outputFormat, streamJSON, j.TrustFlag, workerPrompt(cmd, r.opts.Skill, notes)}
+	args := []string{
+		chatCommand, noInteractive, engineFlag, outputFormat, streamJSON, j.TrustFlag, workerPrompt(cmd, r.opts.Skill, notes),
+	}
 
 	env := append(os.Environ(), jobEnv+"="+jobDir)
 

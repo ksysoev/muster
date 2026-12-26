@@ -21,7 +21,8 @@ import (
 // fakeKiroScript is a kiro-cli that answers like the real one, as the environment of the test says. whoami is logged in
 // unless FAKE_LOGGED_OUT is set. chat writes its arguments and directory to $FAKE_LOG, FAKE_STDERR to standard error
 // and the file FAKE_STREAM to standard output, then FAKE_RESULT to the result of issue FAKE_ISSUE in the notes of its
-// job directory, sleeps for FAKE_SLEEP seconds and exits with FAKE_EXIT.
+// job directory, sleeps for FAKE_SLEEP seconds and exits with FAKE_EXIT. chat <option> --help only exits. With
+// FAKE_NO_ENGINE set, chat does not know --agent-engine and says so as 3.10.2 does for an option it does not know.
 const fakeKiroScript = `#!/bin/sh
 case "$1" in
 --version) echo "kiro-cli 3.10.2" ;;
@@ -29,6 +30,16 @@ whoami)
   if [ -n "$FAKE_LOGGED_OUT" ]; then echo "Not logged in" >&2; exit 1; fi
   printf 'Logged in with Builder ID\nEmail: user@example.com\n' ;;
 chat)
+  if [ -n "$FAKE_NO_ENGINE" ]; then
+    for arg in "$@"; do
+      case "$arg" in --agent-engine=*)
+        printf "error: unexpected argument '--agent-engine' found\n\nUsage: kiro-cli chat [OPTIONS] [INPUT]\n\n" >&2
+        echo "For more information, try '--help'." >&2
+        exit 2 ;;
+      esac
+    done
+  fi
+  if [ "$3" = "--help" ]; then exit 0; fi
   if [ -n "$FAKE_LOG" ]; then pwd -P > "$FAKE_LOG"; printf '%s\n' "$@" >> "$FAKE_LOG"; fi
   if [ -n "$FAKE_STDERR" ]; then printf '%s\n' "$FAKE_STDERR" >&2; fi
   if [ -n "$FAKE_STREAM" ]; then cat "$FAKE_STREAM"; fi
@@ -40,7 +51,9 @@ esac
 `
 
 // fakeEnv are the variables of the fake kiro-cli, cleared for every test.
-var fakeEnv = []string{"FAKE_LOGGED_OUT", "FAKE_LOG", "FAKE_STDERR", "FAKE_STREAM", "FAKE_RESULT", "FAKE_ISSUE", "FAKE_SLEEP", "FAKE_EXIT"}
+var fakeEnv = []string{
+	"FAKE_LOGGED_OUT", "FAKE_NO_ENGINE", "FAKE_LOG", "FAKE_STDERR", "FAKE_STREAM", "FAKE_RESULT", "FAKE_ISSUE", "FAKE_SLEEP", "FAKE_EXIT",
+}
 
 // testRepo is a checkout with a bare origin whose default branch is main, and a runtime for it with a fake kiro-cli.
 type testRepo struct {
