@@ -135,9 +135,10 @@ const runLong = "Work through a repository's backlog: start a Claude Code worker
 	"can only read, beside the workers, judges all that wait. An issue that it accepts gets a comment with the reason,\n" +
 	"loses the label and is started like any other in the same run. One that another open issue covers is closed as its\n" +
 	"duplicate, after what only it says was added to the other as a comment. One that a person has to decide on gets a\n" +
-	"comment with the question and the label needs-review instead. The run does not end before that. An issue that got no usable\n" +
-	"verdict in 2 sessions is left to you. With --no-triage muster starts no such session and writes nothing to the\n" +
-	"issues. --triage-skill replaces the skill that the session follows,\n" +
+	"comment with the question and the label needs-review instead, and so does one that it accepts but that someone\n" +
+	"outside the project wrote, who is no owner, member or collaborator of the repository. The run does not end\n" +
+	"before that. An issue that got no usable verdict in 2 sessions is left to you. With --no-triage muster starts no\n" +
+	"such session and writes nothing to the issues. --triage-skill replaces the skill that the session follows,\n" +
 	"see below.\n\n" +
 	"With --idle-exit the run does not end then but watches for new issues for that many minutes. One that can\n" +
 	"start ends the wait, and the full time counts again once its work is done. An issue that waits for you does\n" +

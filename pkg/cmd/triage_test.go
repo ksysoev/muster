@@ -68,6 +68,15 @@ func TestReporter_TriageDuplicates(t *testing.T) {
 	assert.Contains(t, r.triaged(), "#40 needs review: #9 is closed. Does it really cover this issue?")
 }
 
+// The user is told once whose issue waits, and why triage would accept it.
+func TestReporter_TriageOutsiders(t *testing.T) {
+	out, s := reported(t, "triage-outsiders")
+	assert.Contains(t, out, "#1 triage: needs review\n")
+	assert.Equal(t, 1, strings.Count(out, "Its author, ann, is not part of the project, so a person has to decide. "+
+		"Triage would accept it: A real bug."), out)
+	assert.Equal(t, "triage: accepted #3, #4, #6 · closed as duplicates #7 · to review #1, #2, #5", triageLine(&s))
+}
+
 func TestReporter_TriageLeftAlone(t *testing.T) {
 	var out bytes.Buffer
 

@@ -147,6 +147,41 @@ func TestRun_TriageAsksTheUser(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(w.onGitHub(t, "comments-31"), "muster-triage"))
 }
 
+// An issue of someone outside the project that the session accepts waits for the user, and is started once the label is gone.
+func TestRun_TriageHoldsAnIssueOfAStranger(t *testing.T) {
+	for name, tt := range map[string]struct{ author, want string }{
+		"stranger": {
+			author: `"authorAssociation":"CONTRIBUTOR","author":{"login":"ann"}`, want: "Its author, ann, is not part of the project",
+		},
+		"deleted account": {author: `"authorAssociation":"NONE","author":null`, want: "Its author is not known"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := followUpWorld(t)
+			w.write(t, tt.author, w.github, "author-31")
+			w.write(t, acceptAnswer, w.bin, "triage-answer")
+
+			var first output
+
+			require.NoError(t, w.muster(t.Context(), &first))
+			assert.Contains(t, first.messages(), "#31 triage: needs review\n")
+			assert.Equal(t, 1, strings.Count(first.messages(), tt.want+", so a person has to decide. Triage would accept it: It leaks indeed."),
+				first.messages())
+			assert.Equal(t, "follow-up\nneeds-review\n", w.onGitHub(t, "labels-31"))
+			assert.Contains(t, w.onGitHub(t, "comments-31"), "**Triage: needs review.** Is this to be worked on? "+tt.want)
+			assert.Empty(t, w.starts(t))
+
+			w.write(t, "follow-up\n", w.github, "labels-31")
+			w.write(t, "status: stopped enough\n", w.bin, "result-31")
+
+			var second output
+
+			require.NoError(t, w.muster(t.Context(), &second))
+			assert.Len(t, w.starts(t), 1, second.messages())
+			assert.Len(t, w.calls(t, "triage "), 1)
+		})
+	}
+}
+
 func TestRun_TriageGivesUp(t *testing.T) {
 	w := followUpWorld(t)
 
