@@ -70,7 +70,9 @@ func newSkillsExportCommand() *cobra.Command {
 			"The files are the ones that \"muster run\" of the same binary gives its workers. Missing directories are\n" +
 			"made. When <dir>/<name> exists already, the command fails and changes nothing.\n\n" +
 			"The copy can be installed for an agent: export it to the directory where the agent looks for skills, such\n" +
-			"as ~/.claude/skills or ~/.kiro/skills.",
+			"as ~/.claude/skills or ~/.kiro/skills. The skill relies on rules that \"muster run\" tells its workers: where\n" +
+			"the notes go, what log.md and result.md look like and how to ask the user something. For sessions that you\n" +
+			"start yourself, write them into the copy.",
 		Example: "  muster skills export implement-issue ./skills",
 		Args:    cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {

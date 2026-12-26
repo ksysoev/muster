@@ -75,7 +75,7 @@ muster skills export <name> <dir>
 
 `muster skills list` prints the name and a one-line description of each skill that muster brings. `muster skills export` copies one, with its helper files, to `<dir>/<name>/`, as the start of your own, and prints the path of its `SKILL.md`: `muster skills export implement-issue ./skills` writes the files that `muster run` of the same binary gives its workers to `./skills/implement-issue/`. Missing directories are made. When `<dir>/<name>` exists already, the command fails and changes nothing, and a name that muster does not know is refused with the valid ones. Neither command needs network access, a repository or an agent.
 
-An exported skill has the front matter (`name` and `description`) that Claude Code and Kiro CLI need to offer it as an installed skill: export it to `~/.claude/skills` or `~/.kiro/skills` to use it in your own sessions. The workers of `muster run` follow the built-in one all the same (see below).
+An exported skill has the front matter (`name` and `description`) that Claude Code and Kiro CLI need to offer it as an installed skill: export it to `~/.claude/skills` or `~/.kiro/skills` to have it offered in your own sessions. The skill leaves some rules to the program that starts the session, and `muster run` tells them to its workers: where the notes go, what `log.md` and `result.md` look like and how to ask you something. Nobody tells them to a session that you start yourself, so write them into the copy first. The workers of `muster run` follow the built-in one all the same (see below).
 
 ### The skill of the workers
 
