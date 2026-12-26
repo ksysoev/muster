@@ -88,6 +88,18 @@ func TestReporter_TriageDuplicatesInProgress(t *testing.T) {
 	assert.Equal(t, "triage: closed as duplicates #36, #37 · to review #34, #35", triageLine(&s, time.Time{}))
 }
 
+// The user is told once that the original of a duplicate is not in the milestone of the run.
+func TestReporter_TriageDuplicatesOutside(t *testing.T) {
+	out, s := reported(t, "triage-duplicate-outside")
+	assert.Contains(t, out, "\n#34 duplicate of #12, closed\n")
+	assert.Contains(t, out, "#35 triage: not closed as a duplicate of #20, which is not in the milestone of the run\n")
+	assert.Equal(t, 1, strings.Count(out, "Is this a duplicate of #20? That one is in the milestone \"v2\", so this run does not "+
+		"work on it. Triage would close this one: Same crash."), out)
+	assert.Equal(t, 1, strings.Count(out, "Is this a duplicate of #21? That one is in no milestone, so this run does not "+
+		"work on it. Triage would close this one: Same typo."), out)
+	assert.Equal(t, "triage: closed as duplicates #34 · to review #35, #36", triageLine(&s, time.Time{}))
+}
+
 // The user is told once whose issue waits, and why triage would accept it.
 func TestReporter_TriageOutsiders(t *testing.T) {
 	out, s := reported(t, "triage-outsiders")

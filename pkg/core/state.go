@@ -63,6 +63,8 @@ type Backlog struct {
 	Duplicates []ClosedDuplicate `json:"duplicates,omitempty"`
 	// Unread are the blockers of which it is not known what they were closed as, see BacklogObserved.
 	Unread []int `json:"unread,omitempty"`
+	// MilestoneNumber is the number of Milestone, see BacklogObserved.
+	MilestoneNumber int `json:"milestone_number,omitempty"`
 	// Observed is true once a backlog_observed event has been reduced.
 	Observed bool `json:"observed"`
 	// Stale is true when something happened since the last read that may have changed the backlog: a worker reached its

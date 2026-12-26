@@ -165,6 +165,9 @@ func TestTracker_ReadIssue(t *testing.T) {
 	hasPR := open
 	hasPR.HasPR, hasPR.PRURL = true, "u2"
 
+	inMilestone := open
+	inMilestone.Milestone, inMilestone.MilestoneNumber = "v2", 4
+
 	reopenedAt := func(at string) answered {
 		return page(`{"number":7,"state":"OPEN","labels":{"nodes":[{"name":"needs-triage"}]},
 			"comments":{"nodes":[{"body":"<!-- m -->","viewerDidAuthor":true,"createdAt":"2026-12-02T09:00:00Z"}]},
@@ -187,6 +190,10 @@ func TestTracker_ReadIssue(t *testing.T) {
 		{name: "reopened before the comment", answer: reopenedAt("2026-12-01T09:00:00Z"), want: commented},
 		{name: "open pull request", answer: withPR("OPEN"), want: hasPR},
 		{name: "merged pull request", answer: withPR("MERGED"), want: open},
+		{
+			name: "in a milestone", want: inMilestone,
+			answer: page(`{"number":7,"state":"OPEN","labels":{"nodes":[{"name":"needs-triage"}]},"milestone":{"number":4,"title":"v2"}}`),
+		},
 		{name: "transferred", answer: page(`{"number":1,"state":"OPEN","repository":{"nameWithOwner":"o/other"}}`)},
 		{name: "not there", answer: noIssue},
 		{name: "fails", answer: answered{err: ghFailure("gh: HTTP 502")}, fails: true},

@@ -250,6 +250,12 @@ func (e *Engine) mergeDuplicate(ctx context.Context, p *core.ApplyVerdict, comme
 		return settledAs(p, core.VerdictOriginalMissing), nil
 	case !original.Open:
 		return settledAs(p, core.VerdictOriginalClosed), nil
+	case p.Duplicate.Milestone != 0 && p.Duplicate.Milestone != original.MilestoneNumber:
+		// The run never works on the original, so the work would leave the milestone unnoticed.
+		settled := settledAs(p, core.VerdictOriginalOutside)
+		settled.Milestone = original.Milestone
+
+		return settled, nil
 	case p.Duplicate.Comment != "" && (p.Duplicate.InProgress || original.HasPR):
 		// Whoever works on it does not look for new comments any more, also not for one that an earlier try wrote.
 		settled := settledAs(p, core.VerdictOriginalInProgress)

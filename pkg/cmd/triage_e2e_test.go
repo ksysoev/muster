@@ -409,6 +409,64 @@ func TestRun_TriageAsksAboutADuplicateOfOneInProgress(t *testing.T) {
 	assert.Equal(t, "follow-up\nneeds-review\n", w.onGitHub(t, "labels-31"))
 }
 
+// In a run with a milestone, a duplicate of an issue outside it is left to the user, and nothing is written to that issue.
+func TestRun_TriageAsksAboutADuplicateOfOneOutsideTheMilestone(t *testing.T) {
+	for name, tt := range map[string]struct{ fields, where string }{
+		"another milestone": {fields: `,"milestone":{"number":2,"title":"B"}`, where: `the milestone "B"`},
+		"no milestone":      {where: "no milestone"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := committedWorld(t)
+			w.write(t, `[{"number":1,"title":"A","dueOn":null},{"number":2,"title":"B","dueOn":null}]`, w.github, "milestones")
+			w.write(t, "", w.github, "closed-8")
+			w.write(t, "", w.github, "outside-7")
+			w.write(t, tt.fields, w.github, "fields-7")
+			w.write(t, "follow-up\nneeds-triage\n", w.github, "labels-31")
+			w.write(t, duplicateAnswer, w.bin, "triage-answer")
+
+			var out output
+
+			require.NoError(t, w.muster(t.Context(), &out, "--milestone", "A"))
+
+			question := "Is this a duplicate of #7? That one is in " + tt.where + ", so this run does not work on it. " +
+				"Triage would close this one: It leaks there, too."
+
+			assert.Contains(t, out.messages(), "#31 triage: not closed as a duplicate of #7, which is not in the milestone of the run\n")
+			assert.Contains(t, out.messages(), question)
+			assert.Empty(t, w.onGitHub(t, "closes"))
+			assert.Empty(t, w.onGitHub(t, "comments-7"))
+			assert.Equal(t, 1, strings.Count(w.onGitHub(t, "comments-31"), "**Triage: needs review.** "+question))
+			assert.Equal(t, "follow-up\nneeds-review\n", w.onGitHub(t, "labels-31"))
+		})
+	}
+}
+
+// A duplicate of an issue in the milestone of the run is closed, also after that milestone got another title.
+func TestRun_TriageClosesADuplicateInARenamedMilestone(t *testing.T) {
+	w := committedWorld(t)
+	w.write(t, `[{"number":1,"title":"A","dueOn":null}]`, w.github, "milestones")
+	w.write(t, "", w.github, "closed-8")
+	w.write(t, `,"labels":{"nodes":[{"name":"needs-review"}]},"milestone":{"number":1,"title":"A"}`, w.github, "fields-7")
+	w.write(t, "", w.github, "refuse-close")
+	w.write(t, "follow-up\nneeds-triage\n", w.github, "labels-31")
+	w.write(t, duplicateAnswer, w.bin, "triage-answer")
+
+	var first output
+
+	require.NoError(t, w.muster(t.Context(), &first, "--milestone", "A"))
+	assert.Empty(t, w.onGitHub(t, "closes"))
+
+	w.write(t, `[{"number":1,"title":"B","dueOn":null}]`, w.github, "milestones")
+	w.write(t, `,"labels":{"nodes":[{"name":"needs-review"}]},"milestone":{"number":1,"title":"B"}`, w.github, "fields-7")
+	require.NoError(t, os.Remove(filepath.Join(w.github, "refuse-close")))
+
+	var second output
+
+	require.NoError(t, w.muster(t.Context(), &second, "--milestone", "A"))
+	assert.Contains(t, second.messages(), "#31 duplicate of #7, closed\n")
+	assert.Equal(t, 1, strings.Count(w.onGitHub(t, "closes"), "issue=I_31"))
+}
+
 // A triage follows the skill that the user chose, with the limits and the rules for the answer that muster's own has. The
 // log records it, a resumed run keeps it unless another one is given, and the status shows it.
 func TestRun_TriageSkill(t *testing.T) {

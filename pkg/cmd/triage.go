@@ -110,6 +110,8 @@ func (r *reporter) settled(issue int, outcome core.VerdictOutcome, v *core.Triag
 		r.line("#%d triage: not closed as a duplicate of #%d, which is no issue of this repository", issue, v.Original)
 	case core.VerdictOriginalInProgress:
 		r.line("#%d triage: not closed as a duplicate of #%d, which is already being worked on", issue, v.Original)
+	case core.VerdictOriginalOutside:
+		r.line("#%d triage: not closed as a duplicate of #%d, which is not in the milestone of the run", issue, v.Original)
 	default:
 		r.line("#%d triage: %s", issue, verdictText(v))
 	}

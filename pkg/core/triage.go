@@ -77,7 +77,7 @@ func (v *TriageVerdict) toReview(question string) TriageVerdict {
 	out.Decision, out.Question, out.Detail = TriageReview, question, ""
 
 	if v.Detail != "" {
-		out.Reason += "\n\nWhat this issue adds: " + v.Detail
+		out.Reason = strings.TrimSpace(v.Reason + "\n\nWhat this issue adds: " + v.Detail)
 	}
 
 	return out
@@ -126,24 +126,26 @@ func (v *TriageVerdict) unusable() string {
 	return ""
 }
 
-// trimmed returns v with its texts without surrounding white space and cut to maxVerdictText. Email addresses are taken
-// out: the texts are published, and a session may know the address of the user's account. Mentions get an invisible
-// character after the @, so that nobody is notified in the user's name.
-func (v *TriageVerdict) trimmed() TriageVerdict {
-	cut := func(s string) string {
-		s = encodedAt.ReplaceAllString(s, "@")
-		s = strings.TrimSpace(emailPattern.ReplaceAllString(s, "(email address)"))
-		s = mentionPattern.ReplaceAllString(s, "@\u200b$1")
+// publishable returns s, a text that ends up in a comment, without surrounding white space and cut to maxVerdictText. Email
+// addresses are taken out, as a session may know the address of the user's account. Mentions get an invisible character
+// after the @, so that nobody is notified in the user's name.
+func publishable(s string) string {
+	s = encodedAt.ReplaceAllString(s, "@")
+	s = strings.TrimSpace(emailPattern.ReplaceAllString(s, "(email address)"))
+	s = mentionPattern.ReplaceAllString(s, "@\u200b$1")
 
-		if runes := []rune(s); len(runes) > maxVerdictText {
-			return string(runes[:maxVerdictText-1]) + "…"
-		}
-
-		return s
+	if runes := []rune(s); len(runes) > maxVerdictText {
+		return string(runes[:maxVerdictText-1]) + "…"
 	}
 
+	return s
+}
+
+// trimmed returns v with its texts made publishable.
+func (v *TriageVerdict) trimmed() TriageVerdict {
 	out := *v
-	out.Reason, out.Question, out.Detail, out.OriginalText = cut(v.Reason), cut(v.Question), cut(v.Detail), cut(v.OriginalText)
+	out.Reason, out.Question = publishable(v.Reason), publishable(v.Question)
+	out.Detail, out.OriginalText = publishable(v.Detail), publishable(v.OriginalText)
 
 	return out
 }
@@ -193,6 +195,9 @@ const (
 	// VerdictOriginalInProgress is one that was not applied, as it has a detail and the original is being worked on already.
 	// Nobody would read the detail there, so a person is asked instead.
 	VerdictOriginalInProgress VerdictOutcome = "original_in_progress"
+	// VerdictOriginalOutside is one that was not applied, as the run is limited to a milestone and the original is not in it.
+	// The run would never work on the original, so a person is asked instead.
+	VerdictOriginalOutside VerdictOutcome = "original_outside"
 )
 
 // Triage is what a run knows of the triage of its issues.
@@ -361,6 +366,9 @@ type DuplicateOf struct {
 	PullRequest string `json:"pull_request,omitempty"`
 	// Original is the number of the issue that covers the duplicate. The duplicate is only closed while that is open.
 	Original int `json:"original"`
+	// Milestone is the number of the milestone that the run is limited to, 0 when it is not. The duplicate is not closed when
+	// the original is not in it.
+	Milestone int `json:"milestone,omitempty"`
 	// InProgress is true when Comment is not empty and the run is working on the original. The duplicate is not closed then,
 	// and neither is it when Comment is not empty and an open pull request closes the original.
 	InProgress bool `json:"in_progress,omitempty"`
@@ -409,6 +417,8 @@ type VerdictSettled struct {
 	// PullRequest is the URL of the pull request for the original when Outcome is VerdictOriginalInProgress, which is open or
 	// was merged a moment ago. It is empty when there is none.
 	PullRequest string `json:"pull_request,omitempty"`
+	// Milestone is the title of the original's milestone when Outcome is VerdictOriginalOutside, empty when it has none.
+	Milestone string `json:"milestone,omitempty"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`
 }
@@ -591,7 +601,12 @@ func verdictCommands(s *State) ([]Command, error) {
 // verdictPayload returns what applies the verdict of t to its issue.
 func (s *State) verdictPayload(t *TriagedIssue) ApplyVerdict {
 	p := t.apply(s.Backlog.Repo)
-	if p.Duplicate != nil && p.Duplicate.Comment != "" {
+	if p.Duplicate == nil {
+		return p
+	}
+
+	p.Duplicate.Milestone = s.Backlog.MilestoneNumber
+	if p.Duplicate.Comment != "" {
 		p.Duplicate.InProgress, p.Duplicate.PullRequest = InProgress(s, p.Duplicate.Original)
 	}
 
@@ -870,6 +885,18 @@ func reviewInstead(p *VerdictSettled, v *TriageVerdict) (TriageVerdict, bool) {
 
 		return asked.toReview(original + " is already being worked on" + where +
 			". Does that cover this, which is to be checked and not a requirement: " + v.Detail), true
+	case VerdictOriginalOutside:
+		where := "in no milestone"
+		if p.Milestone != "" {
+			where = `in the milestone "` + publishable(p.Milestone) + `"`
+		}
+
+		// The question is all that the user is shown, so it has the reason, too.
+		asked := *v
+		asked.Reason = ""
+
+		return asked.toReview("Is this a duplicate of " + original + "? That one is " + where +
+			", so this run does not work on it. Triage would close this one: " + v.Reason), true
 	default:
 		return TriageVerdict{}, false
 	}

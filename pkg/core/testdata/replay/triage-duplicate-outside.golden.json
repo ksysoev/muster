@@ -1,0 +1,295 @@
+{
+  "steps": [
+    {
+      "commands": [
+        {
+          "id": "run_triage",
+          "type": "run_triage",
+          "payload": {
+            "closed_since": "2026-09-18T10:01:00Z",
+            "repo": "o/r",
+            "milestone": "v1",
+            "tasks": [
+              {
+                "issue": 34
+              },
+              {
+                "issue": 35
+              },
+              {
+                "issue": 36
+              }
+            ]
+          }
+        }
+      ],
+      "seq": 6
+    },
+    {
+      "commands": [
+        {
+          "id": "apply_verdict/34",
+          "type": "apply_verdict",
+          "payload": {
+            "duplicate": {
+              "marker": "\u003c!-- muster-triage: 1797501840-8 duplicate 34 --\u003e",
+              "original": 12,
+              "milestone": 1
+            },
+            "repo": "o/r",
+            "verdict": "duplicate",
+            "comment": "**Triage: duplicate of #12.** Same concern.\n\n\u003c!-- muster-triage: 1797501840-8 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-8 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 34
+          }
+        },
+        {
+          "id": "apply_verdict/35",
+          "type": "apply_verdict",
+          "payload": {
+            "duplicate": {
+              "comment": "**Triage: #35 is a duplicate of this issue.** What it adds, to be checked and not a requirement: It also fails on Linux.\n\n\u003c!-- muster-triage: 1797501840-8 duplicate 35 --\u003e",
+              "marker": "\u003c!-- muster-triage: 1797501840-8 duplicate 35 --\u003e",
+              "original": 20,
+              "milestone": 1
+            },
+            "repo": "o/r",
+            "verdict": "duplicate",
+            "comment": "**Triage: duplicate of #20.** Same crash.\n\n\u003c!-- muster-triage: 1797501840-8 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-8 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 35
+          }
+        },
+        {
+          "id": "apply_verdict/36",
+          "type": "apply_verdict",
+          "payload": {
+            "duplicate": {
+              "marker": "\u003c!-- muster-triage: 1797501840-8 duplicate 36 --\u003e",
+              "original": 21,
+              "milestone": 1
+            },
+            "repo": "o/r",
+            "verdict": "duplicate",
+            "comment": "**Triage: duplicate of #21.** Same typo.\n\n\u003c!-- muster-triage: 1797501840-8 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-8 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 36
+          }
+        }
+      ],
+      "seq": 13
+    },
+    {
+      "commands": [
+        {
+          "id": "apply_verdict/35",
+          "type": "apply_verdict",
+          "payload": {
+            "add_label": {
+              "name": "needs-review",
+              "color": "d93f0b",
+              "description": "Waits for a person to decide"
+            },
+            "repo": "o/r",
+            "verdict": "review",
+            "comment": "**Triage: needs review.** Is this a duplicate of #20? That one is in the milestone \"v2\", so this run does not work on it. Triage would close this one: Same crash.\n\nWhat this issue adds: It also fails on Linux.\n\n\u003c!-- muster-triage: 1797501840-8 review --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-8 review --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 35
+          }
+        },
+        {
+          "id": "apply_verdict/36",
+          "type": "apply_verdict",
+          "payload": {
+            "add_label": {
+              "name": "needs-review",
+              "color": "d93f0b",
+              "description": "Waits for a person to decide"
+            },
+            "repo": "o/r",
+            "verdict": "review",
+            "comment": "**Triage: needs review.** Is this a duplicate of #21? That one is in no milestone, so this run does not work on it. Triage would close this one: Same typo.\n\n\u003c!-- muster-triage: 1797501840-8 review --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-8 review --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 36
+          }
+        }
+      ],
+      "seq": 20
+    },
+    {
+      "commands": [
+        {
+          "id": "finish_run",
+          "type": "finish_run",
+          "payload": {
+            "reason": "nothing ready"
+          }
+        }
+      ],
+      "seq": 26
+    }
+  ],
+  "state": {
+    "seen": {
+      "12": "needs-review",
+      "35": "needs-review",
+      "36": "needs-review"
+    },
+    "attention": [
+      {
+        "opened_at": "2026-12-17T10:07:00Z",
+        "kind": "needs_review",
+        "text": "Issue 35",
+        "why": "Is this a duplicate of #20? That one is in the milestone \"v2\", so this run does not work on it. Triage would close this one: Same crash.",
+        "issue": 35,
+        "id": 27
+      },
+      {
+        "opened_at": "2026-12-17T10:07:00Z",
+        "kind": "needs_review",
+        "text": "Issue 36",
+        "why": "Is this a duplicate of #21? That one is in no milestone, so this run does not work on it. Triage would close this one: Same typo.",
+        "issue": 36,
+        "id": 28
+      }
+    ],
+    "triage": {
+      "issues": {
+        "34": {
+          "settled_at": "2026-12-17T10:05:00Z",
+          "verdict": {
+            "verdict": "duplicate",
+            "reason": "Same concern.",
+            "issue": 34,
+            "duplicate_of": 12
+          },
+          "key": "1797501840-8",
+          "outcome": "closed",
+          "rounds": 1,
+          "unlabeled": true
+        },
+        "35": {
+          "settled_at": "2026-12-17T10:06:00Z",
+          "verdict": {
+            "verdict": "review",
+            "reason": "What this issue adds: It also fails on Linux.",
+            "question": "Is this a duplicate of #20? That one is in the milestone \"v2\", so this run does not work on it. Triage would close this one: Same crash.",
+            "issue": 35,
+            "duplicate_of": 20
+          },
+          "key": "1797501840-8 review",
+          "outcome": "applied",
+          "rounds": 1,
+          "unlabeled": true
+        },
+        "36": {
+          "settled_at": "2026-12-17T10:06:00Z",
+          "verdict": {
+            "verdict": "review",
+            "question": "Is this a duplicate of #21? That one is in no milestone, so this run does not work on it. Triage would close this one: Same typo.",
+            "issue": 36,
+            "duplicate_of": 21
+          },
+          "key": "1797501840-8 review",
+          "outcome": "applied",
+          "rounds": 1,
+          "unlabeled": true
+        }
+      },
+      "verdicts": [
+        {
+          "verdict": "duplicate",
+          "reason": "Same concern.",
+          "issue": 34,
+          "duplicate_of": 12
+        },
+        {
+          "verdict": "review",
+          "reason": "What this issue adds: It also fails on Linux.",
+          "question": "Is this a duplicate of #20? That one is in the milestone \"v2\", so this run does not work on it. Triage would close this one: Same crash.",
+          "issue": 35,
+          "duplicate_of": 20
+        },
+        {
+          "verdict": "review",
+          "question": "Is this a duplicate of #21? That one is in no milestone, so this run does not work on it. Triage would close this one: Same typo.",
+          "issue": 36,
+          "duplicate_of": 21
+        }
+      ]
+    },
+    "backlog": {
+      "observed_at": "2026-12-17T10:07:00Z",
+      "tasks": {
+        "12": {
+          "milestone": {
+            "title": "v1.0"
+          },
+          "title": "Issue 12",
+          "labels": [
+            "needs-review"
+          ],
+          "number": 12
+        },
+        "35": {
+          "milestone": {
+            "title": "v1.0"
+          },
+          "title": "Issue 35",
+          "labels": [
+            "needs-review"
+          ],
+          "number": 35
+        },
+        "36": {
+          "milestone": {
+            "title": "v1.0"
+          },
+          "title": "Issue 36",
+          "labels": [
+            "needs-review"
+          ],
+          "number": 36
+        }
+      },
+      "repo": "o/r",
+      "milestone": "v1.0",
+      "viewer": "me",
+      "open_issues": [
+        12,
+        20,
+        21,
+        35,
+        36
+      ],
+      "scope": [
+        12,
+        35,
+        36
+      ],
+      "milestone_number": 1,
+      "observed": true
+    },
+    "run": {
+      "started_at": "2026-12-17T10:00:00Z",
+      "config": {
+        "repo": "o/r",
+        "milestone": "v1",
+        "permission_mode": "auto",
+        "milestone_number": 1,
+        "parallel": 1,
+        "update_every": 10,
+        "idle_exit": 0,
+        "no_merge": true,
+        "triage": true
+      },
+      "started": true,
+      "finished": false
+    }
+  }
+}

@@ -28,7 +28,7 @@ const issueFactsQuery = `query($owner: String!, $name: String!) {
       openPRs: closedByPullRequestsReferences(first: 10, includeClosedPrs: false) { nodes { state url } }
       number title body state createdAt closedAt
       author { login }
-      milestone { title description }
+      milestone { number title description }
       labels(first: 100) { nodes { name } }
       comments(last: 100) { nodes { body createdAt viewerDidAuthor author { login } } }
       closedByPullRequestsReferences(first: 10, includeClosedPrs: true) { nodes { title body state url } }
@@ -87,6 +87,7 @@ type factsNode struct {
 	Milestone *struct {
 		Title       string `json:"title"`
 		Description string `json:"description"`
+		Number      int    `json:"number"`
 	} `json:"milestone"`
 	Repository struct {
 		NameWithOwner string `json:"nameWithOwner"`
@@ -284,8 +285,9 @@ func (r *repoQuery) issue(ctx context.Context, number int) (*factsNode, bool, er
 }
 
 // ReadIssue returns whether the issue numbered issue of repo is open, its labels, whether the user gh is logged in as
-// wrote one of its last 100 comments with marker in it, whether it was reopened after that, and which open pull request
-// closes it. It returns the zero value for an issue that is not there or was transferred to another repository.
+// wrote one of its last 100 comments with marker in it, whether it was reopened after that, which open pull request
+// closes it, and its milestone. It returns the zero value for an issue that is not there or was transferred to another
+// repository.
 func (t *Tracker) ReadIssue(ctx context.Context, repo string, issue int, marker string) (core.IssueState, error) {
 	r, err := t.query(repo)
 	if err != nil {
@@ -303,6 +305,10 @@ func (t *Tracker) ReadIssue(ctx context.Context, repo string, issue int, marker 
 	}
 
 	state := core.IssueState{Exists: true, Open: node.State == stateOpen, Labels: node.labels()}
+
+	if node.Milestone != nil {
+		state.Milestone, state.MilestoneNumber = node.Milestone.Title, node.Milestone.Number
+	}
 
 	for _, pr := range node.OpenPRs.Nodes {
 		if pr.State == stateOpen && !state.HasPR {
