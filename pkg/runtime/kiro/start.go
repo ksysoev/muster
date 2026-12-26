@@ -228,7 +228,7 @@ func (r *Runtime) launch(cmd *core.StartWorker, jobDir string, j *job) (int, err
 
 	defer func() { _ = stderr.Close() }()
 
-	args := []string{"chat", "--no-interactive", "--output-format", "stream-json", j.TrustFlag, workerPrompt(cmd, r.opts.Skill, notes)}
+	args := []string{chatCommand, noInteractive, outputFormat, streamJSON, j.TrustFlag, workerPrompt(cmd, r.opts.Skill, notes)}
 
 	env := append(os.Environ(), jobEnv+"="+jobDir)
 

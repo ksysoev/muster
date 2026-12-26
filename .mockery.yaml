@@ -43,3 +43,6 @@ packages:
       Runner:
         config:
           unroll-variadic: false
+  github.com/ksysoev/muster/pkg/runtime/kiro:
+    interfaces:
+      SessionRunner:

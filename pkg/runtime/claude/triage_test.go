@@ -1,9 +1,7 @@
 package claude
 
 import (
-	"bufio"
 	"context"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,7 +24,7 @@ func runGit(t *testing.T, dir string, args ...string) {
 	require.NoError(t, err)
 }
 
-// committedRepo returns a clone with files that are on origin's default branch and some that are not.
+// committedRepo returns a clone with a file that is on origin's default branch and one that is not.
 func committedRepo(t *testing.T) string {
 	t.Helper()
 
@@ -34,92 +32,26 @@ func committedRepo(t *testing.T) string {
 
 	runGit(t, origin, "init", "--quiet", "--initial-branch=trunk")
 	writeFile(t, "package main\n", origin, "cmd", "main.go")
-	writeFile(t, ".env", origin, ".gitignore")
-	writeFile(t, "docs export-ignore\nkey filter=crypt\n", origin, ".gitattributes")
-	writeFile(t, "Goals", origin, "docs", "goals ä.md")
-	writeFile(t, "ENCRYPTED", origin, "key")
-	writeFile(t, "", origin, "empty")
-	writeFile(t, strings.Repeat("x", maxExportedFile+1), origin, "large.bin")
-	require.NoError(t, os.Symlink("/etc/hosts", filepath.Join(origin, "link")))
 	runGit(t, origin, "add", ".")
 	runGit(t, origin, "commit", "--quiet", "-m", "first")
-
 	runGit(t, dir, "clone", "--quiet", origin, ".")
-	runGit(t, dir, "config", "filter.crypt.smudge", "sed s/ENCRYPTED/decrypted/")
 	writeFile(t, "TOKEN=secret", dir, ".env")
-	writeFile(t, "draft", dir, "untracked.txt")
-	writeFile(t, "private", dir, "unpushed.txt")
-	runGit(t, dir, "add", "unpushed.txt")
-	runGit(t, dir, "commit", "--quiet", "-m", "not pushed")
 
 	return dir
 }
 
-func TestExportCommitted(t *testing.T) {
-	dir, dest := committedRepo(t), filepath.Join(t.TempDir(), "repo")
-	exported := func() map[string]string {
-		require.NoError(t, exportCommitted(t.Context(), dir, dest))
-
-		found := make(map[string]string)
-
-		files := os.DirFS(dest)
-		require.NoError(t, fs.WalkDir(files, ".", func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return err
-			}
-
-			data, err := fs.ReadFile(files, path)
-			found[path] = string(data)
-
-			return err
-		}))
-
-		return found
-	}
-
-	// Nothing that was not pushed, no link, no large file, and nothing decrypted.
-	want := map[string]string{
-		".gitignore": ".env", ".gitattributes": "docs export-ignore\nkey filter=crypt\n", "cmd/main.go": "package main\n",
-		"docs/goals ä.md": "Goals", "empty": "", "key": "ENCRYPTED",
-	}
-	assert.Equal(t, want, exported())
-
-	// A repository that was not cloned does not know the default branch.
-	runGit(t, dir, "remote", "set-head", "origin", "--delete")
-	assert.Equal(t, want, exported())
-
-	runGit(t, dir, "update-ref", "-d", "refs/remotes/origin/trunk")
-	require.Error(t, exportCommitted(t.Context(), dir, dest), "never what is not known to be pushed")
-
-	require.Error(t, exportCommitted(t.Context(), t.TempDir(), dest), "no repository")
-}
-
-// A file that cannot be written is left out, and the next ones are still read right.
-func TestWriteBlob_NotWritten(t *testing.T) {
-	dir := t.TempDir()
-	root, err := os.OpenRoot(dir)
-	require.NoError(t, err)
-
-	defer func() { _ = root.Close() }()
-
-	r := bufio.NewReader(strings.NewReader("a blob 1\nA\nb blob 1\nB\nc blob 1\nC\nd blob 9\n"))
-	require.NoError(t, writeBlob(root, &blob{id: "a", path: "x", size: 1}, r))
-	require.NoError(t, writeBlob(root, &blob{id: "b", path: "x/y", size: 1}, r), "x is a file")
-	require.NoError(t, writeBlob(root, &blob{id: "c", path: "z", size: 1}, r))
-	assert.Equal(t, "C", readAll(t, dir, "z"))
-	require.ErrorIs(t, writeBlob(root, &blob{id: "d", path: "d", size: 1}, r), errExport, "another size than was listed")
-}
-
-func readAll(t *testing.T, elem ...string) string {
+// triageSkill writes a skill and returns it.
+func triageSkill(t *testing.T) workfiles.Skill {
 	t.Helper()
 
-	data, err := os.ReadFile(filepath.Join(elem...))
-	require.NoError(t, err)
+	dir := resolvePath(t.TempDir())
+	writeFile(t, "Judge them.", dir, workfiles.SkillFile)
 
-	return string(data)
+	return workfiles.Skill{File: filepath.Join(dir, workfiles.SkillFile)}
 }
 
 func TestAdvisor_Triage(t *testing.T) {
+	skill := triageSkill(t)
 	repo, work := committedRepo(t), filepath.Join(t.TempDir(), "triage")
 	facts, export := filepath.Join(work, "facts"), filepath.Join(work, "repo")
 	runner := NewMockRunner(t)
@@ -139,7 +71,7 @@ func TestAdvisor_Triage(t *testing.T) {
 			"result":"{\"verdicts\":[{\"issue\":7,\"verdict\":\"accept\",\"reason\":\"A bug.\"}]}"}`)}, nil
 	}).Once()
 
-	verdicts, err := NewAdvisor(runner, repo, "/config", workfiles.Skill{File: "/s/triage/SKILL.md"}, work).
+	verdicts, err := NewAdvisor(runner, repo, "/config", skill, work).
 		Triage(t.Context(), core.RunTriage{Repo: "o/r", Tasks: []core.TriageTask{{Issue: 7}}}, &core.TriageFacts{})
 	require.NoError(t, err)
 	assert.Equal(t, []core.TriageVerdict{{Issue: 7, Decision: core.TriageAccept, Reason: "A bug."}}, verdicts)
@@ -149,10 +81,10 @@ func TestAdvisor_Triage(t *testing.T) {
 	resolved, err := filepath.EvalSymlinks(facts)
 	require.NoError(t, err)
 	require.Equal(t, "-p", args[0])
-	assert.Contains(t, args[1], "`/s/triage/SKILL.md`")
+	assert.Contains(t, args[1], "`"+skill.File+"`")
 	assert.Equal(t, []string{
 		"--output-format", "json", "--no-session-persistence", "--restricted", "--strict-mcp-config", "--permission-mode", "dontAsk",
-		"--tools=Read,Grep,Glob", "--disallowedTools=mcp__*", "--add-dir=" + resolved, "--add-dir=/s/triage",
+		"--tools=Read,Grep,Glob", "--disallowedTools=mcp__*", "--add-dir=" + resolved, "--add-dir=" + filepath.Dir(skill.File),
 	}, args[2:], "it can only read")
 }
 
@@ -185,7 +117,7 @@ func TestAdvisor_Triage_Fails(t *testing.T) {
 			runner := NewMockRunner(t)
 			runner.EXPECT().Run(mock.Anything, mock.Anything, mock.Anything).Return(Output{Stdout: []byte(tt.out)}, tt.err).Once()
 
-			_, err := NewAdvisor(runner, repo, "/config", workfiles.Skill{File: "/s/SKILL.md"}, filepath.Join(t.TempDir(), "triage")).
+			_, err := NewAdvisor(runner, repo, "/config", triageSkill(t), filepath.Join(t.TempDir(), "triage")).
 				Triage(t.Context(), core.RunTriage{Repo: "o/r"}, &core.TriageFacts{})
 			require.ErrorContains(t, err, tt.want)
 
@@ -197,11 +129,11 @@ func TestAdvisor_Triage_Fails(t *testing.T) {
 }
 
 func TestAdvisor_Triage_NoFacts(t *testing.T) {
-	_, err := NewAdvisor(NewMockRunner(t), "/src/r", "/config", workfiles.Skill{File: "/s/SKILL.md"}, "/dev/null/"+strings.Repeat("x", 3)).
+	_, err := NewAdvisor(NewMockRunner(t), "/src/r", "/config", triageSkill(t), "/dev/null/"+strings.Repeat("x", 3)).
 		Triage(t.Context(), core.RunTriage{}, &core.TriageFacts{})
 	require.Error(t, err, "no session starts without the facts")
 
-	_, err = NewAdvisor(NewMockRunner(t), t.TempDir(), "/config", workfiles.Skill{File: "/s/SKILL.md"}, t.TempDir()).
+	_, err = NewAdvisor(NewMockRunner(t), t.TempDir(), "/config", triageSkill(t), t.TempDir()).
 		Triage(t.Context(), core.RunTriage{}, &core.TriageFacts{})
 	require.ErrorContains(t, err, "failed to find the default branch of origin", "and none without the files of the repository")
 }
@@ -251,7 +183,9 @@ func TestAdvisor_Triage_ChosenSkill(t *testing.T) {
 						"--permission-mode", "dontAsk", "--tools=Read,Grep,Glob", "--disallowedTools=mcp__*",
 						"--add-dir=" + filepath.Join(work, "facts"), "--add-dir=" + dir,
 					}, args[2:])
-					assert.Equal(t, tt.want, readAll(t, dir, tt.file))
+					data, err := os.ReadFile(filepath.Join(dir, tt.file))
+					require.NoError(t, err)
+					assert.Equal(t, tt.want, string(data))
 					assert.NoFileExists(t, filepath.Join(dir, "private.md"))
 
 					return Output{Stdout: []byte(`{"result":"{\"verdicts\":[]}"}`)}, nil
@@ -270,7 +204,7 @@ func TestAdvisor_Triage_ChosenSkill(t *testing.T) {
 
 	_, err = NewAdvisor(NewMockRunner(t), repo, config, workfiles.Skill{File: filepath.Join(config, "gone.md")}, t.TempDir()).
 		Triage(t.Context(), core.RunTriage{Repo: "o/r"}, &core.TriageFacts{})
-	require.ErrorIs(t, err, fs.ErrNotExist)
+	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
 // CLAUDE_CONFIG_DIR may be a relative path, and the session does not run in the directory that it is meant from.

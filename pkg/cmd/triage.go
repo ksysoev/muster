@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -10,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/ksysoev/muster/pkg/core"
-	"github.com/ksysoev/muster/pkg/runtime/claude"
 	"github.com/ksysoev/muster/pkg/skills"
 )
 
@@ -19,18 +17,6 @@ const maxReason = 200
 
 // leftToYou says that muster does nothing more about something.
 const leftToYou = "left to you"
-
-// triages reports whether the run of c triages the issues that wait for it. Kiro has no triage yet.
-func (c *runConfig) triages() bool { return !c.NoTriage && recordedAgent(c.Agent) == agentClaude }
-
-// noTriageNotice returns the line that says that the run of cfg does not triage although that was not turned off, or "".
-func noTriageNotice(cfg *runConfig) string {
-	if cfg.NoTriage || cfg.triages() {
-		return ""
-	}
-
-	return "Triage is not available with agent " + cfg.Agent + " yet: issues labelled needs-triage are left to you.\n"
-}
 
 // triagePorts are what the engine needs to triage. The zero value is for a run that does not.
 type triagePorts struct {
@@ -44,7 +30,7 @@ type triagePorts struct {
 // The built-in triage skill is written below stateHome when no other is chosen, and what a session reads goes to a
 // directory in runDir, the run's own.
 func newTriage(cfg *runConfig, tracker core.TriageTracker, stateHome, runDir string) (triagePorts, error) {
-	if !cfg.triages() {
+	if cfg.NoTriage {
 		return triagePorts{}, nil
 	}
 
@@ -53,15 +39,13 @@ func newTriage(cfg *runConfig, tracker core.TriageTracker, stateHome, runDir str
 		return triagePorts{}, err
 	}
 
-	configDir, err := claude.ConfigDir()
+	advisor, err := newAdvisor(cfg.Agent, cfg.Checkout, skill, filepath.Join(runDir, "triage"))
 	if err != nil {
 		return triagePorts{}, err
 	}
 
-	advisor := claude.NewAdvisor(claude.ExecRunner{}, cfg.Checkout, configDir, skill, filepath.Join(runDir, "triage"))
-
 	// A skill that is not installed is left to the other checks before a run, which report all that is missing together.
-	if err := advisor.CheckSkill(); err != nil && !errors.Is(err, claude.ErrNoSkill) {
+	if err := advisor.CheckSkill(); err != nil {
 		return triagePorts{}, fmt.Errorf("nothing was started: invalid %s: %w", keyTriageSkill, err)
 	}
 

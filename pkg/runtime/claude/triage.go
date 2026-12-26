@@ -9,9 +9,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/proc"
 	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 )
 
@@ -75,7 +77,7 @@ func (a *Advisor) Triage(ctx context.Context, cmd core.RunTriage, facts *core.Tr
 		return nil, err
 	}
 
-	if err := exportCommitted(ctx, a.dir, repo); err != nil {
+	if err := workfiles.ExportCommitted(ctx, git, a.dir, repo); err != nil {
 		return nil, err
 	}
 
@@ -106,14 +108,18 @@ func (a *Advisor) skillFor(copied string) (string, error) {
 		return "", fmt.Errorf("failed to find the triage skill: %w", err)
 	}
 
-	return readableSkill(path, a.dir, copied)
+	return workfiles.ReadableSkill(path, a.dir, copied)
 }
 
 // CheckSkill returns an error when no session could be given the skill, although it is there: when it is too large, or when
-// the session would see the checkout with it. It returns an error wrapping ErrNoSkill for an installed one that is not there.
+// the session would see the checkout with it. An installed skill that is not there is no error, see Runtime.CheckSkill.
 func (a *Advisor) CheckSkill() error {
 	copied := filepath.Join(a.work, "skill")
+
 	_, err := a.skillFor(copied)
+	if errors.Is(err, ErrNoSkill) {
+		err = nil
+	}
 
 	return errors.Join(err, os.RemoveAll(copied))
 }
@@ -124,7 +130,7 @@ func (a *Advisor) CheckSkill() error {
 // is denied, as nobody can be asked.
 func (*Advisor) args(skill, dir string) []string {
 	return []string{
-		"-p", workfiles.TriagePrompt(skill, dir), "--output-format", "json", "--no-session-persistence",
+		"-p", workfiles.TriagePrompt(skill, dir, ""), "--output-format", "json", "--no-session-persistence",
 		"--restricted", "--strict-mcp-config", "--permission-mode", "dontAsk", "--tools=Read,Grep,Glob", "--disallowedTools=mcp__*",
 		"--add-dir=" + dir, "--add-dir=" + filepath.Dir(skill),
 	}
@@ -156,4 +162,18 @@ func readAnswer(out *Output, runErr error) (string, error) {
 	default:
 		return result.Result, nil
 	}
+}
+
+// git runs git with args in the directory dir and returns its standard output. stdin is what it reads. A call takes at most
+// two minutes, also when ctx has more time.
+func git(ctx context.Context, dir string, stdin []byte, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, defaultCallTimeout)
+	defer cancel()
+
+	out, f := proc.Run(ctx, proc.Command{Path: "git", Dir: dir, Args: args, Stdin: stdin, Group: proc.GroupOwn})
+	if f == nil {
+		return out.Stdout, nil
+	}
+
+	return nil, fmt.Errorf("git %s: %w: %s", args[0], cmp.Or(f.CtxErr, f.Err), strings.TrimSpace(string(out.Stderr)))
 }

@@ -84,6 +84,33 @@ func newAgent(name, dir, gitDir string, skill workfiles.Skill, kiroOpts kiro.Opt
 	}
 }
 
+// triageAdvisor judges issues, and checks its skill before a run.
+type triageAdvisor interface {
+	core.Advisor
+	// CheckSkill returns an error when no session could be given the skill of the triage. An installed skill that is not
+	// there is for preflightChecker to find.
+	CheckSkill() error
+}
+
+// newAdvisor returns the advisor that judges issues with the agent named name, for the checkout dir. It follows skill and
+// keeps its files in the directory work. An empty name means claude. It returns an error when the name is not one of
+// agentNames.
+func newAdvisor(name, dir string, skill workfiles.Skill, work string) (triageAdvisor, error) {
+	switch recordedAgent(name) {
+	case agentClaude:
+		configDir, err := claude.ConfigDir()
+		if err != nil {
+			return nil, err
+		}
+
+		return claude.NewAdvisor(claude.ExecRunner{}, dir, configDir, skill, work), nil
+	case agentKiro:
+		return kiro.NewAdvisor(kiro.ExecRunner{}, dir, skill, work), nil
+	default:
+		return nil, invalidAgentError(name)
+	}
+}
+
 // agentHints returns the commands of the agent named name that the user is told to type, for the workers of the main
 // checkout dir, without starting anything. An empty name means claude. The hints of Kiro look up the git directory of
 // dir, and do without it when it cannot be found. It returns an error when the name is not one of agentNames.

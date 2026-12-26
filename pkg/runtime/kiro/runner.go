@@ -25,6 +25,18 @@ import (
 // kiroCLI is the name of the Kiro CLI executable.
 const kiroCLI = "kiro-cli"
 
+// Arguments of every kiro-cli chat that muster starts.
+const (
+	// chatCommand is the command of kiro-cli that starts a chat.
+	chatCommand = "chat"
+	// noInteractive makes the chat run one turn and ask nobody.
+	noInteractive = "--no-interactive"
+	// outputFormat is the flag for the format of the output, which is streamJSON.
+	outputFormat = "--output-format"
+	// streamJSON is one JSON event per line.
+	streamJSON = "stream-json"
+)
+
 // ErrNotFound is returned when the kiro-cli executable cannot be found.
 var ErrNotFound = errors.New("kiro-cli (Kiro CLI) not found in PATH: install it from https://kiro.dev/docs/cli/ and run kiro-cli login")
 
@@ -112,9 +124,21 @@ func (r ExecRunner) path(name string) string {
 // program gets a process group of its own, so that Ctrl-C in the terminal reaches muster only, and the whole group is
 // killed when the context ends, where the platform has process groups.
 func (r ExecRunner) Run(ctx context.Context, dir, name string, args []string) (Output, error) {
+	return r.run(ctx, dir, name, args, nil)
+}
+
+// RunSession runs kiro-cli with args in the directory dir and waits for it, as Run does, with the variables env, as
+// NAME=value, in addition to those of muster. See SessionRunner.
+func (r ExecRunner) RunSession(ctx context.Context, dir string, args, env []string) (Output, error) {
+	return r.run(ctx, dir, kiroCLI, args, env)
+}
+
+// run runs the program name for Run and RunSession.
+func (r ExecRunner) run(ctx context.Context, dir, name string, args, env []string) (Output, error) {
 	res, f := proc.Run(ctx, proc.Command{
 		Path:    r.path(name),
 		Args:    args,
+		Env:     env,
 		Dir:     dir,
 		Timeout: cmp.Or(r.Timeout, defaultCallTimeout),
 		Group:   proc.GroupKilled,

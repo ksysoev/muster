@@ -1,9 +1,8 @@
-package claude
+package workfiles
 
 import (
 	"bufio"
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,8 +13,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-
-	"github.com/ksysoev/muster/pkg/proc"
 )
 
 const (
@@ -28,6 +25,9 @@ const (
 // errExport is wrapped by the error for an answer of git that is not understood.
 var errExport = errors.New("unexpected output of git")
 
+// Git runs git with args in the directory dir and returns its standard output. stdin is what it reads.
+type Git func(ctx context.Context, dir string, stdin []byte, args ...string) ([]byte, error)
+
 // blob is a committed file.
 type blob struct {
 	id   string
@@ -35,13 +35,13 @@ type blob struct {
 	size int64
 }
 
-// exportCommitted writes the files of origin's default branch, as last fetched for the repository at dir, to the
-// directory dest, which it makes anew. What is not on that branch is not among them, such as a file with secrets that
-// git ignores or a commit that was not pushed. Left out are also links, which can lead anywhere, files larger than 1 MiB
-// and what is over 200 MiB in all.
+// ExportCommitted writes the files of origin's default branch, as last fetched for the repository at dir, to the
+// directory dest, which it makes anew, with what it reads through git. What is not on that branch is not among them, such
+// as a file with secrets that git ignores or a commit that was not pushed. Left out are also links, which can lead
+// anywhere, files larger than 1 MiB and what is over 200 MiB in all.
 //
 // The files are written as they are stored: no filter of the repository runs, as one may decrypt them.
-func exportCommitted(ctx context.Context, dir, dest string) error {
+func ExportCommitted(ctx context.Context, git Git, dir, dest string) error {
 	if err := os.RemoveAll(dest); err != nil {
 		return fmt.Errorf("failed to remove an earlier export of the repository: %w", err)
 	}
@@ -50,17 +50,17 @@ func exportCommitted(ctx context.Context, dir, dest string) error {
 		return fmt.Errorf("failed to make the directory for the export of the repository: %w", err)
 	}
 
-	ref, err := defaultBranch(ctx, dir)
+	ref, err := defaultBranch(ctx, git, dir)
 	if err != nil {
 		return fmt.Errorf("failed to find the default branch of origin: %w", err)
 	}
 
-	blobs, err := listBlobs(ctx, dir, ref)
+	blobs, err := listBlobs(ctx, git, dir, ref)
 	if err != nil {
 		return fmt.Errorf("failed to list the files of %s: %w", ref, err)
 	}
 
-	if err := writeBlobs(ctx, dir, dest, blobs); err != nil {
+	if err := writeBlobs(ctx, git, dir, dest, blobs); err != nil {
 		return fmt.Errorf("failed to export the files of %s: %w", ref, err)
 	}
 
@@ -72,7 +72,7 @@ var symrefPattern = regexp.MustCompile(`(?m)^ref: refs/heads/(\S+)\tHEAD$`)
 
 // defaultBranch returns the commit of origin's default branch as last fetched. A repository that was not cloned does
 // not know which branch that is, so origin is asked.
-func defaultBranch(ctx context.Context, dir string) (string, error) {
+func defaultBranch(ctx context.Context, git Git, dir string) (string, error) {
 	const remote = "refs/remotes/origin/"
 
 	verify := func(name string) (string, error) {
@@ -99,7 +99,7 @@ func defaultBranch(ctx context.Context, dir string) (string, error) {
 }
 
 // listBlobs returns the files of commit that are exported.
-func listBlobs(ctx context.Context, dir, commit string) ([]blob, error) {
+func listBlobs(ctx context.Context, git Git, dir, commit string) ([]blob, error) {
 	out, err := git(ctx, dir, nil, "ls-tree", "-r", "-z", "--long", "--full-tree", commit)
 	if err != nil {
 		return nil, err
@@ -137,7 +137,7 @@ func listBlobs(ctx context.Context, dir, commit string) ([]blob, error) {
 }
 
 // writeBlobs writes blobs of the repository at dir below the directory dest.
-func writeBlobs(ctx context.Context, dir, dest string, blobs []blob) error {
+func writeBlobs(ctx context.Context, git Git, dir, dest string, blobs []blob) error {
 	if len(blobs) == 0 {
 		return nil
 	}
@@ -195,18 +195,4 @@ func writeBlob(root *os.Root, b *blob, r *bufio.Reader) error {
 	}
 
 	return nil
-}
-
-// git runs git with args in the directory dir and returns its standard output. stdin is what it reads. A call takes at most
-// two minutes, also when ctx has more time.
-func git(ctx context.Context, dir string, stdin []byte, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, defaultCallTimeout)
-	defer cancel()
-
-	out, f := proc.Run(ctx, proc.Command{Path: "git", Dir: dir, Args: args, Stdin: stdin, Group: proc.GroupOwn})
-	if f == nil {
-		return out.Stdout, nil
-	}
-
-	return nil, fmt.Errorf("git %s: %w: %s", args[0], cmp.Or(f.CtxErr, f.Err), strings.TrimSpace(string(out.Stderr)))
 }
