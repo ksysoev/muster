@@ -326,6 +326,8 @@ func applyBacklogObserved(s *State, e *Event) error {
 	backlog.Viewer = p.Viewer
 	backlog.OpenIssues = slices.Clone(p.OpenIssues)
 	backlog.Scope = slices.Clone(p.Tasks)
+	backlog.Duplicates = p.Duplicates
+	backlog.Unread = p.Unread
 	backlog.Tasks = tasks
 	backlog.ObservedAt = e.Time
 	backlog.Observed = true

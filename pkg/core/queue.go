@@ -192,27 +192,27 @@ func route(item *QueueItem) string {
 }
 
 // blockers returns the open issues blocking t: its open native dependencies and the issues its body names as
-// blockers that are open issues of the repository, other than itself. Issues of the same repository come first as
-// "#n" in ascending order, then issues of other repositories as "owner/repo#n" in string order.
+// blockers that are open issues of the repository, other than itself. One that was closed as a duplicate is replaced by
+// its original. Issues of the same repository come first as "#n" in ascending order, then issues of other repositories
+// as "owner/repo#n" in string order.
 func blockers(b *Backlog, t *TaskObserved) []string {
 	var (
 		local []int
 		other []string
 	)
 
-	for _, ref := range t.BlockedBy {
-		switch {
-		case !ref.Open:
-		case strings.EqualFold(ref.Repo, b.Repo):
-			local = append(local, ref.Number)
-		default:
-			other = append(other, ref.Repo+"#"+strconv.Itoa(ref.Number))
-		}
-	}
+	for _, ref := range b.blockerRefs(t) {
+		chain := b.duplicateChain(ref)
+		last := chain[len(chain)-1]
 
-	for _, n := range TextBlockers(t.Body) {
-		if n != t.Number && slices.Contains(b.OpenIssues, n) {
-			local = append(local, n)
+		switch {
+		case !last.Open:
+		case len(chain) > 1 && last.is(b.Repo, t.Number):
+			// The duplicate leads back to t, which never waits for itself.
+		case strings.EqualFold(last.Repo, b.Repo):
+			local = append(local, last.Number)
+		default:
+			other = append(other, last.Repo+"#"+strconv.Itoa(last.Number))
 		}
 	}
 
@@ -232,6 +232,45 @@ func blockers(b *Backlog, t *TaskObserved) []string {
 	}
 
 	return out
+}
+
+// blockerRefs returns the issues that t names as its blockers, open or not: its native dependencies and those in its body
+// other than t itself. One of which it was not read what it was closed as counts as open.
+func (b *Backlog) blockerRefs(t *TaskObserved) []IssueRef {
+	refs := slices.Clone(t.BlockedBy)
+
+	for _, n := range TextBlockers(t.Body) {
+		if n != t.Number {
+			open := slices.Contains(b.OpenIssues, n) || slices.Contains(b.Unread, n)
+			refs = append(refs, IssueRef{Repo: b.Repo, Number: n, Open: open})
+		}
+	}
+
+	return refs
+}
+
+// duplicateChain returns ref and, as long as the last one was closed as a duplicate, the original of that. What ref stands
+// for as a blocker is the last issue. Duplicates that lead in a circle end the chain at one of them, which is closed.
+func (b *Backlog) duplicateChain(ref IssueRef) []IssueRef {
+	chain := []IssueRef{ref}
+
+	// Each duplicate is needed at most once, so a longer chain is a circle.
+	for !ref.Open && len(chain) <= len(b.Duplicates) {
+		i := slices.IndexFunc(b.Duplicates, func(d ClosedDuplicate) bool { return ref.is(d.Repo, d.Number) })
+		if i < 0 {
+			break
+		}
+
+		ref = b.Duplicates[i].Original
+		chain = append(chain, ref)
+	}
+
+	return chain
+}
+
+// is reports whether r is the issue of repo numbered number.
+func (r IssueRef) is(repo string, number int) bool {
+	return r.Number == number && strings.EqualFold(r.Repo, repo)
 }
 
 // openPRs returns the open pull requests of prs: "#n" in repo, "owner/repo#n" in another repository.

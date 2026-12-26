@@ -39,7 +39,7 @@ A worker whose pull request is open takes up no slot, so the next issue starts. 
 
 With `--no-merge` muster merges nothing, and the pull requests stay open for you to merge. A pull request that a worker did not report is always yours. So is one that a worker reported and that cannot be its own, because someone else opened it, it closes other issues than the worker's or it is older than the worker: muster says so once, does not wait for it and leaves the worker in place.
 
-muster reads the backlog again every 5 minutes, after each worker's end and after each merge, so an issue starts once all its blockers are closed.
+muster reads the backlog again every 5 minutes, after each worker's end and after each merge, so an issue starts once all its blockers are closed. A blocker that was closed as a duplicate does not count as done: the issue goes on waiting for the original, also when that is in another repository, and `muster plan` shows it as blocked by that. muster only derives this; GitHub itself shows the issue as unblocked.
 
 A follow-up starts later than that. It is an issue labelled `follow-up` whose body names the issue it came from, its source, for example with `<!-- follow-up-of: #27 -->` or "Found while working on #27". While the source has an active worker or an open pull request in the same run, a ready follow-up waits, whether triage or you accepted it, as it would otherwise start from a default branch without the change it builds on:
 
