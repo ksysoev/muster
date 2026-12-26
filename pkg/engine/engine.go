@@ -49,6 +49,10 @@ type Config struct {
 	Runtime core.Runtime
 	// Forge reads the workers' pull requests and merges them.
 	Forge core.Forge
+	// Advisor judges the issues that wait for triage. Without it or TriageTracker the run triages none.
+	Advisor core.Advisor
+	// TriageTracker reads and changes the issues that are triaged.
+	TriageTracker core.TriageTracker
 	// Hints are the commands of the agent's program the user is told to type. It is required.
 	Hints core.Hints
 	// Clock tells how long something has needed the user, the system's time when nil. It must agree with the clock of
@@ -75,7 +79,8 @@ type Config struct {
 	// begins with those that were left.
 	PullRequestsTimeout time.Duration
 	// BacklogInterval is the longest time between two reads of the backlog, DefaultBacklogInterval when zero. While GitHub
-	// has yet to close the issue of a merged pull request, and while a worker is idle that may have opened one, it is
+	// has yet to close the issue of a merged pull request, while a worker is idle that may have opened one, and while a
+	// verdict of a triage is still to be applied or to be seen, it is
 	// PullRequestInterval if that is shorter.
 	BacklogInterval time.Duration
 	// AnswerInterval is the time between two looks for answers, DefaultAnswerInterval when zero.
@@ -166,6 +171,8 @@ func (e *Engine) Run(ctx context.Context, cfg core.RunConfig) error { //nolint:g
 	if err := e.replay(ctx); err != nil {
 		return err
 	}
+
+	cfg.Triage = cfg.Triage && e.cfg.Advisor != nil && e.cfg.TriageTracker != nil
 
 	var err error
 	if e.state.Run.Started {
@@ -360,6 +367,10 @@ func (e *Engine) execute(ctx context.Context) error {
 			err = e.sendMessage(ctx, &cmd)
 		case core.CommandSendFix:
 			err = e.sendFix(ctx, &cmd)
+		case core.CommandRunTriage:
+			err = e.runTriage(ctx, &cmd)
+		case core.CommandApplyVerdict:
+			err = e.applyVerdict(ctx, &cmd)
 		case core.CommandGiveUp:
 			var p core.GaveUp
 			if err = decode(&cmd, &p); err == nil {
@@ -577,10 +588,10 @@ func (e *Engine) leaveStarting(ctx context.Context, issue int, err error) error 
 	return nil
 }
 
-// watching reports whether the run has an active worker with a session or a pull request that waits, or waits for new
-// work.
+// watching reports whether the run has an active worker with a session or a pull request that waits, has issues judged
+// or waits for new work.
 func (e *Engine) watching() bool {
-	return core.WaitsForWork(&e.state) || len(e.activeWorkers()) > 0 || len(core.WaitingPRs(&e.state)) > 0
+	return core.WaitsForWork(&e.state) || len(e.state.Triage.Judging) > 0 || len(e.activeWorkers()) > 0 || len(core.WaitingPRs(&e.state)) > 0
 }
 
 // recordStarted records the session ref of the worker for issue.
@@ -869,7 +880,7 @@ func (e *Engine) backlogRead(ctx context.Context) error {
 	}
 
 	interval := e.cfg.BacklogInterval
-	if core.Closing(&e.state) || core.IdleWithoutPR(&e.state) {
+	if core.Closing(&e.state) || core.IdleWithoutPR(&e.state) || core.TriageUnsettled(&e.state) {
 		interval = min(interval, e.cfg.PullRequestInterval)
 	}
 
