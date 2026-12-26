@@ -51,12 +51,12 @@ func (r *Runtime) CheckAgents(ctx context.Context) error {
 	_, err := r.runner.Run(ctx, r.dir, kiroCLI, []string{chatCommand, engineFlag, "--help"})
 
 	switch {
-	case errors.As(err, &exitErr):
+	case errors.As(err, &exitErr) && refusesEngine(exitErr.Message):
 		why, _, _ := strings.Cut(exitErr.Message, "\n")
 
-		return fmt.Errorf("%w (%s)", ErrNoEngine, orNothing(clean(why)))
+		return fmt.Errorf("%w (%s)", ErrNoEngine, clean(why))
 	case err != nil:
-		return fmt.Errorf("failed to check the engine of kiro-cli: %w", err)
+		return fmt.Errorf("failed to check that kiro-cli knows its %s engine: %w", engineV3, err)
 	}
 
 	out, err := r.runner.Run(ctx, r.dir, kiroCLI, []string{"whoami"})

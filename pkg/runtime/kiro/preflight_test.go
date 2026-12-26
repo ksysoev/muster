@@ -61,6 +61,17 @@ func TestRuntime_CheckAgents(t *testing.T) {
 	}
 }
 
+// A check of the engine that fails for another reason does not send the user to update Kiro CLI.
+func TestRuntime_CheckAgents_ChatFails(t *testing.T) {
+	tr := newTestRepo(t)
+	writeFile(t, "#!/bin/sh\n[ \"$1\" != chat ] || { echo 'error: bad settings' >&2; exit 1; }\n", tr.fake)
+
+	err := tr.r.CheckAgents(t.Context())
+
+	require.NotErrorIs(t, err, ErrNoEngine)
+	require.ErrorContains(t, err, "error: bad settings")
+}
+
 func TestRuntime_CheckSkill(t *testing.T) {
 	const name = "my-skill"
 

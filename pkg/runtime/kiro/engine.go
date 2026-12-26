@@ -17,6 +17,12 @@ var (
 		"kiro-cli chat " + engineFlag + " says in a terminal, and update or reinstall Kiro CLI")
 )
 
+// refusesEngine reports whether line is what kiro-cli says when it does not know engineFlag, such as: error: unexpected
+// argument '--agent-engine' found.
+func refusesEngine(line string) bool {
+	return strings.HasPrefix(line, "error: ") && strings.Contains(line, "'--agent-engine")
+}
+
 // engineError returns an error wrapping ErrNoEngine or ErrEngineFailed when the engine is why a kiro-cli exited before it
 // had a session, and nil when it is not. runError is the message of the runError event of its stream, "" for none. stderr
 // is the path of its standard error, of which the first offset bytes are from earlier runs.
@@ -30,8 +36,7 @@ func engineError(runError, stderr string, offset int64) error {
 
 	for _, line := range lines {
 		switch {
-		// Such as: error: unexpected argument '--agent-engine' found.
-		case strings.HasPrefix(line, "error: ") && strings.Contains(line, "'--agent-engine"):
+		case refusesEngine(line):
 			return fmt.Errorf("%w (%s)", ErrNoEngine, clean(line))
 		// The engine was not found or not started, or it ended before it answered.
 		case strings.Contains(line, "the "+engineV3+" engine"), strings.Contains(line, "ACP initialize failed"):

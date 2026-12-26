@@ -21,7 +21,8 @@ import (
 
 // fakeKiroScript is a kiro-cli that "runs" workers: a chat writes the stream of a session that ends its turn, with
 // the result of a pull request 4<n> for issue 7+n in the notes of its job directory. Its files are in the directory of
-// the script: kiro-calls gets the first argument of every call, and while logged-out is there whoami fails. While hold
+// the script: kiro-calls gets the first argument of every call, and all of a chat <option> --help, which only
+// exits: with an error while no-engine is there. While logged-out is there whoami fails. While hold
 // is there a chat keeps working, for at most 30 seconds, until release-<n> is there too. kiro-trust gets the trust flag
 // of every chat, and kiro-prompt-<n> the prompt. A worker reports what the file result-<n> says instead, when it is there.
 //
@@ -29,6 +30,11 @@ import (
 // line per session, and it answers with the stream in the file triage-stream, or fails without one.
 const fakeKiroScript = `#!/bin/sh
 here="$(dirname "$0")"
+if [ "$1 $3" = "chat --help" ]; then
+  echo "$*" >> "$here/kiro-calls"
+  if [ -f "$here/no-engine" ]; then echo "error: unexpected argument '--agent-engine' found" >&2; exit 2; fi
+  exit 0
+fi
 echo "$1" >> "$here/kiro-calls"
 case "$1" in
 --version) echo "kiro-cli 3.10.2" ;;
@@ -56,6 +62,9 @@ chat)
 *) echo "unexpected $*" >&2; exit 9 ;;
 esac
 `
+
+// engineCheck is the call that checks whether kiro-cli knows the engine of the workers.
+const engineCheck = "chat --agent-engine=v3 --help"
 
 // kiroWorld makes w a world for Kiro workers: a fake kiro-cli in PATH, a home of its own, and a checkout
 // whose origin has a default branch. git fetch does nothing, since origin is on GitHub. It returns the home directory.
@@ -94,7 +103,7 @@ func kiroWorld(t *testing.T, w *world) string {
 	return home
 }
 
-// kiroCalls returns the first arguments of the calls of the fake kiro-cli.
+// kiroCalls returns the calls of the fake kiro-cli: the first argument of each, or engineCheck.
 func (w *world) kiroCalls(t *testing.T) []string {
 	t.Helper()
 
@@ -105,7 +114,7 @@ func (w *world) kiroCalls(t *testing.T) []string {
 
 	require.NoError(t, err)
 
-	return strings.Fields(string(data))
+	return strings.Split(strings.TrimSpace(string(data)), "\n")
 }
 
 // A run with Kiro workers: each is started, reports its pull request, and is removed with its notes kept.
@@ -136,7 +145,7 @@ func TestRun_Kiro(t *testing.T) {
 	assert.FileExists(t, filepath.Join(kept, "result.md"))
 	assert.NoDirExists(t, filepath.Join(w.repo, ".muster", "worktrees", "issue-7"))
 	assert.NoDirExists(t, filepath.Join(gitDir, "muster", "kiro", "issue-7"))
-	assert.Equal(t, []string{"--version", "whoami", "chat", "chat"}, w.kiroCalls(t))
+	assert.Equal(t, []string{"--version", engineCheck, "whoami", "chat", "chat"}, w.kiroCalls(t))
 	assert.Empty(t, w.calls(t, ""), "claude is not run")
 
 	exclude, err := os.ReadFile(filepath.Join(gitDir, "info", "exclude"))
@@ -171,6 +180,14 @@ func TestRun_KiroStartupChecks(t *testing.T) {
 				w.write(t, "", w.bin, "logged-out")
 			},
 			wantErr: "kiro-cli is not logged in: run kiro-cli login (Not logged in)",
+		},
+		{
+			name: "does not know the engine",
+			setup: func(t *testing.T, w *world, _ string) {
+				t.Helper()
+				w.write(t, "", w.bin, "no-engine")
+			},
+			wantErr: "this kiro-cli does not know --agent-engine=v3, which muster needs: update Kiro CLI with kiro-cli update",
 		},
 		{
 			name: "no default branch",
@@ -233,7 +250,7 @@ func TestRun_KiroEndToEnd(t *testing.T) {
 	assert.Contains(t, first.messages(), "#7 started: session repo-7 ("+sid+") in .muster/worktrees/issue-7, look in with: "+
 		"cd .muster/worktrees/issue-7 && kiro-cli chat --resume-id "+sid+"\n#7 working\n")
 	assert.Contains(t, first.messages(), "Interrupted. Workers that still run keep going")
-	assert.Equal(t, []string{"--version", "whoami", "chat"}, w.kiroCalls(t))
+	assert.Equal(t, []string{"--version", engineCheck, "whoami", "chat"}, w.kiroCalls(t))
 	assert.DirExists(t, worktree, "the worker goes on after Ctrl-C")
 	assert.FileExists(t, filepath.Join(jobDir, "job.json"))
 
@@ -273,7 +290,7 @@ func TestRun_KiroEndToEnd(t *testing.T) {
 	assert.NoDirExists(t, jobDir)
 	assert.NoDirExists(t, filepath.Join(w.repo, ".muster", "worktrees", "issue-8"))
 	assert.NoDirExists(t, filepath.Join(gitDir, "muster", "kiro", "issue-8"))
-	require.Equal(t, []string{"--version", "whoami", "chat", "--version", "whoami", "chat"}, w.kiroCalls(t),
+	require.Equal(t, []string{"--version", engineCheck, "whoami", "chat", "--version", engineCheck, "whoami", "chat"}, w.kiroCalls(t),
 		"the worker of issue 7 is not started again")
 	assert.Empty(t, w.calls(t, ""), "claude is not run")
 
@@ -282,7 +299,7 @@ func TestRun_KiroEndToEnd(t *testing.T) {
 
 	require.NoError(t, w.muster(t.Context(), &third))
 	assert.True(t, strings.HasSuffix(third.messages(), "Run finished: done\n"), third.messages())
-	assert.NotContains(t, w.kiroCalls(t)[6:], "chat")
+	assert.NotContains(t, w.kiroCalls(t)[8:], "chat")
 }
 
 // A run without merging whose Kiro worker has a commit that is on no remote, as when its branch was pushed, deleted and

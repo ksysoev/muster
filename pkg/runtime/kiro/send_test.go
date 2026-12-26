@@ -268,6 +268,16 @@ func TestRuntime_SendMessage_NoEngine(t *testing.T) {
 	require.ErrorContains(t, err, "error: something broke")
 }
 
+// The v3 engine is not blamed for a worker that runs on another one.
+func TestNotTaken_OtherEngine(t *testing.T) {
+	stderr := filepath.Join(t.TempDir(), stderrFile)
+	writeFile(t, "error: ACP initialize failed\n", stderr)
+
+	require.ErrorIs(t, notTaken(&resumed{}, stderr, &streamState{engine: "v3"}), ErrEngineFailed)
+	require.EqualError(t, notTaken(&resumed{}, stderr, &streamState{engine: "v2"}),
+		"kiro-cli exited before it took the message: error: ACP initialize failed")
+}
+
 func TestRuntime_SendMessage_RepeatAfterSuccess(t *testing.T) {
 	tr := newTestRepo(t)
 	askedAt := tr.askingWorker(t)
