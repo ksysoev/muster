@@ -1053,17 +1053,19 @@ func TestRunConfig_coreKiroTrustTools(t *testing.T) {
 		tools    []string
 	}{
 		{
-			name:     "not set trusts all",
-			wantJSON: `{"repo":"o/r","permission_mode":"","agent":"kiro","parallel":0,"update_every":0,"idle_exit":0,"no_merge":false}`,
+			name: "not set trusts all",
+			wantJSON: `{"repo":"o/r","permission_mode":"","agent":"kiro","parallel":0,"update_every":0,
+				"idle_exit":0,"no_merge":false,"triage":true}`,
 		},
 		{
 			name: "empty trusts none", tools: []string{},
-			wantJSON: `{"repo":"o/r","permission_mode":"","agent":"kiro","kiro_trust_tools":[],"parallel":0,"update_every":0,"idle_exit":0,"no_merge":false}`,
+			wantJSON: `{"repo":"o/r","permission_mode":"","agent":"kiro","kiro_trust_tools":[],"parallel":0,"update_every":0,
+				"idle_exit":0,"no_merge":false,"triage":true}`,
 		},
 		{
 			name: "a list", tools: []string{"fs_read", "fs_write"},
 			wantJSON: `{"repo":"o/r","permission_mode":"","agent":"kiro","kiro_trust_tools":["fs_read","fs_write"],"parallel":0,"update_every":0,
-				"idle_exit":0,"no_merge":false}`,
+				"idle_exit":0,"no_merge":false,"triage":true}`,
 		},
 	}
 

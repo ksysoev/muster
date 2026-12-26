@@ -113,7 +113,10 @@ func TestWriteFacts_Fails(t *testing.T) {
 }
 
 func TestTriagePrompt(t *testing.T) {
-	prompt := TriagePrompt("/s/SKILL.md", "/run/triage")
+	assert.Contains(t, TriagePrompt("/s/SKILL.md", "/run/triage", "/run/repo"), "The files of the repository are in `/run/repo`.")
+
+	prompt := TriagePrompt("/s/SKILL.md", "/run/triage", "")
+	assert.Contains(t, prompt, "The files of the repository are in your current directory.")
 
 	assert.Contains(t, prompt, "Read the file `/s/SKILL.md` and follow it from start to end")
 	assert.Contains(t, prompt, "`/run/triage/triage.md`")

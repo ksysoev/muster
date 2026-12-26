@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/ksysoev/muster/pkg/core"
-	"github.com/ksysoev/muster/pkg/runtime/claude"
 	"github.com/ksysoev/muster/pkg/skills"
 )
 
@@ -18,18 +17,6 @@ const maxReason = 200
 
 // leftToYou says that muster does nothing more about something.
 const leftToYou = "left to you"
-
-// triages reports whether the run of c triages the issues that wait for it. Kiro has no triage yet.
-func (c *runConfig) triages() bool { return !c.NoTriage && recordedAgent(c.Agent) == agentClaude }
-
-// noTriageNotice returns the line that says that the run of cfg does not triage although that was not turned off, or "".
-func noTriageNotice(cfg *runConfig) string {
-	if cfg.NoTriage || cfg.triages() {
-		return ""
-	}
-
-	return "Triage is not available with agent " + cfg.Agent + " yet: issues labelled needs-triage are left to you.\n"
-}
 
 // triagePorts are what the engine needs to triage. The zero value is for a run that does not.
 type triagePorts struct {
@@ -40,7 +27,7 @@ type triagePorts struct {
 // newTriage returns the ports for the triage of the run of cfg, whose checkout is settled, none when it does not triage.
 // The triage skill is written below stateHome, and what a session reads goes to a directory in runDir, the run's own.
 func newTriage(cfg *runConfig, tracker core.TriageTracker, stateHome, runDir string) (triagePorts, error) {
-	if !cfg.triages() {
+	if cfg.NoTriage {
 		return triagePorts{}, nil
 	}
 
@@ -49,9 +36,12 @@ func newTriage(cfg *runConfig, tracker core.TriageTracker, stateHome, runDir str
 		return triagePorts{}, fmt.Errorf("nothing was started: %w", err)
 	}
 
-	return triagePorts{
-		advisor: claude.NewAdvisor(claude.ExecRunner{}, cfg.Checkout, skill, filepath.Join(runDir, "triage")), tracker: tracker,
-	}, nil
+	advisor, err := newAdvisor(cfg.Agent, cfg.Checkout, skill, filepath.Join(runDir, "triage"))
+	if err != nil {
+		return triagePorts{}, err
+	}
+
+	return triagePorts{advisor: advisor, tracker: tracker}, nil
 }
 
 // triage prints the step of the triage that e records, where s is the state after e.

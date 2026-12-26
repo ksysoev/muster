@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -245,4 +246,96 @@ func TestRun_TriageClosesADuplicate(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(w.onGitHub(t, "comments-7"),
 		"**Triage: #31 is a duplicate of this issue.** What it adds, to be checked and not a requirement: Only at night."))
 	assert.Len(t, w.calls(t, "triage "), 1, "the verdict is known")
+}
+
+// kiroVerdicts is the stream of a Kiro session that was denied a tool and then accepted issue 31.
+const kiroVerdicts = `{"type":"runStarted","data":{}}
+{"type":"sessionUpdate","data":{"sessionId":"sess_t","update":{"sessionUpdate":"tool_call_update","status":"failed"}}}
+{"type":"runFinished","data":{"sessionId":"sess_t","status":"success","stopReason":"end_turn",` +
+	`"finalText":"{\"verdicts\":[{\"issue\":31,\"verdict\":\"accept\",\"reason\":\"It leaks indeed.\"}]}"}}
+`
+
+// triageSessions returns the triage sessions of the fake kiro-cli, a line each.
+func (w *world) triageSessions(t *testing.T) []string {
+	t.Helper()
+
+	data, err := os.ReadFile(filepath.Join(w.bin, "kiro-triage"))
+	require.NoError(t, err)
+
+	return strings.Split(strings.TrimSpace(string(data)), "\n")
+}
+
+// A Kiro worker files a follow-up. It is triaged with Kiro while the worker goes on, whatever the workers may use, and
+// started once the issue it waits for is closed.
+func TestRun_KiroTriageStartsAFollowUp(t *testing.T) {
+	w := newWorld(t)
+	kiroWorld(t, w)
+	w.write(t, "", w.github, "closed-8")
+	w.write(t, "", w.bin, "hold")
+	w.write(t, "", w.bin, "release-31")
+	w.write(t, "status: pr-open https://github.com/o/repo/pull/40\nfollow-ups: #31\n", w.bin, "result-7")
+	w.write(t, "status: stopped enough\n", w.bin, "result-31")
+	w.write(t, kiroVerdicts, w.bin, "triage-stream")
+
+	// A worker still held when the test fails is let go, so that it ends before its files are removed.
+	t.Cleanup(func() {
+		_ = os.WriteFile(filepath.Join(w.bin, "release-7"), nil, 0o600)
+
+		time.Sleep(200 * time.Millisecond)
+	})
+
+	put := func(data string, elem ...string) func() {
+		return func() { _ = os.WriteFile(filepath.Join(elem...), []byte(data), 0o600) }
+	}
+
+	var out output
+
+	out.when(t, func() {
+		put("follow-up\nneeds-triage\n", w.github, "labels-31")()
+		put("", w.bin, "release-7")()
+	}, "#7 working\n")
+	out.when(t, put("0", w.github, "merge-in"), "#31 triage: accepted", "Waiting for you to merge or close #7")
+
+	require.NoError(t, w.muster(t.Context(), &out, "--agent", "kiro", "--kiro-trust-tools", "fs_read,execute_bash"))
+
+	messages := out.messages()
+	assert.NotContains(t, messages, "Triage is not available")
+	assert.Contains(t, messages, "triaging #31\n")
+	assert.Equal(t, 1, strings.Count(messages, "#31 triage: accepted: It leaks indeed.\n"), messages)
+	assert.Contains(t, messages, "#31 started: session repo-31 ")
+	assert.True(t, strings.HasSuffix(messages, "Run finished: done\n"), messages)
+	assert.Contains(t, out.String(), "\nTriaged:\n", "the final report")
+	assert.Equal(t, "follow-up\n", w.onGitHub(t, "labels-31"))
+	assert.Contains(t, w.onGitHub(t, "comments-31"), "**Triage: accepted.** It leaks indeed.\n\n<!-- muster-triage: ")
+
+	sessions := w.triageSessions(t)
+	require.Len(t, sessions, 1, "one session")
+	assert.Regexp(t, `/triage/session \S+/triage/kiro chat .* --trust-tools= Read the file `, sessions[0])
+	assert.Equal(t, []string{"--trust-tools=fs_read,execute_bash", "--trust-tools=", "--trust-tools=fs_read,execute_bash"}, w.kiroTrust(t),
+		"the worker of issue 7, the triage and the worker of issue 31")
+	assert.Empty(t, w.calls(t, ""), "claude is not run")
+
+	facts := regexp.MustCompile("`(\\S+/triage/session/facts/triage\\.md)`").FindStringSubmatch(sessions[0])
+	require.Len(t, facts, 2)
+
+	data, err := os.ReadFile(facts[1])
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "- #31: issues/31.md; follow-up of #7: issues/7.md\n")
+}
+
+// A Kiro session that fails is tried once more, and then the issue is left to the user.
+func TestRun_KiroTriageGivesUp(t *testing.T) {
+	w := newWorld(t)
+	kiroWorld(t, w)
+	w.write(t, "", w.github, "closed-7")
+	w.write(t, "", w.github, "closed-8")
+	w.write(t, "follow-up\nneeds-triage\n", w.github, "labels-31")
+
+	var out output
+
+	require.NoError(t, w.muster(t.Context(), &out, "--agent", "kiro"))
+	assert.Contains(t, out.messages(), "triage gave no usable verdict for #31: the triage session failed: no luck, trying once more\n")
+	assert.Contains(t, out.messages(), "triage gave no usable verdict for #31: the triage session failed: no luck, left to you\n")
+	assert.Len(t, w.triageSessions(t), 2)
+	assert.Equal(t, "follow-up\nneeds-triage\n", w.onGitHub(t, "labels-31"))
 }

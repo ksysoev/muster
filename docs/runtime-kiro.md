@@ -85,3 +85,35 @@ Once kiro-cli has exited, also a session the user resumed (muster waits up to 2 
 3. `git worktree remove <path>`, then `git branch -D <branch>` for the branch the worktree was on, whose commits are all on a remote or in the merged pull request by then, and the job directory is deleted. Both must be gone afterwards.
 
 By hand: `git worktree remove .muster/worktrees/issue-<n> && rm -r .git/muster/kiro/issue-<n>`.
+
+## 7. The triage session
+
+Triage runs, for up to 20 minutes and with muster waiting for it:
+
+```sh
+KIRO_HOME=<work>/kiro kiro-cli chat --no-interactive --agent-engine=v3 --output-format stream-json --agent muster-triage --trust-tools= <prompt>
+```
+
+`<work>` is `triage` in the run's state directory. The current directory is `<work>/session`, which has all that the session may read: `facts` (what muster read from GitHub), `repo` (the committed files of origin's default branch as last fetched, without links and files over 1 MiB) and `skill/SKILL.md` (a copy of the triage skill, the same file that Claude Code gets). `repo` and `<work>/kiro` are removed afterwards. muster writes the agent to `<work>/kiro/agents/muster-triage.json`:
+
+```json
+{"name":"muster-triage","description":"...","tools":["read_file","list_directory","file_search","grep_search"],
+ "permissions":{"rules":[{"capability":"fs_read","effect":"allow","match":["./**"]},{"capability":"skill","effect":"deny","match":["*"]}]},"includeMcpJson":false}
+```
+
+`kiro_trust_tools` is for the workers only and does not change any of this. Seen with 3.10.2 on 2026-12-26, with a Builder ID login:
+
+- **A trusted tool has no limits.** `--trust-tools=fs_read`, or the names of the four tools, let the session read any file of the user, also outside the current directory. So no tool is trusted.
+- **The agent's rule sets the limits.** With `./**` and nothing trusted, the four tools worked in the current directory; a read of an absolute path elsewhere, one through `..`, one of `<work>/kiro` and a list of the home directory were denied. Without a rule everything was denied, and with `**` everything was allowed. A link in the current directory that leads out of it was denied by a rule of Kiro's own.
+- **The agent's list of tools is kept.** The session had `read_file`, the three others, which it loads when it needs them, and `load_resource` and `tool_call` to do so: no shell, no tool that writes, no web and no other agents. Kiro's default agent has all of those.
+- **The user's skills are hidden by a rule.** Those in `~/.agents/skills` are found whatever `KIRO_HOME` is. Without a rule for `skill` the session was told their names, which it could publish in a verdict, but could not load them; the setting `chat.disableInheritingDefaultResources` did not change that. With the rule it was told of none.
+- **The engine has to be named.** Without `--agent-engine`, and without the user's settings, kiro-cli takes another engine for a chat that does not trust all tools, and that one did not find the agent (`Mode 'muster-triage' not found`, exit 4).
+- **`KIRO_HOME`** moves settings, agents, permissions and sessions, but not the login: `kiro-cli whoami` and the chat worked with an empty one. So nothing that the user allows elsewhere applies, and the session is not in the user's list.
+- **Configuration in the repository** (`AGENTS.md`, `.kiro/steering`) was not loaded, as `repo` is below the current directory.
+- A denied tool does not end the turn (see §3). `finalText` had an answer of 19000 characters in full.
+
+The answer is the `finalText` of a last event `runFinished` with `status` `success`. Another `status`, a `runError`, a stream that ends before, a non-zero exit, the time limit and an answer without verdicts are a failed session, which core has tried once more, as for Claude Code.
+
+The session is never taken for a worker (§4): it has no job directory, does not run in a worktree of a worker, names neither in its command and resumes no session.
+
+One triage of three issues of this repository was tried with muster's own code, reading GitHub but writing nothing to it. It took 25 seconds. The session read the skill, the facts and `pkg/runtime/kiro/preflight.go`, searched the code, was denied nothing, and gave each issue one usable verdict (one `accept`, two `review`).

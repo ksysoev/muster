@@ -23,7 +23,10 @@ import (
 // the result of a pull request 4<n> for issue 7+n in the notes of its job directory. Its files are in the directory of
 // the script: kiro-calls gets the first argument of every call, and while logged-out is there whoami fails. While hold
 // is there a chat keeps working, for at most 30 seconds, until release-<n> is there too. kiro-trust gets the trust flag
-// of every chat, and kiro-prompt-<n> the prompt.
+// of every chat, and kiro-prompt-<n> the prompt. A worker reports what the file result-<n> says instead, when it is there.
+//
+// A chat with the agent muster-triage is a triage session: kiro-triage gets its directory, KIRO_HOME and arguments, one
+// line per session, and it answers with the stream in the file triage-stream, or fails without one.
 const fakeKiroScript = `#!/bin/sh
 here="$(dirname "$0")"
 echo "$1" >> "$here/kiro-calls"
@@ -34,6 +37,13 @@ whoami)
   echo "Logged in with Builder ID" ;;
 chat)
   for a in "$@"; do case "$a" in --trust*) echo "$a" >> "$here/kiro-trust" ;; esac; done
+  case "$*" in *" --agent muster-triage "*)
+    printf '%s %s %s' "$PWD" "$KIRO_HOME" "$*" | tr '\n' ' ' >> "$here/kiro-triage"; echo >> "$here/kiro-triage"
+    if [ ! -f "$here/triage-stream" ]; then
+      echo '{"type":"runError","data":{"sessionId":null,"stage":"init","message":"no luck"}}'; exit 1
+    fi
+    cat "$here/triage-stream"; exit ;;
+  esac
   n="${MUSTER_JOB_DIR##*-}"
   for a in "$@"; do :; done; printf '%s' "$a" > "$here/kiro-prompt-$n"
   sid="sess_aaaa000$n-0000-4000-8000-00000000000$n"
@@ -41,6 +51,7 @@ chat)
   i=0
   while [ -f "$here/hold" ] && [ ! -f "$here/release-$n" ] && [ "$i" -lt 600 ]; do sleep 0.05; i=$((i + 1)); done
   printf 'status: pr-open https://github.com/o/repo/pull/4%s ci=green\n' "$((n - 7))" > "$MUSTER_JOB_DIR/implement-issue/$n/result.md"
+  if [ -f "$here/result-$n" ]; then cp "$here/result-$n" "$MUSTER_JOB_DIR/implement-issue/$n/result.md"; fi
   printf '{"type":"runFinished","data":{"sessionId":"%s","status":"success","stopReason":"end_turn","finalText":"done"}}\n' "$sid" ;;
 *) echo "unexpected $*" >&2; exit 9 ;;
 esac
@@ -536,8 +547,6 @@ func TestRun_KiroTrustToolsOnResume(t *testing.T) {
 			if strings.Contains(tt.wantOut, "(none)") {
 				notes += "Warning: kiro_trust_tools has no fs_read, so the workers may not be able to read the skill they are to follow.\n"
 			}
-
-			notes += "Triage is not available with agent kiro yet: issues labelled needs-triage are left to you.\n"
 
 			assert.Regexp(t,
 				`(?s)\nagent: kiro\nkiro_trust_tools: [^\n]*\n(?:[a-z_]+: [^\n]*\n)*`+regexp.QuoteMeta(notes)+`Resuming the run started at `,

@@ -123,13 +123,13 @@ const runLong = "Work through a repository's backlog: start a Claude Code worker
 	"The backlog is read every 5 minutes and after each merge. The run ends when no worker is active, no issue is\n" +
 	"ready and no pull request of the run waits to be merged or closed.\n" +
 	"Its last line says why it ended and which issues are left.\n\n" +
-	"Issues labelled needs-triage, such as the ones that workers file, are triaged first: one Claude Code session that\n" +
+	"Issues labelled needs-triage, such as the ones that workers file, are triaged first: one session of the agent that\n" +
 	"can only read, beside the workers, judges all that wait. An issue that it accepts gets a comment with the reason,\n" +
 	"loses the label and is started like any other in the same run. One that another open issue covers is closed as its\n" +
 	"duplicate, after what only it says was added to the other as a comment. One that a person has to decide on gets a\n" +
 	"comment with the question and the label needs-review instead. The run does not end before that. An issue that got no usable\n" +
 	"verdict in 2 sessions is left to you. With --no-triage muster starts no such session and writes nothing to the\n" +
-	"issues. A run with --agent kiro does not triage yet.\n\n" +
+	"issues.\n\n" +
 	"With --idle-exit the run does not end then but watches for new issues for that many minutes. One that can\n" +
 	"start ends the wait, and the full time counts again once its work is done. An issue that waits for you does\n" +
 	"not. Running the same command again goes on with the same wait.\n\n" +
@@ -314,7 +314,7 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, every *
 			cleanText(movedFrom), cfg.Repo, dir)
 	}
 
-	_, _ = fmt.Fprint(cmd.OutOrStdout(), changes, skillTrustWarning(cfg), noTriageNotice(cfg))
+	_, _ = fmt.Fprint(cmd.OutOrStdout(), changes, skillTrustWarning(cfg))
 
 	report := &reporter{
 		w: cmd.OutOrStdout(), notifier: notify, hints: agent.hints, jobNotes: agent.jobNotes, jobsDir: agent.jobsDir,
@@ -513,7 +513,7 @@ func (c *runConfig) core() core.RunConfig {
 		Rounds: c.Rounds, Repo: c.Repo, Milestone: c.Milestone, RepoID: c.RepoID, MilestoneNumber: c.MilestoneNumber,
 		PermissionMode: c.PermissionMode, Checkout: c.Checkout, Agent: c.Agent, KiroTrustTools: trust,
 		ImplementSkill: c.ImplementSkill,
-		Parallel:       c.Parallel, UpdateEvery: c.UpdateEvery, IdleExit: c.IdleExit, NoMerge: c.NoMerge, Triage: c.triages(),
+		Parallel:       c.Parallel, UpdateEvery: c.UpdateEvery, IdleExit: c.IdleExit, NoMerge: c.NoMerge, Triage: !c.NoTriage,
 	}
 }
 
