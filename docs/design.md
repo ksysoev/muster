@@ -34,10 +34,11 @@ Everything that touches the world sits behind a port, an interface the core defi
 
 | Port | Responsibility |
 |---|---|
-| `Tracker` | Lists and reads tasks, comments on them, moves them between states. GitHub issues first. |
+| `Tracker` | Lists and reads tasks. GitHub issues first. |
+| `TriageTracker` | Reads what issues are judged by, and comments on and labels the ones that were judged. A run without triage needs none. The GitHub tracker implements both. |
 | `Forge` | Reads pull requests and their checks, and merges them. GitHub first. |
 | `Runtime` | Starts, observes, messages and removes workers, and keeps their notes. Claude Code background sessions first; Kiro CLI non-interactive chats (`--agent kiro`), which take messages by resuming the session for another turn. |
-| `Advisor` | Optional LLM help for triage and for answering worker questions. Absent in phase 1. |
+| `Advisor` | Optional LLM help: judges issues that wait for triage. Claude Code first. Answers to worker questions come later. |
 | `Store` | Appends events and replays them. A JSONL file first. |
 | `Clock` | Time, so that timeouts and stall detection can be tested and replayed. |
 
@@ -54,7 +55,7 @@ flowchart LR
 
 Observations and command results are appended to the log. The reducer reads events and returns the new state and the commands to run. The executor runs the commands through the ports and records what happened as further events.
 
-Most commands run in the loop, one after the other. Two can take minutes: keeping a worker's notes, which waits for the session's turn to end, and looking for the session of a start that was cut short. They run beside the loop, so the other workers are still watched and free slots are filled meanwhile. When one ends, the loop records what it found; only the loop changes the state and the log. A result whose purpose is over by then, for example notes of a cleanup skipped because the pull request was closed, is dropped. When muster stops, these calls are canceled and nothing is recorded, so the next run asks for them again.
+Most commands run in the loop, one after the other. Three can take minutes: keeping a worker's notes, which waits for the session's turn to end, looking for the session of a start that was cut short, and having issues triaged. They run beside the loop, so the other workers are still watched and free slots are filled meanwhile. When one ends, the loop records what it found; only the loop changes the state and the log. A result whose purpose is over by then, for example notes of a cleanup skipped because the pull request was closed, is dropped. When muster stops, these calls are canceled and nothing is recorded, so the next run asks for them again.
 
 ### Workers
 
@@ -70,6 +71,19 @@ What a worker is told comes from three places:
 
 - **Claude Code** (`pkg/runtime/claude`) has background sessions: `claude --bg --worktree` makes the worktree (`.claude/worktrees/issue-<n>`) and the job directory, `claude agents --json` lists the sessions and their state, a message wakes the session (`claude --bg --resume`), and `claude rm` removes session and worktree.
 - **Kiro CLI** (`pkg/runtime/kiro`) has none, so muster does that part itself. It makes the worktree (`.muster/worktrees/issue-<n>`, detached at the default branch of origin) and a job directory (`muster/kiro/issue-<n>` in the git directory) with the job's record, the stream and the notes, and starts `kiro-cli chat --no-interactive --output-format stream-json` there, detached in a session of its own so that it outlives muster. The Kiro session id is the worker's id. A chat runs one turn: muster sees it working while its process runs, and reads the outcome from the notes or, without them, from the end of the stream. A question or a fix is sent by resuming the session for another turn (`kiro-cli chat --resume-id`). The worker trusts every tool unless `kiro_trust_tools` narrows it; the run's configuration records the setting (see `run_resumed` below). The cleanup is `git worktree remove` (never forced), the local branch and the job directory. [runtime-kiro.md](runtime-kiro.md) has the details.
+
+### Triage
+
+With `triage` in the run's configuration (Claude Code runs without `--no-triage`; a log from before has none, so nothing changes for it) core has the `needs-triage` issues of the queue judged:
+
+1. `run_triage` names every issue without a verdict, and its source when it is a follow-up. Only one is out at a time. The engine records `triage_started`, and beside the loop reads the facts (`TriageTracker.ReadTriageFacts`) and asks the `Advisor`.
+2. `triage_finished` records the verdicts as they were reported, or why there are none. Core decides which can be used: one per judged issue, a known decision, with a reason, a question or a duplicate's original where they belong. Any other issue is tried once more and then left to the user. A suspected duplicate is handled as a review.
+3. `apply_verdict` holds what to write. The engine reads the issue again and leaves it alone when it is closed or lost the label. Otherwise it comments, adds `needs-review` for a review, and removes `needs-triage` last, so that an issue is never without both labels and a repeated command finds the work undone. The comment has a marker (`<!-- muster-triage: ... -->`, derived from the event with the verdict), and a comment of the same account with it is not written twice. `verdict_applied` records the outcome; after `verdict_failed` the command comes again with the next read of the backlog, three times in all.
+4. The next read of the backlog shows the issue without the label, so an accepted one is ready like any other. The verdict stays in the state until the issue has the label again.
+
+A session that was cut short with muster is no try: `run_resumed` forgets it, and the next read starts a new one. Replaying a log runs no session, as the verdicts are in it.
+
+The Claude Code advisor (`pkg/runtime/claude`) is a non-interactive session with the tools `Read`, `Grep` and `Glob` only. What people wrote on GitHub reaches it as quoted text in files, and its answer can only be verdicts that core checks, so an issue that tries to instruct it can at most get a wrong verdict on issues of that batch. [runtime-claude.md](runtime-claude.md#6-the-triage-session) has what was tried.
 
 ### Command idempotency and crash recovery
 
@@ -125,6 +139,7 @@ The engine tries each event of its own on the state before it appends it, becaus
   - `run_finished` has the reason `done` (no issue is left to work on), `nothing ready` (issues are left, and nothing in the run can make them ready), `worker not started`, `interrupted` (Ctrl-C, SIGTERM or a closed terminal; workers keep going) or `error`.
   - `provider_degraded`, `provider_recovered`: a read that the run makes again and again failed or timed out, or works again. The reads are `claude agents` (the looks at the workers and at the sessions of starts that are not settled), `gh backlog` and `gh pull requests` (their state and what the merge gate needs). `provider_degraded` holds the `provider` (`gh` or `claude`), the `call`, the last line of the `error`, when the call is made again (`retry_at`) and whether GitHub's rate limit was hit (`rate_limited`). It is recorded for every failure; `muster run` prints a line at the first one of a streak and at its end, and `muster status` lists the calls that fail. What muster knew stays as it was: a failed read is never an empty one, so no issue is gone, no worker has ended and nothing is started on the backlog or merged on the gate before a read works again. Older versions recorded `workers_unreadable` and `workers_readable` for `claude agents`; they are still reduced as `provider_degraded` and `provider_recovered`. Commands that fail (a start, a merge, a deleted branch, a removal, an answer) keep their own events.
   - `attention_opened`, `attention_resolved`: something needs the user, or does not any more. See below.
+  - `triage_started` (issues), `triage_finished` (the verdicts as reported, or a reason), `verdict_applied` (issue, verdict, `applied` or `left_alone`), `verdict_failed` (issue, reason): the triage of issues, see [Triage](#triage). They came later and need `triage` in the configuration, an optional key, so the schema version stays 1.
   - `answer_given`, then `answer_delivered` or `answer_failed`: the user's answer to a question, and whether it surely reached the worker. `answer_given` leads to the command `send_message`. After a crash between the two nobody knows whether the answer arrived, so it is not sent again and the user is told to look; while a process holds the lock, `muster status` says that the answer is being sent. An `answer_failed` with `not_sent` is sure that nothing was sent: the answer is dropped and the question can be answered again. `answer_refused` says why an answer that was handed over was not taken.
 - **Attention items** are derived by `core.AttentionChanges` from the state and the time: it compares what needs the user now with the open items, and the engine records the difference after each look. The kinds are `permission`, `question`, `dialog`, `still_blocked` (10 minutes after an answer was delivered), `stalled` (idle for 20 minutes), `no_result` (idle while an open pull request closes the issue; the backlog is read at once when a worker becomes idle, and then every minute), `needs_triage`, `needs_review`, `not_closed` (an issue that is still open 5 minutes after its pull request was merged), `merge_dropped` (a pull request that left the merge queue without being merged), `ci_needs_user` (the checks of a pull request wait for a person, with its URL and the checks; resolved once the verdict moves on), `fix_undelivered` (a fix that may not have reached its worker, with the text to paste, until the worker does something; one that surely did not reach it, until the worker reports a new result; or one that could not be prepared, while its pull request waits; a permission, question or dialog of the worker is shown instead while it lasts), `gave_up` (a pull request muster gave up on; it stays open for the rest of the run), `workers_unreadable` (`claude agents` failing for 5 minutes while a worker is watched) and `github_unreadable` (calls of GitHub failing for 5 minutes; one item for a streak, whichever calls fail in it). Both are resolved when the calls work again. What muster cannot know leaves the items as they are: those of issues until a resumed run has read the backlog, and those of workers while their states cannot be read. So an item is announced once, also when the run is resumed. The time in which muster did not run does not count as idle or unreadable, unless an item for that was open already. The notify command is the CLI's and never in the log, as it may hold a secret.
 - **Answering.** `core.CheckAnswer` decides whether an answer may be given, after a fresh look at the worker: only to a plain-text question, only once (unless nothing was sent), and only to the question the user saw. A permission prompt and a dialog are always refused.
@@ -224,7 +239,7 @@ The lint fails on an import that breaks one of these rules. Each is a `depguard`
 - `pkg/observe` imports only `pkg/core` (`observe`).
 - `pkg/engine` imports only `pkg/core` and `pkg/observe` (`engine`).
 - The adapters (`pkg/tracker/github`, `pkg/forge/github`, `pkg/runtime/claude`, `pkg/runtime/kiro` and `pkg/store`) import only `pkg/core` and the helpers, never each other (`adapters`).
-- The helpers (`pkg/proc`, `pkg/runtime/workfiles` and `pkg/skills`) import only `pkg/core`, not each other (`helpers`). Only `pkg/cmd` imports `pkg/skills`, and gives the runtimes the skill, a path or a name (`workfiles.Skill`).
+- The helpers (`pkg/proc`, `pkg/runtime/workfiles` and `pkg/skills`) import only `pkg/core`, not each other (`helpers`). Only `pkg/cmd` imports `pkg/skills`, and gives the runtimes the skill, a path or a name (`workfiles.Skill`), and the advisor the path of the triage skill.
 - `cmd/muster` imports only `pkg/cmd` (`main`).
 - Only `pkg/cmd` imports adapters, and wires them (`wiring`).
 - Only test files import `pkg/core/mocks`, `pkg/core/replaytest` and testify (`test-only`).
@@ -243,7 +258,7 @@ A foreground `muster run`, matching the `work-backlog` skill. It reads a reposit
 
 - the daemon and the API;
 - plugins;
-- the advisor: issues labeled `needs-triage` are never started and are shown to the user, and every worker question goes to the user;
+- the advisor's answers: every worker question goes to the user. Triage came early (see [Triage](#triage)), for Claude Code only: with Kiro CLI, issues labeled `needs-triage` are never started and are shown to the user;
 - overlap detection between parallel issues.
 
 ### Phase 2: daemon and API
@@ -262,4 +277,4 @@ The statusline, panel buffer and actions described under Frontends, built on the
 
 A first Kiro CLI runtime came early (`--agent kiro`, [runtime-kiro.md](runtime-kiro.md)): it starts, watches and cleans up workers, and takes answers and fixes by resuming the session for another turn.
 
-The `Advisor` port (LLM triage and answers, recorded as events, with `advisor: none` available), further runtimes such as Codex, and forges such as GitLab through the plugin mechanism.
+The `Advisor` port and triage with Claude Code came early, too (`--no-triage` turns it off). Left are triage with other agents, closing duplicates and answers to worker questions, all recorded as events, further runtimes such as Codex, and forges such as GitLab through the plugin mechanism.

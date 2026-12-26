@@ -287,7 +287,10 @@ func TestRun_ImplementSkill(t *testing.T) {
 				assert.Contains(t, prompt, strings.ReplaceAll(tt.want, "%REPO%", repo))
 				assert.Contains(t, prompt, "starting with the line QUESTION:")
 				assert.Contains(t, prompt, "status: pr-open <pr-url> ci=<green|red|pending>")
-				assert.NoDirExists(t, filepath.Join(w.home, "muster", "skills"), "the built-in skill is not written")
+
+				written, err := filepath.Glob(filepath.Join(w.home, "muster", "skills", "implement-issue-*"))
+				require.NoError(t, err)
+				assert.Empty(t, written, "the built-in skill is not written")
 			})
 		}
 	}

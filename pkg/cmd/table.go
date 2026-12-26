@@ -41,6 +41,8 @@ type statusRow struct {
 type statusTable struct {
 	// queue is the line about the issues of the backlog.
 	queue string
+	// triage is the line about the triage, empty when there was none.
+	triage string
 	// watching is the line about the wait for new work, empty when the run does not wait.
 	watching string
 	rows     []statusRow
@@ -49,7 +51,7 @@ type statusTable struct {
 // buildStatusTable derives the table from s, at the time now. It reads nothing but s, so that the process that runs and
 // "muster status" show the same. The commands it names are those of hints.
 func buildStatusTable(s *core.State, now time.Time, hints core.Hints) statusTable {
-	t := statusTable{queue: queueLine(s)}
+	t := statusTable{queue: queueLine(s), triage: triageLine(s)}
 
 	for _, issue := range slices.Sorted(maps.Keys(s.Workers)) {
 		w := s.Workers[issue]
@@ -106,6 +108,10 @@ func (t *statusTable) render(w io.Writer, now time.Time) {
 
 	_, _ = fmt.Fprintln(w, cleanText(t.queue))
 
+	if t.triage != "" {
+		_, _ = fmt.Fprintln(w, t.triage)
+	}
+
 	if t.watching != "" {
 		_, _ = fmt.Fprintln(w, t.watching)
 	}
@@ -121,7 +127,7 @@ func (t *statusTable) signature() string {
 		_, _ = fmt.Fprintf(&b, "%d|%s|%s|%s|%s|%s\n", r.issue, r.title, r.session, r.phase, r.pr, r.blocked)
 	}
 
-	b.WriteString(t.queue)
+	b.WriteString(t.queue + "\n" + t.triage)
 
 	if t.watching != "" {
 		b.WriteString("\nwatching")
@@ -301,7 +307,7 @@ func gateMergeText(w *core.Worker, cfg *core.RunConfig) string {
 	}
 
 	if cfg.NoMerge {
-		return "left to you"
+		return leftToYou
 	}
 
 	return "waiting"

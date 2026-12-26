@@ -34,6 +34,8 @@ type reporter struct {
 	jobNotes func(w *core.Worker) string
 	// jobsDir is the directory that holds the job directories of all workers, see workerAgent.
 	jobsDir string
+	// judging are the issues of the triage that goes on.
+	judging []int
 	// waiting are the pull requests the user was last told about waiting for.
 	waiting string
 	// state is the state after the last event.
@@ -96,6 +98,8 @@ func (r *reporter) event(e core.Event, s *core.State) { //nolint:gocritic // hug
 		}
 	case core.EventProviderDegraded, core.EventProviderRecovered:
 		r.provider(&e, s)
+	case core.EventTriageStarted, core.EventTriageFinished, core.EventVerdictApplied, core.EventVerdictFailed:
+		r.triage(&e, s)
 	default:
 	}
 }
@@ -399,12 +403,7 @@ func unblocksText(issues []int) string {
 		return "unblocks nothing"
 	}
 
-	refs := make([]string, 0, len(issues))
-	for _, issue := range issues {
-		refs = append(refs, issueRef(issue))
-	}
-
-	return "unblocks " + strings.Join(refs, ", ")
+	return "unblocks " + issueRefs(issues)
 }
 
 // gateText says what the merge gate found about the pull request of w, or is empty when that is not worth a line.

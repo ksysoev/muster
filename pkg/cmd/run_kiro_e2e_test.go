@@ -537,6 +537,8 @@ func TestRun_KiroTrustToolsOnResume(t *testing.T) {
 				notes += "Warning: kiro_trust_tools has no fs_read, so the workers may not be able to read the skill they are to follow.\n"
 			}
 
+			notes += "Triage is not available with agent kiro yet: issues labelled needs-triage are left to you.\n"
+
 			assert.Regexp(t,
 				`(?s)\nagent: kiro\nkiro_trust_tools: [^\n]*\n(?:[a-z_]+: [^\n]*\n)*`+regexp.QuoteMeta(notes)+`Resuming the run started at `,
 				second.messages())

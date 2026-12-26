@@ -1,0 +1,199 @@
+package cmd
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	acceptAnswer = `{"type":"result","is_error":false,"result":"{\"verdicts\":[` +
+		`{\"issue\":31,\"verdict\":\"accept\",\"reason\":\"It leaks indeed.\"}]}"}`
+	reviewAnswer = `{"type":"result","is_error":false,"result":"{\"verdicts\":[` +
+		`{\"issue\":31,\"verdict\":\"review\",\"question\":\"Do we care?\",\"reason\":\"It is rare.\"}]}"}`
+)
+
+// followUpWorld is a world where issue 31, a follow-up, is all there is to do.
+func followUpWorld(t *testing.T) *world {
+	t.Helper()
+
+	w := newWorld(t)
+	for _, name := range []string{"closed-7", "closed-8"} {
+		w.write(t, "", w.github, name)
+	}
+
+	w.write(t, "follow-up\nneeds-triage\n", w.github, "labels-31")
+
+	return w
+}
+
+// onGitHub returns what is in the file name of the fake gh, or "" when it is not there.
+func (w *world) onGitHub(t *testing.T, name string) string {
+	t.Helper()
+
+	data, err := os.ReadFile(filepath.Join(w.github, name))
+	if !os.IsNotExist(err) {
+		require.NoError(t, err)
+	}
+
+	return string(data)
+}
+
+// A worker files a follow-up. It is triaged while the worker goes on, and started once the issue it waits for is closed.
+func TestRun_TriageStartsAFollowUp(t *testing.T) {
+	w := newWorld(t)
+	w.write(t, "", w.github, "closed-8")
+	w.write(t, acceptAnswer, w.bin, "triage-answer")
+
+	var out output
+
+	put := func(data string, elem ...string) func() {
+		return func() { _ = os.WriteFile(filepath.Join(elem...), []byte(data), 0o600) }
+	}
+
+	out.when(t, func() {
+		put("follow-up\nneeds-triage\n", w.github, "labels-31")()
+		put("status: pr-open https://github.com/o/repo/pull/40\nfollow-ups: #31\n", w.bin, "result-7")()
+	}, "#7 working\n")
+	out.when(t, put("0", w.github, "merge-in"), "#31 triage: accepted", "Waiting for you to merge or close #7")
+	out.when(t, put("status: stopped enough\n", w.bin, "result-31"), "#31 working\n")
+
+	require.NoError(t, w.muster(t.Context(), &out))
+
+	messages := out.messages()
+	assert.Contains(t, messages, "triaging #31\n")
+	assert.Equal(t, 1, strings.Count(messages, "#31 triage: accepted: It leaks indeed.\n"), messages)
+	assert.True(t, strings.HasSuffix(messages, "Run finished: done\n"), messages)
+	assert.Contains(t, out.String(), "triage: accepted #31\n", "the status table")
+	assert.Contains(t, out.String(), "\nTriaged:\n", "the final report")
+
+	starts := w.starts(t)
+	require.Len(t, starts, 2, messages)
+	assert.Contains(t, starts[1], "--name repo-31 ")
+
+	sessions := w.calls(t, "triage ")
+	require.Len(t, sessions, 1, "one session")
+	assert.Contains(t, sessions[0], " --tools=Read,Grep,Glob ")
+	assert.Regexp(t, `Read the file .\S+/muster/skills/triage-issues-[0-9a-f]{12}/SKILL\.md. and follow it`, sessions[0])
+
+	assert.Equal(t, "follow-up\n", w.onGitHub(t, "labels-31"))
+	assert.Contains(t, w.onGitHub(t, "comments-31"), "**Triage: accepted.** It leaks indeed.\n\n<!-- muster-triage: ")
+
+	facts := regexp.MustCompile("`(\\S+/triage/triage\\.md)`").FindStringSubmatch(sessions[0])
+	require.Len(t, facts, 2)
+
+	data, err := os.ReadFile(facts[1])
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "- #31: issues/31.md; follow-up of #7: issues/7.md\n")
+
+	status, err := statusCmd(t)
+	require.NoError(t, err)
+	assert.Contains(t, status, "triage: accepted #31\n")
+}
+
+// An issue that a person has to decide on gets the question and the label. When GitHub fails between the two, the next
+// run finishes it without a second comment.
+func TestRun_TriageAsksTheUser(t *testing.T) {
+	w := followUpWorld(t)
+	w.write(t, reviewAnswer, w.bin, "triage-answer")
+	w.write(t, "", w.github, "refuse-label")
+
+	var first output
+
+	require.NoError(t, w.muster(t.Context(), &first))
+	assert.Contains(t, first.messages(), "#31 triage: the verdict review could not be applied (", first.messages())
+	assert.Contains(t, first.messages(), "left to you\n")
+	assert.Equal(t, "follow-up\nneeds-triage\n", w.onGitHub(t, "labels-31"))
+
+	require.NoError(t, os.Remove(filepath.Join(w.github, "refuse-label")))
+	require.NoError(t, os.Remove(filepath.Join(w.bin, "triage-answer")))
+
+	var second output
+
+	require.NoError(t, w.muster(t.Context(), &second))
+	assert.Contains(t, second.messages(), "#31 triage: needs review\n")
+	assert.Equal(t, 1, strings.Count(second.messages(), "Do we care?"), "the user is asked once: "+second.messages())
+	assert.Equal(t, "follow-up\nneeds-review\n", w.onGitHub(t, "labels-31"))
+	assert.Equal(t, 1, strings.Count(w.onGitHub(t, "comments-31"), "muster-triage"), "one comment")
+	assert.Contains(t, w.onGitHub(t, "label-made"), "name=needs-review")
+	assert.Len(t, w.calls(t, "triage "), 1, "the verdict is known")
+	assert.Empty(t, w.starts(t))
+
+	var third output
+
+	require.NoError(t, w.muster(t.Context(), &third))
+	assert.Len(t, w.calls(t, "triage "), 1)
+	assert.Equal(t, 1, strings.Count(w.onGitHub(t, "comments-31"), "muster-triage"))
+}
+
+func TestRun_TriageGivesUp(t *testing.T) {
+	w := followUpWorld(t)
+
+	var out output
+
+	require.NoError(t, w.muster(t.Context(), &out))
+	assert.Contains(t, out.messages(), "triage gave no usable verdict for #31: the triage session failed: no luck, trying once more\n")
+	assert.Contains(t, out.messages(), "triage gave no usable verdict for #31: the triage session failed: no luck, left to you\n")
+	assert.Contains(t, out.messages(), "#31 needs triage")
+	assert.Len(t, w.calls(t, "triage "), 2)
+	assert.Empty(t, w.onGitHub(t, "comments-31"))
+	assert.Equal(t, "follow-up\nneeds-triage\n", w.onGitHub(t, "labels-31"))
+}
+
+func TestRun_NoTriage(t *testing.T) {
+	for name, tt := range map[string]struct {
+		env  map[string]string
+		args []string
+	}{
+		"flag":        {args: []string{"--no-triage"}},
+		"environment": {env: map[string]string{"MUSTER_NO_TRIAGE": "true"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := followUpWorld(t)
+			w.write(t, acceptAnswer, w.bin, "triage-answer")
+
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+
+			var out output
+
+			require.NoError(t, w.muster(t.Context(), &out, tt.args...))
+			assert.Contains(t, out.messages(), "no_triage: true\n")
+			assert.Contains(t, out.messages(), "#31 needs triage")
+			assert.Empty(t, w.calls(t, "triage "))
+			assert.Empty(t, w.onGitHub(t, "comments-31"))
+			assert.Equal(t, "follow-up\nneeds-triage\n", w.onGitHub(t, "labels-31"))
+		})
+	}
+}
+
+// Ctrl-C while a session goes on ends it, and the next run starts a new one.
+func TestRun_TriageInterrupted(t *testing.T) {
+	w := followUpWorld(t)
+	w.write(t, "", w.bin, "slow")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	var first output
+
+	first.when(t, cancel, "triaging #31\n")
+	require.NoError(t, w.muster(ctx, &first))
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+	assert.Contains(t, first.String(), "#31 was being judged, the next run judges it again")
+
+	require.NoError(t, os.Remove(filepath.Join(w.bin, "slow")))
+	w.write(t, reviewAnswer, w.bin, "triage-answer")
+
+	var second output
+
+	require.NoError(t, w.muster(t.Context(), &second))
+	assert.Contains(t, second.messages(), "#31 triage: needs review\n")
+}

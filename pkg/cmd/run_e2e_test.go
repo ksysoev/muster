@@ -32,6 +32,8 @@ import (
 // stops a worker, also when the file refuse-stop makes it fail, and resuming a stopped one writes the message to
 // answered-<n>, unless the file refuse-resume is there. Every message is added to messages-<n> as well, which a new
 // result does not remove. A worker that was sent back a fix, and was not resumed, waits as one with a result does.
+//
+// A triage session answers what the file triage-answer says, and fails without one. It takes long with the file slow.
 const fakeClaudeScript = `#!/bin/sh
 cd "$(dirname "$0")" || exit 1
 repo="$OLDPWD"
@@ -64,6 +66,11 @@ agents)
     sep=","
   done
   echo ']' ;;
+-p)
+  printf 'triage %s' "$*" | tr '\n' ' ' >> calls; echo >> calls
+  if [ -f slow ]; then exec sleep 20; fi
+  if [ ! -f triage-answer ]; then echo '{"type":"result","is_error":true,"result":"no luck"}'; exit 1; fi
+  cat triage-answer ;;
 auth)
   echo auth >> calls
   echo '{"loggedIn":true,"authMethod":"claude.ai"}' ;;
@@ -107,7 +114,11 @@ esac
 // The checks of a pull request passed, or are what the file checks-4<n> says. A merge is written to merges and is done
 // at once, unless the file queue is there: then it takes two looks at the merge gate. The head of 4<n> is abc4<n>, or
 // what the file head-4<n> says to the merge gate, its branch feat/4<n>, whose deletion is written to deleted.
+//
+// Issue 31 is there, a follow-up of issue 7 that waits for it, while the file labels-31 is, which has one label per line
+// and which adding and removing a label changes. Comments on it are added to comments-31.
 const fakeGHScript = `cd '%GITHUB%' || exit 1
+labels_31() { sed 's/.*/{"name":"&"}/' labels-31 | paste -sd, -; }
 case "$1 $2" in
 "auth status") exit 0 ;;
 "api user") echo me ;;
@@ -128,6 +139,19 @@ case "$1 $2" in
       {"name":"tests","status":"COMPLETED","conclusion":"'"$conclusion"'"}]}}}}]}}}}}'
     exit ;;
   esac
+  case "$*" in *"issue(number: 31)"*)
+    said=""
+    if [ -f comments-31 ]; then said='{"viewerDidAuthor":true,"body":"'"$(grep -o '<!-- .* -->' comments-31)"'"}'; fi
+    echo '{"data":{"repository":{"nameWithOwner":"o/repo","page":{"number":31,"title":"Follow-up","body":"It leaks.","state":"OPEN",
+      "labels":{"nodes":['"$(labels_31)"']},"comments":{"nodes":['"$said"']}}}}}'
+    exit ;;
+  *"issue(number: 7)"*)
+    echo '{"data":{"repository":{"nameWithOwner":"o/repo","page":{"number":7,"title":"Seven","state":"OPEN"}}}}'
+    exit ;;
+  *"states: CLOSED"*)
+    echo '{"data":{"repository":{"nameWithOwner":"o/repo","page":{"nodes":[]}}}}'
+    exit ;;
+  esac
   case "$*" in *"milestones("*)
     echo '{"data":{"repository":{"nameWithOwner":"o/repo","page":{"nodes":'"$(cat milestones 2>/dev/null || echo '[]')"'}}}}'
     exit ;;
@@ -135,6 +159,8 @@ case "$1 $2" in
   nodes=""
   [ -f nine ] && [ ! -f closed-9 ] && nodes="$nodes"',{"number":9,"title":"Nine","body":"Blocked by: #7"}'
   [ -f closed-8 ] || nodes="$nodes"',{"number":8,"title":"Eight"}'
+  [ -f labels-31 ] && nodes="$nodes"',{"number":31,"title":"Follow-up","body":"Blocked by: #7 <!-- follow-up-of: #7 -->",
+    "labels":{"nodes":['"$(labels_31)"']}}'
   refs=""
   [ -f pr-40 ] && [ "$(cat pr-40)" = OPEN ] &&
     refs=',"closedByPullRequestsReferences":{"nodes":[{"number":40,"state":"OPEN","repository":{"nameWithOwner":"o/repo"}}]}'
@@ -158,7 +184,17 @@ pr\ view)
   echo MERGED > "pr-$3"; : > "closed-$(($3 - 33))" ;;
 "api repos/o/repo/git/ref/heads/feat/"*) echo "abc${2##*/}" ;;
 "pr list") echo '[]' ;;
-"api --method") echo "$3 $4" >> deleted ;;
+"api --method")
+  case "$3 $4" in
+  "POST repos/o/repo/issues/31/comments") printf '%s\n' "$7" >> comments-31 ;;
+  "GET repos/o/repo/labels/"*) if [ ! -f label-made ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi ;;
+  "POST repos/o/repo/labels") echo "$7" > label-made ;;
+  "POST repos/o/repo/issues/31/labels")
+    if [ -f refuse-label ]; then echo "gh: Server Error (HTTP 502)" >&2; exit 1; fi
+    echo "${7#*=}" >> labels-31 ;;
+  "DELETE repos/o/repo/issues/31/labels/"*) grep -vx "${4##*/}" labels-31 > labels-new; mv labels-new labels-31 ;;
+  *) echo "$3 $4" >> deleted ;;
+  esac ;;
 *) echo "unexpected gh $*" >&2; exit 9 ;;
 esac`
 
@@ -993,7 +1029,10 @@ func TestRunConfig_core(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"rounds":2,"repo":"o/r","milestone":"v1","permission_mode":"auto","checkout":"/src/r","agent":"claude",
-		"implement_skill":"my-skill","parallel":1,"update_every":5,"idle_exit":6,"no_merge":true}`, string(raw))
+		"implement_skill":"my-skill","parallel":1,"update_every":5,"idle_exit":6,"no_merge":true,"triage":true}`, string(raw))
+
+	cfg.NoTriage = true
+	assert.False(t, cfg.core().Triage)
 	assert.Nil(t, cfg.core().KiroTrustTools, "tools that are not set are not recorded")
 }
 

@@ -21,6 +21,7 @@ import (
 	"github.com/ksysoev/muster/pkg/engine"
 	forge "github.com/ksysoev/muster/pkg/forge/github"
 	"github.com/ksysoev/muster/pkg/runtime/kiro"
+	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 	"github.com/ksysoev/muster/pkg/store"
 	"github.com/ksysoev/muster/pkg/tracker/github"
 )
@@ -47,6 +48,7 @@ const (
 	keyIdleExit       = "idle_exit"
 	keyPermissionMode = "permission_mode"
 	keyNoMerge        = "no_merge"
+	keyNoTriage       = "no_triage"
 	keyNotifyCommand  = "notify_command"
 	keyAgent          = "agent"
 	keyKiroTrustTools = "kiro_trust_tools"
@@ -63,7 +65,7 @@ var permissionModes = []string{"auto", "manual", "acceptEdits", "dontAsk"} //nol
 //nolint:gochecknoglobals // a constant list, only read
 var knownKeys = []string{
 	keyMilestone, keyParallel, keyRounds, keyUpdateEvery, keyIdleExit, keyPermissionMode, keyNoMerge, keyNotifyCommand,
-	keyAgent, keyKiroTrustTools, keyImplementSkill,
+	keyAgent, keyKiroTrustTools, keyImplementSkill, keyNoTriage,
 }
 
 var repoNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
@@ -96,6 +98,8 @@ type runConfig struct {
 	UpdateEvery     int
 	IdleExit        int
 	NoMerge         bool
+	// NoTriage is true when the issues that wait for triage are left to the user.
+	NoTriage bool
 	// AgentSet is true when the agent was given by a flag, the environment or the config file, not by default.
 	AgentSet bool
 	// KiroTrustToolsSet is true when the tools of the Kiro workers were given by a flag, the environment or the
@@ -119,6 +123,12 @@ const runLong = "Work through a repository's backlog: start a Claude Code worker
 	"The backlog is read every 5 minutes and after each merge. The run ends when no worker is active, no issue is\n" +
 	"ready and no pull request of the run waits to be merged or closed.\n" +
 	"Its last line says why it ended and which issues are left.\n\n" +
+	"Issues labelled needs-triage, such as the ones that workers file, are triaged first: one Claude Code session that\n" +
+	"can only read, beside the workers, judges all that wait. An issue that it accepts gets a comment with the reason,\n" +
+	"loses the label and is started like any other in the same run. One that a person has to decide on gets a comment\n" +
+	"with the question and the label needs-review instead. The run does not end before that. An issue that got no usable\n" +
+	"verdict in 2 sessions is left to you. With --no-triage muster starts no such session and writes nothing to the\n" +
+	"issues. A run with --agent kiro does not triage yet.\n\n" +
 	"With --idle-exit the run does not end then but watches for new issues for that many minutes. One that can\n" +
 	"start ends the wait, and the full time counts again once its work is done. An issue that waits for you does\n" +
 	"not. Running the same command again goes on with the same wait.\n\n" +
@@ -160,9 +170,10 @@ const runLong = "Work through a repository's backlog: start a Claude Code worker
 	"run's event log. An issue that had a worker is never started again. A worktree left from an earlier run is\n" +
 	"reported and not touched.\n\n" +
 	"What needs you is printed once, and \"muster status\" lists it until it is settled: a worker that waits for a\n" +
-	"permission, asks a question, waits in a dialog or is idle with no result, an issue labelled needs-triage or\n" +
-	"needs-review, an issue that its merged pull request did not close, a pull request that GitHub dropped from its\n" +
-	"merge queue, and claude agents failing for 5 minutes. Answer a question with \"muster answer <issue> <text>\".\n" +
+	"permission, asks a question, waits in a dialog or is idle with no result, an issue labelled needs-review, or\n" +
+	"needs-triage when muster does not triage it, an issue that its merged pull request did not close, a\n" +
+	"pull request that GitHub dropped from its merge queue, and claude agents failing for 5 minutes.\n" +
+	"Answer a question with \"muster answer <issue> <text>\".\n" +
 	"muster never answers a permission prompt: claude attach <id>.\n\n" +
 	"The repository is given as owner/repo or a GitHub URL. Without one, the origin remote of the current\n" +
 	"directory is used. A run is identified by its repository and milestone; a milestone given by number is looked\n" +
@@ -221,6 +232,8 @@ func newRunCommand(flags *cmdFlags) *cobra.Command {
 		"skill that the workers follow: the name of an installed skill, or the path of a skill or prompt file, with a path "+
 			"separator or ending in .md (default: the one muster brings); a resumed run keeps its own unless one is given")
 	f.Bool(flagName(keyNoMerge), false, "do not merge pull requests that pass (default: off, passing pull requests are merged)")
+	f.Bool(flagName(keyNoTriage), false,
+		"do not triage issues labelled needs-triage, leave them to you (default: off, a read-only session judges them)")
 	f.BoolVarP(&yes, "yes", "y", false, "start without asking when the workers would bill metered usage")
 
 	return cmd
@@ -281,7 +294,7 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, every *
 		return err
 	}
 
-	skill, err := implementSkill(cfg.ImplementSkill, stateHome)
+	skill, triage, err := prepareSkills(cfg, tracker, stateHome, runDir)
 	if err != nil {
 		return err
 	}
@@ -300,17 +313,31 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, every *
 			cleanText(movedFrom), cfg.Repo, dir)
 	}
 
-	_, _ = fmt.Fprint(cmd.OutOrStdout(), changes, skillTrustWarning(cfg))
+	_, _ = fmt.Fprint(cmd.OutOrStdout(), changes, skillTrustWarning(cfg), noTriageNotice(cfg))
 
-	hints := agent.hints
-	report := &reporter{w: cmd.OutOrStdout(), notifier: notify, hints: hints, jobNotes: agent.jobNotes, jobsDir: agent.jobsDir}
+	report := &reporter{
+		w: cmd.OutOrStdout(), notifier: notify, hints: agent.hints, jobNotes: agent.jobNotes, jobsDir: agent.jobsDir,
+	}
 
 	return report.follow(ctx, cfg, engine.New(engine.Config{
-		Store: log, Tracker: tracker, Forge: forge.New(github.ExecRunner{}), Runtime: agent.runtime, Hints: hints, OnEvent: report.event,
-		OnBatch: report.batch,
+		Store: log, Tracker: tracker, Forge: forge.New(github.ExecRunner{}), Runtime: agent.runtime, Hints: agent.hints, OnEvent: report.event,
+		OnBatch: report.batch, Advisor: triage.advisor, TriageTracker: triage.tracker,
 		Answers: store.NewAnswerBox(runDir), AnswerInterval: every.answers,
 		PollInterval: every.workers, PullRequestInterval: every.pullRequests, BacklogInterval: every.backlog,
 	}))
+}
+
+// prepareSkills writes the skills that muster brings and the run of cfg needs below stateHome, and returns the one that new
+// workers follow and what the triage needs. runDir is the directory of the run.
+func prepareSkills(cfg *runConfig, tracker *github.Tracker, stateHome, runDir string) (workfiles.Skill, triagePorts, error) {
+	skill, err := implementSkill(cfg.ImplementSkill, stateHome)
+	if err != nil {
+		return workfiles.Skill{}, triagePorts{}, err
+	}
+
+	triage, err := newTriage(cfg, tracker, stateHome, runDir)
+
+	return skill, triage, err
 }
 
 // locateNamedRun returns where the run that cfg names is recorded under stateHome and fills in what a rename keeps in
@@ -485,7 +512,7 @@ func (c *runConfig) core() core.RunConfig {
 		Rounds: c.Rounds, Repo: c.Repo, Milestone: c.Milestone, RepoID: c.RepoID, MilestoneNumber: c.MilestoneNumber,
 		PermissionMode: c.PermissionMode, Checkout: c.Checkout, Agent: c.Agent, KiroTrustTools: trust,
 		ImplementSkill: c.ImplementSkill,
-		Parallel:       c.Parallel, UpdateEvery: c.UpdateEvery, IdleExit: c.IdleExit, NoMerge: c.NoMerge,
+		Parallel:       c.Parallel, UpdateEvery: c.UpdateEvery, IdleExit: c.IdleExit, NoMerge: c.NoMerge, Triage: c.triages(),
 	}
 }
 
@@ -637,14 +664,30 @@ func buildRunConfig(v *viper.Viper) (*runConfig, error) {
 		}
 	}
 
-	noMerge := strings.TrimSpace(v.GetString(keyNoMerge))
-	if noMerge != "" {
-		if cfg.NoMerge, err = strconv.ParseBool(noMerge); err != nil {
-			return nil, fmt.Errorf("invalid no_merge %q: must be true or false", noMerge)
-		}
+	if cfg.NoMerge, err = boolSetting(v, keyNoMerge); err != nil {
+		return nil, err
+	}
+
+	if cfg.NoTriage, err = boolSetting(v, keyNoTriage); err != nil {
+		return nil, err
 	}
 
 	return cfg, nil
+}
+
+// boolSetting reads key as true or false. A setting that is empty is false.
+func boolSetting(v *viper.Viper, key string) (bool, error) {
+	raw := strings.TrimSpace(v.GetString(key))
+	if raw == "" {
+		return false, nil
+	}
+
+	value, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("invalid %s %q: must be true or false", key, raw)
+	}
+
+	return value, nil
 }
 
 // listSetting returns the items of a setting that is a list: a list of the config file, or a string of items
@@ -807,6 +850,7 @@ func printRunConfig(w io.Writer, cfg *runConfig) {
 
 	_, _ = fmt.Fprintf(w, "implement_skill: %s\n", skillText(cfg.ImplementSkill))
 	_, _ = fmt.Fprintf(w, "no_merge: %t\n", cfg.NoMerge)
+	_, _ = fmt.Fprintf(w, "no_triage: %t\n", cfg.NoTriage)
 	// The command may embed a token or webhook URL, so only say whether it is set.
 	notify := "(none)"
 	if cfg.NotifyCommand != "" {
