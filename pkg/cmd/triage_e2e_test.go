@@ -412,8 +412,8 @@ func TestRun_TriageAsksAboutADuplicateOfOneInProgress(t *testing.T) {
 // In a run with a milestone, a duplicate of an issue outside it is left to the user, and nothing is written to that issue.
 func TestRun_TriageAsksAboutADuplicateOfOneOutsideTheMilestone(t *testing.T) {
 	for name, tt := range map[string]struct{ fields, where string }{
-		"another milestone": {fields: `,"milestone":{"number":2,"title":"B"}`, where: `the milestone "B"`},
-		"no milestone":      {where: "no milestone"},
+		"another milestone": {fields: `,"milestone":{"number":2,"title":"B"}`, where: `but in "B"`},
+		"no milestone":      {where: "and has none"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := committedWorld(t)
@@ -428,7 +428,7 @@ func TestRun_TriageAsksAboutADuplicateOfOneOutsideTheMilestone(t *testing.T) {
 
 			require.NoError(t, w.muster(t.Context(), &out, "--milestone", "A"))
 
-			question := "Is this a duplicate of #7? That one is in " + tt.where + ", so this run does not work on it. " +
+			question := "Is this a duplicate of #7, which is not in the milestone of this run " + tt.where + "? " +
 				"Triage would close this one: It leaks there, too."
 
 			assert.Contains(t, out.messages(), "#31 triage: not closed as a duplicate of #7, which is not in the milestone of the run\n")

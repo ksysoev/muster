@@ -425,12 +425,12 @@ func TestTriage_OriginalOutsideTheMilestone(t *testing.T) {
 	}{
 		{
 			name: "another one", milestone: "v2 for @ann",
-			want: "Is this a duplicate of #9? That one is in the milestone \"v2 for @\u200bann\", so this run does not work on it. " +
+			want: "Is this a duplicate of #9, which is not in the milestone of this run but in \"v2 for @\u200bann\"? " +
 				"Triage would close this one: Same crash.",
 		},
 		{
 			name: "none, with a detail", detail: "On Linux.", adds: "What this issue adds: On Linux.\n\n",
-			want: "Is this a duplicate of #9? That one is in no milestone, so this run does not work on it. " +
+			want: "Is this a duplicate of #9, which is not in the milestone of this run and has none? " +
 				"Triage would close this one: Same crash.",
 		},
 	}

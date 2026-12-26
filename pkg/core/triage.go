@@ -196,7 +196,7 @@ const (
 	// Nobody would read the detail there, so a person is asked instead.
 	VerdictOriginalInProgress VerdictOutcome = "original_in_progress"
 	// VerdictOriginalOutside is one that was not applied, as the run is limited to a milestone and the original is not in it.
-	// The run would never work on the original, so a person is asked instead.
+	// The run starts no work on the original, so a person is asked instead.
 	VerdictOriginalOutside VerdictOutcome = "original_outside"
 )
 
@@ -886,17 +886,17 @@ func reviewInstead(p *VerdictSettled, v *TriageVerdict) (TriageVerdict, bool) {
 		return asked.toReview(original + " is already being worked on" + where +
 			". Does that cover this, which is to be checked and not a requirement: " + v.Detail), true
 	case VerdictOriginalOutside:
-		where := "in no milestone"
+		where := "and has none"
 		if p.Milestone != "" {
-			where = `in the milestone "` + publishable(p.Milestone) + `"`
+			where = `but in "` + publishable(p.Milestone) + `"`
 		}
 
 		// The question is all that the user is shown, so it has the reason, too.
 		asked := *v
 		asked.Reason = ""
 
-		return asked.toReview("Is this a duplicate of " + original + "? That one is " + where +
-			", so this run does not work on it. Triage would close this one: " + v.Reason), true
+		return asked.toReview("Is this a duplicate of " + original + ", which is not in the milestone of this run " + where +
+			"? Triage would close this one: " + v.Reason), true
 	default:
 		return TriageVerdict{}, false
 	}

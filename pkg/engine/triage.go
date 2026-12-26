@@ -251,7 +251,7 @@ func (e *Engine) mergeDuplicate(ctx context.Context, p *core.ApplyVerdict, comme
 	case !original.Open:
 		return settledAs(p, core.VerdictOriginalClosed), nil
 	case p.Duplicate.Milestone != 0 && p.Duplicate.Milestone != original.MilestoneNumber:
-		// The run never works on the original, so the work would leave the milestone unnoticed.
+		// The run starts no work on the original, which would leave the milestone unnoticed.
 		settled := settledAs(p, core.VerdictOriginalOutside)
 		settled.Milestone = original.Milestone
 

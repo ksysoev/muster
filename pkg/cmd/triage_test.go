@@ -93,10 +93,10 @@ func TestReporter_TriageDuplicatesOutside(t *testing.T) {
 	out, s := reported(t, "triage-duplicate-outside")
 	assert.Contains(t, out, "\n#34 duplicate of #12, closed\n")
 	assert.Contains(t, out, "#35 triage: not closed as a duplicate of #20, which is not in the milestone of the run\n")
-	assert.Equal(t, 1, strings.Count(out, "Is this a duplicate of #20? That one is in the milestone \"v2\", so this run does not "+
-		"work on it. Triage would close this one: Same crash."), out)
-	assert.Equal(t, 1, strings.Count(out, "Is this a duplicate of #21? That one is in no milestone, so this run does not "+
-		"work on it. Triage would close this one: Same typo."), out)
+	assert.Equal(t, 1, strings.Count(out, "Is this a duplicate of #20, which is not in the milestone of this run but in \"v2\"? "+
+		"Triage would close this one: Same crash."), out)
+	assert.Equal(t, 1, strings.Count(out, "Is this a duplicate of #21, which is not in the milestone of this run and has none? "+
+		"Triage would close this one: Same typo."), out)
 	assert.Equal(t, "triage: closed as duplicates #34 · to review #35, #36", triageLine(&s, time.Time{}))
 }
 

@@ -95,7 +95,7 @@
             },
             "repo": "o/r",
             "verdict": "review",
-            "comment": "**Triage: needs review.** Is this a duplicate of #20? That one is in the milestone \"v2\", so this run does not work on it. Triage would close this one: Same crash.\n\nWhat this issue adds: It also fails on Linux.\n\n\u003c!-- muster-triage: 1797501840-8 review --\u003e",
+            "comment": "**Triage: needs review.** Is this a duplicate of #20, which is not in the milestone of this run but in \"v2\"? Triage would close this one: Same crash.\n\nWhat this issue adds: It also fails on Linux.\n\n\u003c!-- muster-triage: 1797501840-8 review --\u003e",
             "marker": "\u003c!-- muster-triage: 1797501840-8 review --\u003e",
             "remove_label": "needs-triage",
             "issue": 35
@@ -112,7 +112,7 @@
             },
             "repo": "o/r",
             "verdict": "review",
-            "comment": "**Triage: needs review.** Is this a duplicate of #21? That one is in no milestone, so this run does not work on it. Triage would close this one: Same typo.\n\n\u003c!-- muster-triage: 1797501840-8 review --\u003e",
+            "comment": "**Triage: needs review.** Is this a duplicate of #21, which is not in the milestone of this run and has none? Triage would close this one: Same typo.\n\n\u003c!-- muster-triage: 1797501840-8 review --\u003e",
             "marker": "\u003c!-- muster-triage: 1797501840-8 review --\u003e",
             "remove_label": "needs-triage",
             "issue": 36
@@ -145,7 +145,7 @@
         "opened_at": "2026-12-17T10:07:00Z",
         "kind": "needs_review",
         "text": "Issue 35",
-        "why": "Is this a duplicate of #20? That one is in the milestone \"v2\", so this run does not work on it. Triage would close this one: Same crash.",
+        "why": "Is this a duplicate of #20, which is not in the milestone of this run but in \"v2\"? Triage would close this one: Same crash.",
         "issue": 35,
         "id": 27
       },
@@ -153,7 +153,7 @@
         "opened_at": "2026-12-17T10:07:00Z",
         "kind": "needs_review",
         "text": "Issue 36",
-        "why": "Is this a duplicate of #21? That one is in no milestone, so this run does not work on it. Triage would close this one: Same typo.",
+        "why": "Is this a duplicate of #21, which is not in the milestone of this run and has none? Triage would close this one: Same typo.",
         "issue": 36,
         "id": 28
       }
@@ -178,7 +178,7 @@
           "verdict": {
             "verdict": "review",
             "reason": "What this issue adds: It also fails on Linux.",
-            "question": "Is this a duplicate of #20? That one is in the milestone \"v2\", so this run does not work on it. Triage would close this one: Same crash.",
+            "question": "Is this a duplicate of #20, which is not in the milestone of this run but in \"v2\"? Triage would close this one: Same crash.",
             "issue": 35,
             "duplicate_of": 20
           },
@@ -191,7 +191,7 @@
           "settled_at": "2026-12-17T10:06:00Z",
           "verdict": {
             "verdict": "review",
-            "question": "Is this a duplicate of #21? That one is in no milestone, so this run does not work on it. Triage would close this one: Same typo.",
+            "question": "Is this a duplicate of #21, which is not in the milestone of this run and has none? Triage would close this one: Same typo.",
             "issue": 36,
             "duplicate_of": 21
           },
@@ -211,13 +211,13 @@
         {
           "verdict": "review",
           "reason": "What this issue adds: It also fails on Linux.",
-          "question": "Is this a duplicate of #20? That one is in the milestone \"v2\", so this run does not work on it. Triage would close this one: Same crash.",
+          "question": "Is this a duplicate of #20, which is not in the milestone of this run but in \"v2\"? Triage would close this one: Same crash.",
           "issue": 35,
           "duplicate_of": 20
         },
         {
           "verdict": "review",
-          "question": "Is this a duplicate of #21? That one is in no milestone, so this run does not work on it. Triage would close this one: Same typo.",
+          "question": "Is this a duplicate of #21, which is not in the milestone of this run and has none? Triage would close this one: Same typo.",
           "issue": 36,
           "duplicate_of": 21
         }
