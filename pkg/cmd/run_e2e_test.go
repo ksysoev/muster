@@ -120,6 +120,8 @@ esac
 // body-31 replaces its body, for one that names its source and does not wait for it.
 // Comments on it are added to comments-31, those on issue 7 to comments-7. The file fields-7 has more JSON fields of issue 7.
 // Closing it as a duplicate is written to closes and makes closed-31, unless the file refuse-close is there.
+//
+// A closed issue <n> was closed as a duplicate of the issue in the file duplicate-<n>, or as completed when there is none.
 const fakeGHScript = `cd '%GITHUB%' || exit 1
 labels_31() { sed 's/.*/{"name":"&"}/' labels-31 | paste -sd, -; }
 said() { [ ! -f "comments-$1" ] || grep -o '<!-- .* -->' "comments-$1" | sed 's/.*/{"viewerDidAuthor":true,"body":"&"}/' | paste -sd, -; }
@@ -144,7 +146,20 @@ case "$1 $2" in
       {"name":"tests","status":"COMPLETED","conclusion":"'"$conclusion"'"}]}}}}]}}}}}'
     exit ;;
   esac
-  case "$*" in *closeIssue*)
+  case "$*" in *"resource(url: "*)
+    answers=""
+    for asked in $(echo "$*" | sed -n 's|.* \(issue[0-9]*\): resource(url: "https://github.com/o/repo/issues/\([0-9]*\)").*|\1=\2|p'); do
+      n="${asked#*=}"; reason=COMPLETED; original=null
+      if [ -f "duplicate-$n" ]; then
+        reason=DUPLICATE; of="$(cat "duplicate-$n")"
+        original='{"number":'"$of"',"state":"'"$(state "$of")"'","repository":{"nameWithOwner":"o/repo"}}'
+      fi
+      answers="$answers"',"'"${asked%%=*}"'":{"number":'"$n"',"state":"'"$(state "$n")"'","stateReason":"'"$reason"'",
+        "repository":{"nameWithOwner":"o/repo"},"duplicateOf":'"$original"'}'
+    done
+    echo '{"data":{'"${answers#,}"'}}'
+    exit ;;
+  *closeIssue*)
     if [ -f refuse-close ]; then echo "gh: Server Error (HTTP 502)" >&2; exit 1; fi
     echo "$*" | grep -o 'issue=.*' >> closes; : > closed-31
     exit ;;
@@ -522,6 +537,35 @@ func TestRun_Merges(t *testing.T) {
 	assert.Equal(t, "pr merge 40 --repo o/repo --merge --match-head-commit abc40\n"+
 		"pr merge 42 --repo o/repo --merge --match-head-commit abc42\n", w.file(t, "merges"))
 	assert.Equal(t, "DELETE repos/o/repo/git/refs/heads/feat/40\nDELETE repos/o/repo/git/refs/heads/feat/42\n", w.file(t, "deleted"))
+}
+
+// An issue whose blocker was closed as a duplicate waits for the original, and starts once that is merged.
+func TestRun_WaitsForTheOriginalOfADuplicate(t *testing.T) {
+	w := newWorld(t)
+	w.write(t, "", w.github, "nine")
+	w.write(t, "", w.github, "closed-7")
+	w.write(t, "8", w.github, "duplicate-7")
+	w.write(t, "status: pr-open https://github.com/o/repo/pull/41 ci=green\n", w.bin, "result-8")
+	w.write(t, "status: failed no network\n", w.bin, "result-9")
+
+	var plan output
+
+	cmd := quickCommand()
+	cmd.SetArgs([]string{"plan", "o/repo"})
+	cmd.SetOut(&plan)
+	require.NoError(t, cmd.ExecuteContext(t.Context()))
+	assert.Contains(t, plan.String(), "Blocked:\n  #9  blocked by #8  Nine\n")
+
+	var out output
+
+	require.NoError(t, w.muster(t.Context(), &out, "--no-merge=false", "--parallel", "2"))
+	assert.Contains(t, out.messages(), "#8 merged → unblocks #9\n")
+	assert.Contains(t, out.String(), "#9 ← #8")
+
+	starts := w.starts(t)
+	require.Len(t, starts, 2, out.messages())
+	assert.Contains(t, starts[0], "--name repo-8 ")
+	assert.Contains(t, starts[1], "--name repo-9 ")
 }
 
 // A pull request that is closed and not merged unblocks nothing, so the run ends at once.

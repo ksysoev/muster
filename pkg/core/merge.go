@@ -5,7 +5,6 @@ import (
 	"maps"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -378,7 +377,7 @@ func Unblocks(s *State, issue int) []int {
 		switch {
 		case item.Status == StatusBlocked && slices.Equal(item.Blockers, []string{ref}):
 		case item.Status == StatusReady && item.SourceNamed && item.Source == issue && !taken:
-		case item.Status == StatusReady && task.waitsFor(s.Backlog.Repo, issue):
+		case item.Status == StatusReady && s.Backlog.waitedFor(&task, issue):
 		default:
 			continue
 		}
@@ -389,9 +388,10 @@ func Unblocks(s *State, issue int) []int {
 	return unblocked
 }
 
-// waitsFor reports whether t names issue of repo, its own repository, as a blocker, open or not.
-func (t *TaskObserved) waitsFor(repo string, issue int) bool {
-	return slices.Contains(TextBlockers(t.Body), issue) || slices.ContainsFunc(t.BlockedBy, func(ref IssueRef) bool {
-		return ref.Number == issue && strings.EqualFold(ref.Repo, repo)
+// waitedFor reports whether t waited for issue, another one, open or not: it names it as a blocker, or a duplicate that
+// leads to it.
+func (b *Backlog) waitedFor(t *TaskObserved, issue int) bool {
+	return t.Number != issue && slices.ContainsFunc(b.blockerRefs(t), func(ref IssueRef) bool {
+		return slices.ContainsFunc(b.duplicateChain(ref), func(r IssueRef) bool { return r.is(b.Repo, issue) })
 	})
 }
