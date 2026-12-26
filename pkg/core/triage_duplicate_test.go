@@ -258,3 +258,147 @@ func TestTriage_DuplicateIsNotStartedBeforeItIsSettled(t *testing.T) {
 	s.do(6*time.Minute, EventVerdictApplied, VerdictSettled{Issue: 2, Decision: TriageDuplicate, Outcome: VerdictLeftAlone})
 	assert.Equal(t, []string{"start_worker/2"}, s.reads(7*time.Minute, TaskObserved{Number: 2}))
 }
+
+// originalRun is a run whose worker for issue 1 ended as events say after its start, and whose session then said that issue 2
+// is a duplicate of issue 1 with a detail.
+func originalRun(t *testing.T, detail string, events ...any) *story {
+	t.Helper()
+
+	s, _ := triagingRun(t, TaskObserved{Number: 1})
+	s.do(time.Minute, EventWorkerStarting, WorkerStarting{Issue: 1, Name: "issue-1", Worktree: "issue-1"})
+	s.do(time.Minute, EventWorkerStarted, WorkerStarted{Issue: 1, ID: "aaaa0001"})
+
+	for _, payload := range events {
+		switch p := payload.(type) {
+		case WorkerFinished:
+			s.do(2*time.Minute, EventWorkerFinished, p)
+		case PullRequestObserved:
+			s.do(2*time.Minute, EventPullRequestObserved, p)
+		default:
+			require.Failf(t, "unknown payload", "%T", p)
+		}
+	}
+
+	v := duplicate(2, 1)
+	v.Detail = detail
+
+	s.reads(3*time.Minute, TaskObserved{Number: 1}, untriagedIssue(2))
+	s.judged(4*time.Minute, []int{2}, TriageFinished{Verdicts: []TriageVerdict{v}})
+	s.reads(6*time.Minute, TaskObserved{Number: 1}, untriagedIssue(2))
+
+	return s
+}
+
+func TestTriage_OriginalInProgress(t *testing.T) {
+	const url = "https://github.com/o/r/pull/40"
+
+	reported := WorkerFinished{Issue: 1, ID: "aaaa0001", Status: ResultPROpen, PRURL: url}
+
+	tests := []struct {
+		name   string
+		detail string
+		wantPR string
+		events []any
+		want   bool
+	}{
+		{name: "worker", detail: "On Linux.", want: true},
+		{name: "worker, nothing new"},
+		{name: "pull request of the run", detail: "On Linux.", events: []any{reported}, want: true, wantPR: url},
+		{name: "pull request of the run, nothing new", events: []any{reported}},
+		{
+			name: "pull request that was merged a moment ago", detail: "On Linux.", want: true, wantPR: url,
+			events: []any{reported, PullRequestObserved{Issue: 1, URL: url, State: PullRequestMerged}},
+		},
+		{
+			name: "closed pull request", detail: "On Linux.",
+			events: []any{reported, PullRequestObserved{Issue: 1, URL: url, State: PullRequestClosed}},
+		},
+		{
+			name: "worker that ended without a pull request", detail: "On Linux.",
+			events: []any{WorkerFinished{Issue: 1, ID: "aaaa0001", Status: ResultStopped, Reason: "Too big."}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := originalRun(t, tt.detail, tt.events...)
+
+			p := payload[ApplyVerdict](t, &s.state, "apply_verdict/2")
+			require.NotNil(t, p.Duplicate)
+			assert.Equal(t, tt.want, p.Duplicate.InProgress)
+			assert.Equal(t, tt.wantPR, p.Duplicate.PullRequest)
+		})
+	}
+}
+
+// An issue that is still open long after its pull request was merged is not closed by that.
+func TestTriage_OriginalOpenAfterTheMerge(t *testing.T) {
+	const url = "https://github.com/o/r/pull/40"
+
+	s := originalRun(t, "On Linux.", WorkerFinished{Issue: 1, ID: "aaaa0001", Status: ResultPROpen, PRURL: url},
+		PullRequestObserved{Issue: 1, URL: url, State: PullRequestMerged})
+	s.reads(2*time.Minute+closeGrace, TaskObserved{Number: 1}, untriagedIssue(2))
+
+	p := payload[ApplyVerdict](t, &s.state, "apply_verdict/2")
+	assert.False(t, p.Duplicate.InProgress)
+	assert.Empty(t, p.Duplicate.PullRequest)
+}
+
+// A pull request that is gone from the original may have been closed without a merge, and then nobody works on that any more.
+func TestTriage_OriginalLostItsPullRequest(t *testing.T) {
+	const url = "https://github.com/o/r/pull/40"
+
+	for name, reported := range map[string]bool{"reported": true, "not reported": false} {
+		t.Run(name, func(t *testing.T) {
+			finished := WorkerFinished{Issue: 1, ID: "aaaa0001", Status: ResultStopped, Reason: "Too big."}
+			if reported {
+				finished = WorkerFinished{Issue: 1, ID: "aaaa0001", Status: ResultPROpen, PRURL: url}
+			}
+
+			s := originalRun(t, "On Linux.", finished)
+			s.reads(7*time.Minute, TaskObserved{Number: 1, ClosingPRs: []PullRef{{Number: 40, Open: true}}}, untriagedIssue(2))
+			s.reads(8*time.Minute, TaskObserved{Number: 1}, untriagedIssue(2))
+
+			if reported {
+				s.do(8*time.Minute, EventPullRequestObserved, PullRequestObserved{Issue: 1, URL: url, State: PullRequestClosed})
+				s.reads(9*time.Minute, TaskObserved{Number: 1}, untriagedIssue(2))
+			}
+
+			require.False(t, s.state.Workers[1].MergedAt.IsZero(), "it looks like a merge")
+			assert.False(t, payload[ApplyVerdict](t, &s.state, "apply_verdict/2").Duplicate.InProgress)
+		})
+	}
+}
+
+func TestTriage_DetailOfAnOriginalInProgressIsAsked(t *testing.T) {
+	for pr, want := range map[string]string{
+		"": "#1 is already being worked on. Does that cover this, which is to be checked and not a requirement: On Linux.",
+		"https://github.com/a/b/pull/4": "#1 is already being worked on in https://github.com/a/b/pull/4. Does that cover this, " +
+			"which is to be checked and not a requirement: On Linux.",
+	} {
+		t.Run(pr, func(t *testing.T) {
+			s := originalRun(t, "On Linux.")
+			before := payload[ApplyVerdict](t, &s.state, "apply_verdict/2").Marker
+
+			s.do(7*time.Minute, EventVerdictApplied, VerdictSettled{
+				Issue: 2, Decision: TriageDuplicate, Outcome: VerdictOriginalInProgress, PullRequest: pr,
+			})
+			assert.Empty(t, s.state.Triage.Verdicts, "nothing was applied yet")
+
+			// Stopped before the question was written.
+			s.do(time.Hour, EventRunResumed, RunResumed{Config: s.state.Run.Config})
+			assert.Contains(t, s.reads(time.Hour, TaskObserved{Number: 1}, untriagedIssue(2)), "apply_verdict/2")
+
+			p := payload[ApplyVerdict](t, &s.state, "apply_verdict/2")
+			assert.Nil(t, p.Duplicate, "nothing is written to the original")
+			require.NotNil(t, p.AddLabel)
+			assert.Equal(t, "needs-review", p.AddLabel.Name)
+			assert.NotEqual(t, before, p.Marker)
+			assert.Equal(t, "**Triage: needs review.** "+want+"\n\nSame crash.\n\n"+p.Marker, p.Comment, "the detail is there once")
+
+			s.do(61*time.Minute, EventVerdictApplied, VerdictSettled{Issue: 2, Decision: TriageReview, Outcome: VerdictApplied})
+			s.reads(62*time.Minute, TaskObserved{Number: 1}, TaskObserved{Number: 2, Labels: []string{"needs-review"}})
+			assert.Contains(t, issueAttention(&s.state), AttentionOpened{Kind: AttentionNeedsReview, Issue: 2, Why: want})
+		})
+	}
+}

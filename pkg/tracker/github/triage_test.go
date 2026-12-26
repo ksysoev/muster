@@ -160,10 +160,10 @@ func TestTracker_ReadIssue(t *testing.T) {
 
 	withPR := func(state string) answered {
 		return page(`{"number":7,"state":"OPEN","repository":{"nameWithOwner":"O/r"},"labels":{"nodes":[{"name":"needs-triage"}]},
-			"openPRs":{"nodes":[{"state":"` + state + `"}]}}`)
+			"openPRs":{"nodes":[{"state":"MERGED","url":"u1"},{"state":"` + state + `","url":"u2"},{"state":"` + state + `","url":"u3"}]}}`)
 	}
 	hasPR := open
-	hasPR.HasPR = true
+	hasPR.HasPR, hasPR.PRURL = true, "u2"
 
 	reopenedAt := func(at string) answered {
 		return page(`{"number":7,"state":"OPEN","labels":{"nodes":[{"name":"needs-triage"}]},

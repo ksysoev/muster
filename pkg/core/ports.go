@@ -66,6 +66,8 @@ type Advisor interface {
 
 // IssueState is what applying a verdict needs to know about an issue.
 type IssueState struct {
+	// PRURL is the URL of an open pull request that closes the issue, or empty.
+	PRURL string
 	// Labels are the issue's label names.
 	Labels []string
 	// Exists is true when the repository has the issue.

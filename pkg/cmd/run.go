@@ -139,8 +139,9 @@ const runLong = "Work through a repository's backlog: start a Claude Code worker
 	"loses the label and is started like any other in the same run. One that another open issue covers is closed as its\n" +
 	"duplicate, after what only it says was added to the other as a comment. One that a person has to decide on gets a\n" +
 	"comment with the question and the label needs-review instead, and so does one that it accepts but that someone\n" +
-	"outside the project wrote, who is no owner, member or collaborator of the repository. The run does not end\n" +
-	"before that. An issue that got no usable verdict in 2 sessions is left to you. When a session of Claude Code stops\n" +
+	"outside the project wrote, who is no owner, member or collaborator of the repository, and a duplicate that adds\n" +
+	"something to an issue that is already being worked on. The run does not end before that. An issue that got no\n" +
+	"usable verdict in 2 sessions is left to you. When a session of Claude Code stops\n" +
 	"at a usage limit that resets within 6 hours, muster waits for the reset, says until when, and tries again; at one\n" +
 	"that resets later or at a time that is not known, it leaves the issues to you. With --no-triage muster starts no\n" +
 	"such session and writes nothing to the issues. --triage-skill replaces the skill that the session follows,\n" +
