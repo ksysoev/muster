@@ -592,25 +592,27 @@ func verdictCommands(s *State) ([]Command, error) {
 func (s *State) verdictPayload(t *TriagedIssue) ApplyVerdict {
 	p := t.apply(s.Backlog.Repo)
 	if p.Duplicate != nil && p.Duplicate.Comment != "" {
-		p.Duplicate.InProgress, p.Duplicate.PullRequest = s.inProgress(p.Duplicate.Original)
+		p.Duplicate.InProgress, p.Duplicate.PullRequest = InProgress(s, p.Duplicate.Original)
 	}
 
 	return p
 }
 
-// inProgress reports whether the run is working on issue, and the pull request that it has for it, if any: its worker is
-// active, or left a pull request that is not known to be merged or closed. A worker that ended without one is done with it.
-func (s *State) inProgress(issue int) (working bool, pr string) {
+// InProgress reports whether the run is working on issue, and the pull request that it has for it, if any: its worker is
+// active, or left a pull request that is not known to be merged or closed, or that was merged a moment ago, so that GitHub
+// may yet close the issue. A worker that ended without a pull request is done with it.
+func InProgress(s *State, issue int) (working bool, pr string) {
 	w, ok := s.Workers[issue]
 	if !ok {
 		return false, ""
 	}
 
-	if w.PullRequest.maybeOpen() {
+	merged := closing(&s.Backlog, &w)
+	if merged || w.PullRequest.maybeOpen() {
 		pr = w.PRURL()
 	}
 
-	return w.Active() || pr != "", pr
+	return w.Active() || merged || pr != "", pr
 }
 
 // apply returns what applies the verdict of t to its issue in repo.

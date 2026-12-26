@@ -594,6 +594,53 @@ func TestEngine_Triage_DuplicateSteps(t *testing.T) {
 	}
 }
 
+// The worker of the original goes on while a verdict waits for its turn: what counts is how far it is then.
+func TestEngine_Triage_OriginalChangesWhileTheVerdictWaits(t *testing.T) {
+	const url = "https://github.com/o/r/pull/40"
+
+	stale := core.ApplyVerdict{
+		Repo: "o/r", Issue: 7, Decision: core.TriageDuplicate, Comment: "reason", Marker: "m7", RemoveLabel: "needs-triage",
+		Duplicate: &core.DuplicateOf{Original: 3, Comment: "detail", Marker: "m3", InProgress: true},
+	}
+
+	for name, tt := range map[string]struct {
+		result core.WorkerFinished
+		want   []string
+		asks   bool
+	}{
+		"pull request": {result: core.WorkerFinished{Status: core.ResultPROpen, PRURL: url}, asks: true},
+		"stopped": {
+			result: core.WorkerFinished{Status: core.ResultStopped},
+			want:   []string{"CommentIssue 3", "CommentIssue 7", "CloseDuplicate 7", "RemoveLabel 7"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTriageFixture(t)
+			f.looks(waitsForTriage, nil)
+			f.allows(core.IssueState{Exists: true, Open: true})
+			f.changes.EXPECT().CloseDuplicate(mock.Anything, "o/r", 7, 3).Return(nil).Maybe()
+
+			verdict := duplicateSeven
+			e := New(Config{Store: f.store, TriageTracker: f.changes, Clock: &tickingClock{}, inline: true})
+			e.state.Run = core.Run{Started: true, Config: core.RunConfig{Triage: true}}
+			e.state.Workers = map[int]core.Worker{3: {Issue: 3, Phase: core.PhaseFinished, Result: &tt.result}}
+			e.state.Triage.Issues = map[int]core.TriagedIssue{7: {Verdict: &verdict, Key: "k"}}
+
+			p := stale
+			duplicate := *stale.Duplicate
+			p.Duplicate = &duplicate
+			e.verdicts = []core.ApplyVerdict{p}
+
+			require.NoError(t, e.nextVerdict(t.Context()))
+			assert.Equal(t, tt.want, f.changedIssues())
+
+			if tt.asks {
+				assert.Contains(t, e.state.Triage.Issues[7].Verdict.Question, "#3 is already being worked on in "+url+". ")
+			}
+		})
+	}
+}
+
 func TestEngine_Triage_OriginalNotRead(t *testing.T) {
 	failure := errors.New("HTTP 502")
 

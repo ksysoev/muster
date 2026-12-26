@@ -306,7 +306,7 @@ func TestTriage_OriginalInProgress(t *testing.T) {
 		{name: "pull request of the run", detail: "On Linux.", events: []any{reported}, want: true, wantPR: url},
 		{name: "pull request of the run, nothing new", events: []any{reported}},
 		{
-			name: "merged pull request", detail: "On Linux.",
+			name: "pull request that was merged a moment ago", detail: "On Linux.", want: true, wantPR: url,
 			events: []any{reported, PullRequestObserved{Issue: 1, URL: url, State: PullRequestMerged}},
 		},
 		{
@@ -329,6 +329,19 @@ func TestTriage_OriginalInProgress(t *testing.T) {
 			assert.Equal(t, tt.wantPR, p.Duplicate.PullRequest)
 		})
 	}
+}
+
+// An issue that is still open long after its pull request was merged is not closed by that.
+func TestTriage_OriginalOpenAfterTheMerge(t *testing.T) {
+	const url = "https://github.com/o/r/pull/40"
+
+	s := originalRun(t, "On Linux.", WorkerFinished{Issue: 1, ID: "aaaa0001", Status: ResultPROpen, PRURL: url},
+		PullRequestObserved{Issue: 1, URL: url, State: PullRequestMerged})
+	s.reads(2*time.Minute+closeGrace, TaskObserved{Number: 1}, untriagedIssue(2))
+
+	p := payload[ApplyVerdict](t, &s.state, "apply_verdict/2")
+	assert.False(t, p.Duplicate.InProgress)
+	assert.Empty(t, p.Duplicate.PullRequest)
 }
 
 func TestTriage_DetailOfAnOriginalInProgressIsAsked(t *testing.T) {

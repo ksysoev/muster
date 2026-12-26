@@ -153,6 +153,11 @@ func (e *Engine) nextVerdict(ctx context.Context) error {
 	p := e.verdicts[0]
 	e.verdicts = slices.DeleteFunc(e.verdicts, func(o core.ApplyVerdict) bool { return o.Issue == p.Issue })
 
+	// The worker of the original may have reached its end while the verdict waited for those before it.
+	if p.Duplicate != nil && p.Duplicate.Comment != "" {
+		p.Duplicate.InProgress, p.Duplicate.PullRequest = core.InProgress(&e.state, p.Duplicate.Original)
+	}
+
 	return e.spawn(ctx, verdictJob, func(jobCtx context.Context) func(context.Context) error {
 		settled, err := e.changeIssue(jobCtx, &p)
 
