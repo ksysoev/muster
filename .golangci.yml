@@ -116,6 +116,7 @@ linters:
           files:
             - "**/pkg/proc/*.go"
             - "**/pkg/runtime/workfiles/*.go"
+            - "**/pkg/skills/*.go"
             - "!$test"
           allow:
             - github.com/ksysoev/muster/pkg/core$

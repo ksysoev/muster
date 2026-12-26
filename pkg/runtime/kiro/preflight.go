@@ -4,23 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/ksysoev/muster/pkg/core"
 )
 
-// skillName is the skill every worker runs.
-const skillName = "implement-issue"
-
 // Errors wrapped by the errors of the checks before a run.
 var (
 	// ErrNotLoggedIn means kiro-cli has no login.
 	ErrNotLoggedIn = errors.New("kiro-cli is not logged in: run kiro-cli login")
-	// ErrNoSkill means Kiro does not offer the implement-issue skill.
-	ErrNoSkill = errors.New("skill " + skillName + " not found for Kiro")
 	// ErrNoDefaultBranch means the checkout does not know the default branch of origin, from which the worktrees of the
 	// workers are made.
 	ErrNoDefaultBranch = errors.New("origin has no default branch here: run git remote set-head origin --auto")
@@ -31,16 +24,6 @@ const preflightTimeout = 30 * time.Second
 
 // billingReminder is printed when a new run starts.
 const billingReminder = "Reminder: Kiro workers use the credits of your Kiro plan."
-
-// userHome returns the user's home directory.
-func userHome() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("failed to find the home directory: %w", err)
-	}
-
-	return home, nil
-}
 
 // CheckAgents returns an error when kiro-cli is not installed, wrapping ErrNotFound, or not logged in, wrapping
 // ErrNotLoggedIn: workers could not start then.
@@ -72,56 +55,13 @@ func (r *Runtime) CheckAgents(ctx context.Context) error {
 	}
 }
 
-// CheckSkill returns an error wrapping ErrNoSkill unless Kiro offers the implement-issue skill: in .kiro/skills or
-// .agents/skills of the home directory, or of the default branch of origin, from which the worktrees of the workers are
-// made. A skill that is in the checkout but not on that branch is not offered to the workers, and the error says to
-// commit and push it. It returns an error wrapping ErrNoDefaultBranch first when the checkout does not know that
-// branch: no worker could start then.
-func (r *Runtime) CheckSkill() error {
-	ctx, cancel := context.WithTimeout(context.Background(), preflightTimeout)
+// CheckWorktrees returns an error wrapping ErrNoDefaultBranch when the checkout does not know the default branch of
+// origin, from which the worktrees of the workers are made. muster makes them itself, so no hook can move them.
+func (r *Runtime) CheckWorktrees(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, preflightTimeout)
 	defer cancel()
 
-	branch, err := r.originHead(ctx)
-	if err != nil {
-		return err
-	}
-
-	var userRoots []string
-
-	if home, err := r.home(); err == nil {
-		userRoots = []string{filepath.Join(home, ".kiro", "skills"), filepath.Join(home, ".agents", "skills")}
-	}
-
-	for _, root := range userRoots {
-		if isFile(filepath.Join(root, skillName, "SKILL.md")) {
-			return nil
-		}
-	}
-
-	// The directories of a repository, relative to its root and with "/", where Kiro finds skills.
-	workspaceSkills := []string{".kiro/skills", ".agents/skills"}
-
-	var checkoutOnly []string
-
-	for _, root := range workspaceSkills {
-		rel := root + "/" + skillName + "/SKILL.md"
-
-		if _, err := r.git(ctx, r.dir, "cat-file", "-e", branch+":"+rel); err == nil {
-			return nil
-		}
-
-		if path := filepath.Join(r.dir, filepath.FromSlash(rel)); isFile(path) {
-			checkoutOnly = append(checkoutOnly, path)
-		}
-	}
-
-	err = fmt.Errorf("%w: install it as %s/SKILL.md in one of %s, or commit it in %s and push it to the default "+
-		"branch of origin", ErrNoSkill, skillName, strings.Join(userRoots, ", "), strings.Join(workspaceSkills, " or "))
-
-	if len(checkoutOnly) > 0 {
-		err = fmt.Errorf("%w (%s is only in the checkout, and workers run in worktrees made from the default branch)",
-			err, strings.Join(checkoutOnly, ", "))
-	}
+	_, err := r.originHead(ctx)
 
 	return err
 }
@@ -140,18 +80,6 @@ func (r *Runtime) originHead(ctx context.Context) (string, error) {
 	}
 
 	return remote, nil
-}
-
-// isFile reports whether path is a regular file.
-func isFile(path string) bool {
-	info, err := os.Stat(path)
-
-	return err == nil && info.Mode().IsRegular()
-}
-
-// CheckWorktreeHook returns nil: muster makes the worktrees of Kiro workers itself, so no hook can move them.
-func (*Runtime) CheckWorktreeHook() error {
-	return nil
 }
 
 // Billing returns the reminder that Kiro workers use the credits of the user's Kiro plan. Nothing is metered outside

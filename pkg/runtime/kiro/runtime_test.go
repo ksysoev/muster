@@ -49,7 +49,6 @@ type testRepo struct {
 	gitDir string
 	origin string
 	fake   string
-	home   string
 }
 
 // newTestRepo makes a checkout of a new repository with one commit, pushed to a bare origin, and a runtime for it
@@ -71,7 +70,6 @@ func newTestRepo(t *testing.T) *testRepo {
 	base := resolved(t, t.TempDir())
 	tr := &testRepo{
 		dir: filepath.Join(base, "repo"), origin: filepath.Join(base, "origin.git"), fake: filepath.Join(base, "bin", kiroCLI),
-		home: filepath.Join(base, "home"),
 	}
 	tr.gitDir = filepath.Join(tr.dir, ".git")
 
@@ -89,7 +87,6 @@ func newTestRepo(t *testing.T) *testRepo {
 
 	tr.r = New(tr.runner(tr.fake), tr.dir, tr.gitDir, Options{})
 	tr.r.poll, tr.r.startWait, tr.r.endWait = 10*time.Millisecond, 5*time.Second, 5*time.Second
-	tr.r.home = func() (string, error) { return tr.home, nil }
 
 	return tr
 }

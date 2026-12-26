@@ -22,6 +22,8 @@ type Runtime struct {
 	gitDir string
 	// configDir is Claude Code's configuration directory.
 	configDir string
+	// skill is the absolute path of the skill file that new workers follow, without symbolic links.
+	skill string
 	// managedSettings is the settings file of the machine's administrator.
 	managedSettings string
 	// sessionPoll is the time between two looks for a session that may still be starting.
@@ -29,10 +31,11 @@ type Runtime struct {
 }
 
 // New returns a Runtime that runs claude through runner for the main checkout dir, whose git common directory is
-// gitDir. configDir is Claude Code's configuration directory, see ConfigDir.
-func New(runner Runner, dir, gitDir, configDir string) *Runtime {
+// gitDir. configDir is Claude Code's configuration directory, see ConfigDir. skill is the absolute path of the skill file
+// that new workers follow, without symbolic links; it may be empty for a Runtime that starts none.
+func New(runner Runner, dir, gitDir, configDir, skill string) *Runtime {
 	return &Runtime{
-		runner: runner, now: time.Now, dir: dir, gitDir: gitDir, configDir: configDir,
+		runner: runner, now: time.Now, dir: dir, gitDir: gitDir, configDir: configDir, skill: skill,
 		managedSettings: managedSettingsFile(), sessionPoll: 2 * time.Second,
 	}
 }

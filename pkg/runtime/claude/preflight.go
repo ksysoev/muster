@@ -17,13 +17,7 @@ import (
 // apiKeyEnv is the variable that gives Claude Code an API key.
 const apiKeyEnv = "ANTHROPIC_API_KEY" //nolint:gosec // G101: the name of a variable, not a key
 
-// skillName is the skill every worker runs.
-const skillName = "implement-issue"
-
-// ErrNoSkill is wrapped by the error of CheckSkill.
-var ErrNoSkill = errors.New("skill " + skillName + " not found")
-
-// ErrWorktreeHook is wrapped by the error of CheckWorktreeHook.
+// ErrWorktreeHook is wrapped by the error of CheckWorktrees.
 var ErrWorktreeHook = errors.New("a WorktreeCreate hook is defined")
 
 // Auth is how Claude Code is logged in.
@@ -43,21 +37,6 @@ func (r *Runtime) CheckAgents(ctx context.Context) error {
 	_, err := r.agents(ctx)
 
 	return err
-}
-
-// CheckSkill returns an error wrapping ErrNoSkill unless the implement-issue skill is installed for the user or in
-// the checkout.
-func (r *Runtime) CheckSkill() error {
-	user := filepath.Join(r.configDir, "skills", skillName)
-	project := filepath.Join(r.dir, ".claude", "skills", skillName)
-
-	for _, dir := range []string{user, project} {
-		if info, err := os.Stat(filepath.Join(dir, "SKILL.md")); err == nil && info.Mode().IsRegular() {
-			return nil
-		}
-	}
-
-	return fmt.Errorf("%w: install it in %s or %s", ErrNoSkill, user, project)
 }
 
 // Auth returns how Claude Code is logged in. Being logged out is not an error.
@@ -158,10 +137,10 @@ func (r *Runtime) settingsFiles() []string {
 	}
 }
 
-// CheckWorktreeHook returns an error wrapping ErrWorktreeHook that names every settings file defining a
+// CheckWorktrees returns an error wrapping ErrWorktreeHook that names every settings file defining a
 // WorktreeCreate hook. Such a hook can put a worktree elsewhere than .claude/worktrees/<name>, where muster does not
 // look for it. Hooks of plugins are not checked. Settings files that cannot be read are logged and skipped.
-func (r *Runtime) CheckWorktreeHook() error {
+func (r *Runtime) CheckWorktrees(_ context.Context) error {
 	var files []string
 
 	for _, path := range r.settingsFiles() {

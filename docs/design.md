@@ -58,7 +58,14 @@ Most commands run in the loop, one after the other. Two can take minutes: keepin
 
 ### Workers
 
-A worker is one agent session that runs the `implement-issue` skill on one issue, in a git worktree of its own, and leaves its notes (`brief.md`, `plan.md`, `log.md`, `result.md`, in `implement-issue/<n>`) where the runtime can read them. The notes are the same for every agent; the runtime decides how a worker is started, seen and removed. One run uses one agent, chosen with `--agent` and recorded in the run's log.
+A worker is one agent session that follows muster's implementation skill for one issue, in a git worktree of its own, and leaves its notes (`brief.md`, `plan.md`, `log.md`, `result.md`, in `implement-issue/<n>`) where the runtime can read them. The notes are the same for every agent; the runtime decides how a worker is started, seen and removed. One run uses one agent, chosen with `--agent` and recorded in the run's log.
+
+What a worker is told comes from three places:
+
+- **The skill** (`pkg/skills`) says how to take an issue to a green pull request. It is plain Markdown, embedded in the binary, and names no tool, variable or placeholder of one agent; a test checks that. Where agents differ it describes the capability and what to do without it. Before a run starts anything, `skills.InstallImplement` writes it to `$XDG_STATE_HOME/muster/skills/implement-<hash>`. The hash is that of the content, so another version of muster never changes the files that a running worker reads. The prompt (`workfiles.Prompt`) names the absolute path of `SKILL.md`, the issue and the review rounds, and says not to use an installed skill instead, so a run does not depend on the machine.
+- **The contract** (`workfiles.Contract`) is what muster reads back: where the notes go and which files they are, the headings of `log.md` that the status table shows, the first line of `result.md` for each outcome and its `follow-ups:` line, and the `QUESTION:` line. It is written once, next to the code that parses it, and every agent gets the same text. It holds whatever skill the worker follows.
+- **The runtime** adds what only its agent needs, such as where a Claude Code background session may write.
+
 
 - **Claude Code** (`pkg/runtime/claude`) has background sessions: `claude --bg --worktree` makes the worktree (`.claude/worktrees/issue-<n>`) and the job directory, `claude agents --json` lists the sessions and their state, a message wakes the session (`claude --bg --resume`), and `claude rm` removes session and worktree.
 - **Kiro CLI** (`pkg/runtime/kiro`) has none, so muster does that part itself. It makes the worktree (`.muster/worktrees/issue-<n>`, detached at the default branch of origin) and a job directory (`muster/kiro/issue-<n>` in the git directory) with the job's record, the stream and the notes, and starts `kiro-cli chat --no-interactive --output-format stream-json` there, detached in a session of its own so that it outlives muster. The Kiro session id is the worker's id. A chat runs one turn: muster sees it working while its process runs, and reads the outcome from the notes or, without them, from the end of the stream. A question or a fix is sent by resuming the session for another turn (`kiro-cli chat --resume-id`). The worker trusts every tool unless `kiro_trust_tools` narrows it; the run's configuration records the setting (see `run_resumed` below). The cleanup is `git worktree remove` (never forced), the local branch and the job directory. [runtime-kiro.md](runtime-kiro.md) has the details.
@@ -214,7 +221,7 @@ The lint fails on an import that breaks one of these rules. Each is a `depguard`
 - `pkg/observe` imports only `pkg/core` (`observe`).
 - `pkg/engine` imports only `pkg/core` and `pkg/observe` (`engine`).
 - The adapters (`pkg/tracker/github`, `pkg/forge/github`, `pkg/runtime/claude`, `pkg/runtime/kiro` and `pkg/store`) import only `pkg/core` and the helpers, never each other (`adapters`).
-- The helpers (`pkg/proc` and `pkg/runtime/workfiles`) import only `pkg/core`, not each other (`helpers`).
+- The helpers (`pkg/proc`, `pkg/runtime/workfiles` and `pkg/skills`) import only `pkg/core`, not each other (`helpers`). Only `pkg/cmd` imports `pkg/skills`, and gives the runtimes the path of the skill.
 - `cmd/muster` imports only `pkg/cmd` (`main`).
 - Only `pkg/cmd` imports adapters, and wires them (`wiring`).
 - Only test files import `pkg/core/mocks`, `pkg/core/replaytest` and testify (`test-only`).
@@ -227,7 +234,7 @@ The lists deny imports per file pattern, so **a new package is unguarded until a
 
 ### Phase 1: local orchestrator
 
-A foreground `muster run`, matching the `work-backlog` skill. It reads a repository's backlog, runs up to `--parallel` workers (`claude --bg --worktree` running `/implement-issue <n>`, or Kiro CLI chats with `--agent kiro`), merges passing PRs, sends failing PRs back to their worker twice, and shows progress through `muster status`. Delivers the event log, the reducer, the GitHub, Claude Code and Kiro CLI adapters, the merge gate and the attention items.
+A foreground `muster run`, matching the `work-backlog` skill. It reads a repository's backlog, runs up to `--parallel` workers (`claude --bg --worktree` following the built-in implementation skill, or Kiro CLI chats with `--agent kiro`), merges passing PRs, sends failing PRs back to their worker twice, and shows progress through `muster status`. Delivers the event log, the reducer, the GitHub, Claude Code and Kiro CLI adapters, the merge gate and the attention items.
 
 **What phase 1 leaves out on purpose:**
 

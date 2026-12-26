@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 )
 
 func TestRuntime_StartWorker(t *testing.T) {
@@ -22,17 +23,17 @@ func TestRuntime_StartWorker(t *testing.T) {
 		wantURL  string
 		trust    []string
 	}{
-		{name: "trusts all tools", wantFlag: "--trust-all-tools", wantURL: "/implement-issue https://github.com/o/repo/issues/7\n"},
+		{name: "trusts all tools", wantFlag: "--trust-all-tools", wantURL: "https://github.com/o/repo/issues/7. Follow "},
 		{
 			name: "trusts the tools of the setting", trust: []string{"read", "shell"}, rounds: new(2),
-			wantFlag: "--trust-tools=read,shell", wantURL: "/implement-issue https://github.com/o/repo/issues/7 2\n",
+			wantFlag: "--trust-tools=read,shell", wantURL: "https://github.com/o/repo/issues/7. Review rounds: 2. Follow ",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tr := newTestRepo(t)
-			tr.r.opts = Options{TrustTools: tt.trust}
+			tr.r.opts = Options{Skill: "/state/implement-1/SKILL.md", TrustTools: tt.trust}
 			log := filepath.Join(t.TempDir(), "args")
 			t.Setenv("FAKE_LOG", log)
 			t.Setenv("FAKE_STREAM", fixture(t, "done"))
@@ -76,9 +77,9 @@ func TestRuntime_StartWorker(t *testing.T) {
 			lines := strings.SplitN(string(args), "\n", 7)
 			require.Len(t, lines, 7)
 			assert.Equal(t, []string{worktree, "chat", "--no-interactive", "--output-format", "stream-json", tt.wantFlag}, lines[:6])
-			assert.True(t, strings.HasPrefix(lines[6], tt.wantURL), lines[6])
-			assert.Contains(t, lines[6], "QUESTION:")
-			assert.Contains(t, lines[6], "Keep your implement-issue notes (NOTES) in "+filepath.Join(jobDir, "implement-issue", "7")+",")
+			assert.True(t, strings.HasPrefix(lines[6], "Read the file `/state/implement-1/SKILL.md` and follow it "), lines[6])
+			assert.Contains(t, lines[6], tt.wantURL)
+			assert.Contains(t, lines[6], "\n\n"+workfiles.Contract(filepath.Join(jobDir, "implement-issue", "7"))+"\n\nKiro: ")
 			assert.DirExists(t, filepath.Join(jobDir, "implement-issue", "7"))
 		})
 	}

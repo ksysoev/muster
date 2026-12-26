@@ -21,6 +21,7 @@ import (
 	"github.com/ksysoev/muster/pkg/engine"
 	forge "github.com/ksysoev/muster/pkg/forge/github"
 	"github.com/ksysoev/muster/pkg/runtime/kiro"
+	"github.com/ksysoev/muster/pkg/skills"
 	"github.com/ksysoev/muster/pkg/store"
 	"github.com/ksysoev/muster/pkg/tracker/github"
 )
@@ -124,18 +125,19 @@ const runLong = "Work through a repository's backlog: start a Claude Code worker
 	"When the worker's pull request is merged, or open with --no-merge, muster copies the worker's notes to\n" +
 	"implement-issue/<n> in the git directory and removes the worker, session and worktree. A worker whose notes\n" +
 	"cannot be kept, and one without such a pull request, is left in place.\n\n" +
-	"Run it in a local clone of the repository. gh must be logged in, and Claude Code must have the\n" +
-	"implement-issue skill. The workers use your Claude subscription; when an API key, an auth token, Bedrock,\n" +
-	"Vertex or a Console login is configured, which they would bill instead, muster asks first (--yes answers for you).\n\n" +
+	"Run it in a local clone of the repository. gh must be logged in. No skill has to be installed: muster brings\n" +
+	"the one that the workers follow, writes it to muster/skills in the state directory ($XDG_STATE_HOME or\n" +
+	"~/.local/state) and tells each worker to read it there, also when a skill for the same job is installed. The\n" +
+	"workers use your Claude subscription; when an API key, an auth token, Bedrock, Vertex or a Console login is\n" +
+	"configured, which they would bill instead, muster asks first (--yes answers for you).\n\n" +
 	"--agent names the program that runs the workers: claude, which is Claude Code, or kiro, which is Kiro CLI.\n" +
 	"It is also set by MUSTER_AGENT or the agent key of the config file. A resumed run keeps the agent it was\n" +
 	"started with and refuses another one; \"muster answer\" and \"muster status\" read it from the run's log.\n" +
 	"A Kiro worker is a kiro-cli chat in non-interactive mode, detached, in a worktree at .muster/worktrees/<name>\n" +
 	"from the default branch of origin, with its job directory in muster/kiro of the git directory. kiro-cli must be\n" +
-	"logged in and Kiro must have the implement-issue skill, in ~/.kiro/skills or ~/.agents/skills, or pushed in\n" +
-	".kiro/skills or .agents/skills of the default branch of origin. It trusts every tool, or only those of\n" +
-	"--kiro-trust-tools (a list in the config file, else separated by commas; set to nothing, it trusts none),\n" +
-	"and a tool that is not trusted is denied. The run's log records the setting: a resumed run keeps it, and\n" +
+	"logged in. It trusts every tool, or only those of --kiro-trust-tools (a list in the config file, else separated\n" +
+	"by commas; set to nothing, it trusts none), and a tool that is not trusted is denied. The list needs fs_read,\n" +
+	"or the worker cannot read the skill it is to follow. The run's log records the setting: a resumed run keeps it, and\n" +
 	"one given on resume replaces it, which the run says. The value all, alone, trusts every tool: it is how\n" +
 	"a resumed run goes back to all tools, and a tool named all is listed on its own as \"all,\". \"muster status\"\n" +
 	"shows the setting. Answers and fixes are sent by resuming the worker's session for another turn\n" +
@@ -263,7 +265,12 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, every *
 		return err
 	}
 
-	agent, err := newAgent(cfg.Agent, dir, gitDir, kiro.Options{TrustTools: cfg.KiroTrustTools})
+	skill, err := skills.InstallImplement(stateHome)
+	if err != nil {
+		return fmt.Errorf("nothing was started: %w", err)
+	}
+
+	agent, err := newAgent(cfg.Agent, dir, gitDir, skill, kiro.Options{TrustTools: cfg.KiroTrustTools})
 	if err != nil {
 		return err
 	}
@@ -277,7 +284,7 @@ func runRun(cmd *cobra.Command, tracker *github.Tracker, cfg *runConfig, every *
 			cleanText(movedFrom), cfg.Repo, dir)
 	}
 
-	_, _ = fmt.Fprint(cmd.OutOrStdout(), trustChange)
+	_, _ = fmt.Fprint(cmd.OutOrStdout(), trustChange, skillTrustWarning(cfg))
 
 	hints := agent.hints
 	report := &reporter{w: cmd.OutOrStdout(), notifier: notify, hints: hints, jobNotes: agent.jobNotes, jobsDir: agent.jobsDir}
@@ -420,16 +427,14 @@ type authChecker interface {
 type preflightChecker interface {
 	// CheckAgents returns an error when workers could not be watched.
 	CheckAgents(ctx context.Context) error
-	// CheckSkill returns an error when the skill the workers run is missing.
-	CheckSkill() error
-	// CheckWorktreeHook returns an error that names the settings files that define a hook which can move worktrees.
-	CheckWorktreeHook() error
+	// CheckWorktrees returns an error when the worktrees of the workers could not be made where muster looks for them.
+	CheckWorktrees(ctx context.Context) error
 }
 
 // preflight runs every check a run needs before anything is started and returns all failures together, so that they
 // can be fixed in one go.
 func preflight(ctx context.Context, auth authChecker, rt preflightChecker) error {
-	err := errors.Join(rt.CheckAgents(ctx), auth.CheckAuth(ctx), rt.CheckSkill(), rt.CheckWorktreeHook())
+	err := errors.Join(rt.CheckAgents(ctx), auth.CheckAuth(ctx), rt.CheckWorktrees(ctx))
 	if err != nil {
 		return fmt.Errorf("startup checks failed, nothing was started:\n%w", err)
 	}

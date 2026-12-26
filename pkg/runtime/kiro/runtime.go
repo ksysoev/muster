@@ -14,6 +14,8 @@ var _ core.Runtime = (*Runtime)(nil)
 
 // Options are the settings of the workers.
 type Options struct {
+	// Skill is the absolute path of the skill file that new workers follow. It may be empty for a Runtime that starts none.
+	Skill string
 	// TrustTools are the tools a worker may use without asking, nil to trust them all. An empty list trusts none: a
 	// tool that is not trusted is denied, since a worker cannot ask.
 	TrustTools []string
@@ -37,8 +39,6 @@ func (o *Options) trustFlag() string {
 type Runtime struct {
 	runner Runner
 	now    func() time.Time
-	// home returns the user's home directory, where the user's skills are.
-	home func() (string, error)
 	// dir is the main checkout of the repository the workers work on.
 	dir string
 	// gitDir is the git directory the checkout shares with the worktrees. Job directories and kept notes are in it.
@@ -58,7 +58,7 @@ type Runtime struct {
 // is gitDir, with the settings opts.
 func New(runner Runner, dir, gitDir string, opts Options) *Runtime {
 	return &Runtime{
-		runner: runner, now: time.Now, home: userHome, dir: dir, gitDir: gitDir, opts: opts,
+		runner: runner, now: time.Now, dir: dir, gitDir: gitDir, opts: opts,
 		poll: 200 * time.Millisecond, startWait: startWait, endWait: endWait, acceptWait: acceptWait,
 	}
 }

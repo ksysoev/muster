@@ -38,7 +38,8 @@ var (
 	logManual   = regexp.MustCompile(`^(?:manual|e2e)`)
 )
 
-// Steps that more than one phase of the skill or entry of its log names.
+// Steps that more than one entry of the log names. Contract tells the workers how an entry begins; the phases are how
+// older workers name them.
 const (
 	stepExploring    = "exploring"
 	stepPlanning     = "planning"
@@ -46,7 +47,7 @@ const (
 	stepReviewing    = "reviewing"
 )
 
-// phaseStep returns the step of phase, 2 to 8, of the implement-issue skill, or "" for another one.
+// phaseStep returns the step of phase, 2 to 8, of the skill, or "" for another one.
 func phaseStep(phase string) string {
 	switch phase {
 	case "2":

@@ -37,7 +37,7 @@ type toolCall struct {
 	Input json.RawMessage
 }
 
-// isQuestion reports whether the message asks the user something in the way workerNote demands.
+// isQuestion reports whether the message asks the user something in the way workfiles.Contract demands.
 func (m *message) isQuestion() bool {
 	return questionPattern.MatchString(m.Text)
 }

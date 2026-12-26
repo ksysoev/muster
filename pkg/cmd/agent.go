@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"path"
 	"slices"
 	"strings"
 
@@ -50,10 +51,11 @@ type workerAgent struct {
 	jobsDir string
 }
 
-// newAgent returns the agent named name, which runs workers in the checkout dir whose git directory is gitDir, with
-// the settings of the Kiro workers kiroOpts. An empty name means claude. It returns an error when the name is not one
+// newAgent returns the agent named name, which runs workers in the checkout dir whose git directory is gitDir. New
+// workers follow the skill file at the path skill, which is empty where none is started, and Kiro workers have the
+// settings kiroOpts. An empty name means claude. It returns an error when the name is not one
 // of agentNames.
-func newAgent(name, dir, gitDir string, kiroOpts kiro.Options) (*workerAgent, error) {
+func newAgent(name, dir, gitDir, skill string, kiroOpts kiro.Options) (*workerAgent, error) {
 	switch recordedAgent(name) {
 	case agentClaude:
 		configDir, err := claude.ConfigDir()
@@ -61,13 +63,14 @@ func newAgent(name, dir, gitDir string, kiroOpts kiro.Options) (*workerAgent, er
 			return nil, err
 		}
 
-		rt := claude.New(claude.ExecRunner{}, dir, gitDir, configDir)
+		rt := claude.New(claude.ExecRunner{}, dir, gitDir, configDir, skill)
 
 		return &workerAgent{
 			runtime: rt, hints: claude.Hints{},
 			jobNotes: func(w *core.Worker) string { return rt.JobNotes(w.ID, w.Issue) },
 		}, nil
 	case agentKiro:
+		kiroOpts.Skill = skill
 		rt := kiro.New(kiro.ExecRunner{}, dir, gitDir, kiroOpts)
 		hints := kiro.NewHints(dir, gitDir)
 
@@ -188,4 +191,27 @@ func resumedTrust(cfg *runConfig, run *core.Run) (tools []string, change string)
 	}
 
 	return cfg.KiroTrustTools, change
+}
+
+// skillTrustWarning returns a line that warns that the Kiro workers of cfg may not be able to read the skill they are to
+// follow, as no tool they are trusted with is known to read files. It is empty when there is nothing to warn about. It is
+// no reason to refuse the run: a tool that muster does not know, or a shell, may do.
+func skillTrustWarning(cfg *runConfig) string {
+	if cfg.Agent != agentKiro || cfg.KiroTrustTools == nil {
+		return ""
+	}
+
+	// An entry is a tool's name or a pattern with * and ?.
+	reads := func(entry string) bool {
+		return slices.ContainsFunc([]string{"fs_read", "read", "read_file", "@builtin"}, func(tool string) bool {
+			ok, err := path.Match(entry, tool)
+
+			return ok && err == nil
+		})
+	}
+	if slices.ContainsFunc(cfg.KiroTrustTools, reads) {
+		return ""
+	}
+
+	return "Warning: kiro_trust_tools has no fs_read, so the workers may not be able to read the skill they are to follow.\n"
 }

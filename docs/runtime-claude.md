@@ -94,11 +94,28 @@ Each background session has `~/.claude/jobs/<id>/state.json` (and `timeline.json
 
 What the runtime uses for the text of an attention item: the last assistant text of the transcript, from `QUESTION:` on, for a question. For a permission or a dialog it is `needs` of `state.json`, as that also names the prompt of a subagent, which the main transcript does not have; without that file, the pending `tool_use` of the transcript in the same words (`approve Bash: <command>`), unless that call runs a subagent. While the file is there and has no `needs` yet, only a pending `Bash` call is described, as the words are the same then. When neither says anything the item says only that the worker waits. `claude logs` is not used: it is a redraw stream, and what can be cleaned from it changes from one look to the next, while the text is what tells one prompt from another.
 
-## 4. Where a worker may write notes
+## 4. What a worker may read and write outside its worktree
 
-- A background session sets `CLAUDE_JOB_DIR` (`~/.claude/jobs/<id>`; observed: `JOB=/home/user/.claude/jobs/<id>`). A worker can create `$CLAUDE_JOB_DIR/tmp/notes/...` and `$CLAUDE_JOB_DIR/tmp/implement-issue/<n>/...` without a prompt. This is where the skill puts `brief.md`, `plan.md`, `log.md` and `result.md` under worktree isolation.
+### The skill
+
+The prompt tells a worker to read and follow `<state dir>/muster/skills/implement-<hash>/SKILL.md`, which muster brings, and the contract that every worker gets (`workfiles.Contract`) is in the appended system prompt, followed by what only Claude Code needs. Seen with Claude Code **2.1.357** and the `haiku` model, for a file outside the worktree and the checkout:
+
+| Started with | `auto` | `manual` | `acceptEdits` | `dontAsk` |
+|---|---|---|---|---|
+| nothing more | read | permission prompt | permission prompt | denied |
+| `--add-dir=<dir>` | refused at the start: `Added folder not trusted` | the same | the same | the same |
+| `--allowedTools=Read(/<absolute dir>/**)` | read | read | read | read |
+
+- So muster passes the `Read` rule for the directory of the skill. An absolute path in a rule begins with two slashes. The rule also covers `cat` of a file there (seen in `manual` and `dontAsk`), and paths with spaces, commas and parentheses.
+- **The path must have no symbolic link in it.** With a rule and a prompt that name a link to the directory, the read was denied in `dontAsk`. muster resolves the path first.
+- `claude --bg --resume` keeps the rule and the appended system prompt: both are among the options it says it woke the session with, the resumed worker read the files again without a prompt (seen in `manual` and `dontAsk`), and it still knew what the system prompt had said. So answers and fixes need nothing more.
+
+### Notes
+
+
+- A background session sets `CLAUDE_JOB_DIR` (`~/.claude/jobs/<id>`; observed: `JOB=/home/user/.claude/jobs/<id>`). A worker can create `$CLAUDE_JOB_DIR/tmp/notes/...` and `$CLAUDE_JOB_DIR/tmp/implement-issue/<n>/...` without a prompt. This is where the contract puts `brief.md`, `plan.md`, `log.md` and `result.md` under worktree isolation.
 - **`<git-common-dir>/...`.** In my runs the write **worked** with `--permission-mode auto` (exit 0) and **needed a permission prompt** with `--permission-mode default`. So the skill's statement that a worktree session cannot write there does not hold in every mode. It stays the safe assumption: workers are told to write to the job directory, and the runtime reads `<git-common-dir>/implement-issue/<n>/` only once the job directory is gone (the `lib/notes.sh` order). What is there before is from an earlier worker for the issue; a `result.md` older than the worker is never taken for its result.
-- A worktree-isolated session refuses `$(git rev-parse ...)` inside a compound command ("names git in a form too complex to verify that it stays inside the worktree"). The worker's prompt must tell it to run `git rev-parse --path-format=absolute --git-common-dir` as its own command, as the skill already says.
+- A worktree-isolated session refuses `$(git rev-parse ...)` inside a compound command ("names git in a form too complex to verify that it stays inside the worktree"). The text that muster adds for Claude Code tells the worker so.
 - The job directory disappears with `claude rm`. muster copies the notes to `<git-common-dir>/implement-issue/<n>/` before it removes a worker. It first waits (up to 2 minutes) until the session has ended its turn, because a worker may still write after its result. These are refused, and the worker stays: notes in both places of the job directory (copying one would lose the other), symbolic links to something outside the notes (`claude rm` may delete what they point to), a worker whose last message is a question to the user, and a worker of another clone than the one muster runs in.
 
 ### Removing a worker

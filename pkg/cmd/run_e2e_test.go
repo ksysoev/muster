@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -76,7 +78,7 @@ auth)
     printf '%s\n' "$4" >> "messages-$n"
     echo "note: woke session aaaa000$n"; exit
   fi
-  echo "start $*" >> calls
+  printf 'start %s' "$*" | tr '\n' ' ' >> calls; echo >> calls
   if [ -f refuse ]; then cat refuse >&2; exit 1; fi
   name="$5"; n="${name##*-}"
   : > "session-$n"
@@ -170,7 +172,7 @@ type world struct {
 	github string
 }
 
-// newWorld makes a checkout of o/repo the current directory, puts a fake claude and gh in PATH and installs the skill.
+// newWorld makes a checkout of o/repo the current directory, puts a fake claude and gh in PATH. No skill is installed.
 func newWorld(t *testing.T) *world {
 	t.Helper()
 
@@ -195,8 +197,6 @@ func newWorld(t *testing.T) *world {
 	script := strings.ReplaceAll(fakeClaudeScript, "%CONFIG%", w.config)
 	//nolint:gosec // G306: the fake claude must be executable
 	require.NoError(t, os.WriteFile(filepath.Join(w.bin, "claude"), []byte(script), 0o700))
-
-	w.write(t, "x", w.config, "skills", "implement-issue", "SKILL.md")
 
 	return w
 }
@@ -343,8 +343,8 @@ func TestRun_EndToEnd(t *testing.T) {
 
 	starts := w.starts(t)
 	require.Len(t, starts, 1)
-	assert.Contains(t, starts[0], "--bg --worktree issue-7 --name repo-7 --permission-mode manual --append-system-prompt ")
-	assert.True(t, strings.HasSuffix(starts[0], " /implement-issue https://github.com/o/repo/issues/7 2\n"), starts[0])
+	assert.Contains(t, starts[0], "--bg --worktree issue-7 --name repo-7 --permission-mode manual --allowedTools=Read(/")
+	assert.Contains(t, starts[0], "/issues/7. Review rounds: 2. ")
 	assert.NotContains(t, starts[0], "--bare")
 
 	status, err := statusCmd(t)
@@ -798,6 +798,74 @@ func TestRun_Refused(t *testing.T) {
 	assert.Len(t, w.starts(t), 1, "issue 8 is not tried")
 }
 
+// skillInPrompt returns the path of the skill file that the prompt of a worker names, after checking that the skill and
+// the files it needs are there and are muster's own.
+func (w *world) skillInPrompt(t *testing.T, prompt string) string {
+	t.Helper()
+
+	m := regexp.MustCompile("Read the file `([^`]+)` and follow it .*? https://github\\.com/o/repo/issues/[78]\\.").FindStringSubmatch(prompt)
+	require.Len(t, m, 2, prompt)
+
+	home, err := filepath.EvalSymlinks(w.home)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(home, "muster", "skills"), filepath.Dir(filepath.Dir(m[1])))
+
+	for _, name := range []string{"SKILL.md", "subagent-briefs.md", "manual-testing.md"} {
+		assert.FileExists(t, filepath.Join(filepath.Dir(m[1]), name))
+	}
+
+	return m[1]
+}
+
+// The workers follow the skill that muster brings, whether or not one is installed for the agent or in the repository.
+func TestRun_BuiltInSkill(t *testing.T) {
+	for _, agent := range agentNames {
+		for _, installed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, installed %t", agent, installed), func(t *testing.T) {
+				w := newWorld(t)
+				home := kiroWorld(t, w)
+
+				if installed {
+					for _, dir := range []string{
+						w.config, filepath.Join(home, ".kiro"), filepath.Join(home, ".agents"),
+						filepath.Join(w.repo, ".claude"), filepath.Join(w.repo, ".kiro"),
+					} {
+						w.write(t, "x", dir, "skills", "implement-issue", "SKILL.md")
+					}
+				}
+
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+
+				var out output
+
+				out.when(t, cancel, "#7 started: ")
+				require.NoError(t, w.muster(ctx, &out, "--agent", agent), out.String())
+
+				var prompt string
+
+				if agent == agentKiro {
+					data, err := os.ReadFile(filepath.Join(w.bin, "kiro-prompt-7"))
+					require.NoError(t, err)
+
+					prompt = string(data)
+				} else {
+					starts := w.starts(t)
+					require.NotEmpty(t, starts)
+
+					prompt = starts[0]
+				}
+
+				skill := w.skillInPrompt(t, prompt)
+
+				if agent == agentClaude {
+					assert.Contains(t, prompt, " --allowedTools=Read(/"+filepath.Dir(skill)+"/**) ")
+				}
+			})
+		}
+	}
+}
+
 // Nothing may be started, and nothing recorded, while something a run needs is missing.
 func TestRun_StartupChecks(t *testing.T) {
 	tests := []struct {
@@ -810,15 +878,21 @@ func TestRun_StartupChecks(t *testing.T) {
 			name: "every check at once",
 			setup: func(t *testing.T, w *world) {
 				t.Helper()
-				require.NoError(t, os.RemoveAll(filepath.Join(w.config, "skills")))
 				w.write(t, "not a list", w.bin, "agents.json")
 				fakeGH(t, "echo 'You are not logged into any GitHub hosts.' >&2; exit 1")
 				t.Setenv("PATH", os.Getenv("PATH"))
 			},
 			wantErr: []string{
 				"nothing was started", "unexpected output of claude agents --json", "run gh auth login",
-				"skill implement-issue not found: install it in ",
 			},
+		},
+		{
+			name: "skill not writable",
+			setup: func(t *testing.T, w *world) {
+				t.Helper()
+				w.write(t, "in the way", w.home, "muster", "skills")
+			},
+			wantErr: []string{"nothing was started: failed to write the built-in skill to ", filepath.Join("muster", "skills", "implement-")},
 		},
 		{
 			name: "worktree hook",
