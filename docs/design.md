@@ -38,7 +38,7 @@ Everything that touches the world sits behind a port, an interface the core defi
 | `TriageTracker` | Reads what issues are judged by, and comments on, labels and closes the ones that were judged. A run without triage needs none. The GitHub tracker implements both. |
 | `Forge` | Reads pull requests and their checks, and merges them. GitHub first. |
 | `Runtime` | Starts, observes, messages and removes workers, and keeps their notes. Claude Code background sessions first; Kiro CLI non-interactive chats (`--agent kiro`), which take messages by resuming the session for another turn. |
-| `Advisor` | Optional LLM help: judges issues that wait for triage. Claude Code first. Answers to worker questions come later. |
+| `Advisor` | Optional LLM help: judges issues that wait for triage. Claude Code and Kiro CLI. Answers to worker questions come later. |
 | `Store` | Appends events and replays them. A JSONL file first. |
 | `Clock` | Time, so that timeouts and stall detection can be tested and replayed. |
 
@@ -74,7 +74,7 @@ What a worker is told comes from three places:
 
 ### Triage
 
-With `triage` in the run's configuration (Claude Code runs without `--no-triage`; a log from before has none, so nothing changes for it) core has the `needs-triage` issues of the queue judged:
+With `triage` in the run's configuration (runs without `--no-triage`; a log from before has none, so nothing changes for it) core has the `needs-triage` issues of the queue judged:
 
 1. `run_triage` names the issues without a verdict, at most 20, and the source of a follow-up. Only one is out at a time. Beside the loop the engine reads the facts (`TriageTracker.ReadTriageFacts`), records `triage_started` and asks the `Advisor`. A failed read is a failure of the call `gh triage` with the usual delays, and only the fifth in a row counts as a failed session.
 2. `triage_finished` records the verdicts as they were reported, or why there are none. Core decides which can be used: one per judged issue, a known decision, with a reason, a question or a duplicate's original where they belong. Any other issue is tried once more and then left to the user. A duplicate of itself, of an issue of another repository (`duplicate_of_text`, what the session wrote instead of a number) or of one that the same session calls a duplicate or leaves to a person becomes a review with a question that says so.
@@ -85,6 +85,8 @@ With `triage` in the run's configuration (Claude Code runs without `--no-triage`
 A session that was cut short with muster is no try: `run_resumed` forgets it, and the next read starts a new one. Replaying a log runs no session, as the verdicts are in it.
 
 The Claude Code advisor (`pkg/runtime/claude`) is a non-interactive session with the tools `Read`, `Grep` and `Glob` only. What people wrote on GitHub reaches it as quoted text in files, and its answer can only be verdicts that core checks, so an issue that tries to instruct it can change verdicts of that batch and the text of the comments. That text is published, so the session must not know anything secret: it runs in an export of the committed files of origin's default branch, never in the checkout with its ignored files and `.git`, and core removes email addresses from the texts, because Claude Code tells its sessions that of the account, and keeps mentions from notifying anyone. The export has the files as they are stored: filters, which may decrypt them, do not run. [runtime-claude.md](runtime-claude.md#6-the-triage-session) has what was tried.
+
+The Kiro CLI advisor (`pkg/runtime/kiro`) keeps the same promise in another way, as a tool that Kiro trusts may read any file of the user: the session trusts none, and runs as an agent that has only the tools that read files and may use them in the session's own directory. So the facts, the export and a copy of the skill are all in that directory. Only this and the reading of the stream are Kiro's; the facts, the export, the prompt and the parsing of the verdicts are shared (`pkg/runtime/workfiles`). See [runtime-kiro.md](runtime-kiro.md#7-the-triage-session).
 
 ### Command idempotency and crash recovery
 
@@ -225,7 +227,7 @@ pkg/tracker/github/ Tracker on top of gh
 pkg/forge/github/   Forge on top of gh
 pkg/runtime/claude/ Runtime for Claude Code background sessions
 pkg/runtime/kiro/   Runtime for Kiro CLI non-interactive chats, detached, with a job directory each
-pkg/runtime/workfiles/ the files a worker leaves, shared by the runtimes: result.md, the log's step, keeping notes
+pkg/runtime/workfiles/ the files of workers and triage sessions, shared by the runtimes: result.md, the log's step, keeping notes, facts
 pkg/proc/           runs one external program and waits for it, shared by the adapters
 pkg/api/            (planned, phase 2) HTTP handlers, OpenAPI spec and client
 pkg/plugin/         (planned, phase 3) plugin host and Go SDK
@@ -259,7 +261,7 @@ A foreground `muster run`, matching the `work-backlog` skill. It reads a reposit
 
 - the daemon and the API;
 - plugins;
-- the advisor's answers: every worker question goes to the user. Triage came early (see [Triage](#triage)), for Claude Code only: with Kiro CLI, issues labeled `needs-triage` are never started and are shown to the user;
+- the advisor's answers: every worker question goes to the user. Triage came early (see [Triage](#triage));
 - overlap detection between parallel issues.
 
 ### Phase 2: daemon and API
@@ -278,4 +280,4 @@ The statusline, panel buffer and actions described under Frontends, built on the
 
 A first Kiro CLI runtime came early (`--agent kiro`, [runtime-kiro.md](runtime-kiro.md)): it starts, watches and cleans up workers, and takes answers and fixes by resuming the session for another turn.
 
-The `Advisor` port and triage with Claude Code came early, too (`--no-triage` turns it off). Left are triage with other agents and answers to worker questions, all recorded as events, further runtimes such as Codex, and forges such as GitLab through the plugin mechanism.
+The `Advisor` port and triage came early, too (`--no-triage` turns it off). Left are answers to worker questions, all recorded as events, further runtimes such as Codex, and forges such as GitLab through the plugin mechanism.
