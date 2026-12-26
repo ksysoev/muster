@@ -1,0 +1,379 @@
+{
+  "steps": [
+    {
+      "commands": [
+        {
+          "id": "run_triage",
+          "type": "run_triage",
+          "payload": {
+            "closed_since": "2026-09-18T10:01:00Z",
+            "repo": "o/r",
+            "tasks": [
+              {
+                "issue": 34
+              },
+              {
+                "issue": 35
+              },
+              {
+                "issue": 36
+              },
+              {
+                "issue": 37
+              }
+            ]
+          }
+        },
+        {
+          "id": "start_worker/12",
+          "type": "start_worker",
+          "payload": {
+            "repo": "o/r",
+            "name": "r-12",
+            "worktree": "issue-12",
+            "permission_mode": "auto",
+            "issue": 12
+          }
+        }
+      ],
+      "seq": 9
+    },
+    {
+      "commands": [
+        {
+          "id": "run_triage",
+          "type": "run_triage",
+          "payload": {
+            "closed_since": "2026-09-18T10:01:00Z",
+            "repo": "o/r",
+            "tasks": [
+              {
+                "issue": 34
+              },
+              {
+                "issue": 35
+              },
+              {
+                "issue": 36
+              },
+              {
+                "issue": 37
+              }
+            ]
+          }
+        }
+      ],
+      "seq": 11
+    },
+    {
+      "commands": [
+        {
+          "id": "apply_verdict/34",
+          "type": "apply_verdict",
+          "payload": {
+            "duplicate": {
+              "comment": "**Triage: #34 is a duplicate of this issue.** What it adds, to be checked and not a requirement: It also fails on Linux.\n\n\u003c!-- muster-triage: 1797501840-13 duplicate 34 --\u003e",
+              "marker": "\u003c!-- muster-triage: 1797501840-13 duplicate 34 --\u003e",
+              "original": 12,
+              "in_progress": true
+            },
+            "repo": "o/r",
+            "verdict": "duplicate",
+            "comment": "**Triage: duplicate of #12.** Same concern.\n\n\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 34
+          }
+        },
+        {
+          "id": "apply_verdict/35",
+          "type": "apply_verdict",
+          "payload": {
+            "duplicate": {
+              "comment": "**Triage: #35 is a duplicate of this issue.** What it adds, to be checked and not a requirement: It also fails on Windows.\n\n\u003c!-- muster-triage: 1797501840-13 duplicate 35 --\u003e",
+              "marker": "\u003c!-- muster-triage: 1797501840-13 duplicate 35 --\u003e",
+              "original": 13
+            },
+            "repo": "o/r",
+            "verdict": "duplicate",
+            "comment": "**Triage: duplicate of #13.** Same concern.\n\n\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 35
+          }
+        },
+        {
+          "id": "apply_verdict/36",
+          "type": "apply_verdict",
+          "payload": {
+            "duplicate": {
+              "marker": "\u003c!-- muster-triage: 1797501840-13 duplicate 36 --\u003e",
+              "original": 12
+            },
+            "repo": "o/r",
+            "verdict": "duplicate",
+            "comment": "**Triage: duplicate of #12.** Same concern.\n\n\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 36
+          }
+        },
+        {
+          "id": "apply_verdict/37",
+          "type": "apply_verdict",
+          "payload": {
+            "duplicate": {
+              "comment": "**Triage: #37 is a duplicate of this issue.** What it adds, to be checked and not a requirement: It also fails on macOS.\n\n\u003c!-- muster-triage: 1797501840-13 duplicate 37 --\u003e",
+              "marker": "\u003c!-- muster-triage: 1797501840-13 duplicate 37 --\u003e",
+              "original": 14
+            },
+            "repo": "o/r",
+            "verdict": "duplicate",
+            "comment": "**Triage: duplicate of #14.** Same concern.\n\n\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-13 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 37
+          }
+        }
+      ],
+      "seq": 21
+    },
+    {
+      "commands": [
+        {
+          "id": "apply_verdict/34",
+          "type": "apply_verdict",
+          "payload": {
+            "add_label": {
+              "name": "needs-review",
+              "color": "d93f0b",
+              "description": "Waits for a person to decide"
+            },
+            "repo": "o/r",
+            "verdict": "review",
+            "comment": "**Triage: needs review.** #12 is already being worked on. Does that cover this, which is to be checked and not a requirement: It also fails on Linux.\n\nSame concern.\n\n\u003c!-- muster-triage: 1797501840-13 review --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-13 review --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 34
+          }
+        },
+        {
+          "id": "apply_verdict/35",
+          "type": "apply_verdict",
+          "payload": {
+            "add_label": {
+              "name": "needs-review",
+              "color": "d93f0b",
+              "description": "Waits for a person to decide"
+            },
+            "repo": "o/r",
+            "verdict": "review",
+            "comment": "**Triage: needs review.** #13 is already being worked on in https://github.com/o/r/pull/50. Does that cover this, which is to be checked and not a requirement: It also fails on Windows.\n\nSame concern.\n\n\u003c!-- muster-triage: 1797501840-13 review --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-13 review --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 35
+          }
+        }
+      ],
+      "seq": 31
+    }
+  ],
+  "state": {
+    "workers": {
+      "12": {
+        "requested_at": "2026-12-17T10:01:00Z",
+        "started_at": "2026-12-17T10:01:00Z",
+        "id": "aaaa0012",
+        "name": "issue-12",
+        "title": "Issue 12",
+        "worktree": "issue-12",
+        "phase": "started",
+        "issue": 12
+      }
+    },
+    "seen": {
+      "12": "ready",
+      "13": "has-pr",
+      "14": "needs-review",
+      "34": "needs-review",
+      "35": "needs-review"
+    },
+    "attention": [
+      {
+        "opened_at": "2026-12-17T10:07:00Z",
+        "kind": "needs_review",
+        "text": "Issue 34",
+        "why": "#12 is already being worked on. Does that cover this, which is to be checked and not a requirement: It also fails on Linux.",
+        "issue": 34,
+        "id": 40
+      },
+      {
+        "opened_at": "2026-12-17T10:07:00Z",
+        "kind": "needs_review",
+        "text": "Issue 35",
+        "why": "#13 is already being worked on in https://github.com/o/r/pull/50. Does that cover this, which is to be checked and not a requirement: It also fails on Windows.",
+        "issue": 35,
+        "id": 41
+      }
+    ],
+    "triage": {
+      "issues": {
+        "34": {
+          "settled_at": "2026-12-17T10:06:00Z",
+          "verdict": {
+            "verdict": "review",
+            "reason": "Same concern.",
+            "question": "#12 is already being worked on. Does that cover this, which is to be checked and not a requirement: It also fails on Linux.",
+            "issue": 34,
+            "duplicate_of": 12
+          },
+          "key": "1797501840-13 review",
+          "outcome": "applied",
+          "rounds": 1,
+          "unlabeled": true
+        },
+        "35": {
+          "settled_at": "2026-12-17T10:06:00Z",
+          "verdict": {
+            "verdict": "review",
+            "reason": "Same concern.",
+            "question": "#13 is already being worked on in https://github.com/o/r/pull/50. Does that cover this, which is to be checked and not a requirement: It also fails on Windows.",
+            "issue": 35,
+            "duplicate_of": 13
+          },
+          "key": "1797501840-13 review",
+          "outcome": "applied",
+          "rounds": 1,
+          "unlabeled": true
+        },
+        "36": {
+          "settled_at": "2026-12-17T10:05:00Z",
+          "verdict": {
+            "verdict": "duplicate",
+            "reason": "Same concern.",
+            "issue": 36,
+            "duplicate_of": 12
+          },
+          "key": "1797501840-13",
+          "outcome": "closed",
+          "rounds": 1,
+          "unlabeled": true
+        },
+        "37": {
+          "settled_at": "2026-12-17T10:05:00Z",
+          "verdict": {
+            "verdict": "duplicate",
+            "reason": "Same concern.",
+            "detail": "It also fails on macOS.",
+            "issue": 37,
+            "duplicate_of": 14
+          },
+          "key": "1797501840-13",
+          "outcome": "closed",
+          "rounds": 1,
+          "unlabeled": true
+        }
+      },
+      "verdicts": [
+        {
+          "verdict": "duplicate",
+          "reason": "Same concern.",
+          "issue": 36,
+          "duplicate_of": 12
+        },
+        {
+          "verdict": "duplicate",
+          "reason": "Same concern.",
+          "detail": "It also fails on macOS.",
+          "issue": 37,
+          "duplicate_of": 14
+        },
+        {
+          "verdict": "review",
+          "reason": "Same concern.",
+          "question": "#12 is already being worked on. Does that cover this, which is to be checked and not a requirement: It also fails on Linux.",
+          "issue": 34,
+          "duplicate_of": 12
+        },
+        {
+          "verdict": "review",
+          "reason": "Same concern.",
+          "question": "#13 is already being worked on in https://github.com/o/r/pull/50. Does that cover this, which is to be checked and not a requirement: It also fails on Windows.",
+          "issue": 35,
+          "duplicate_of": 13
+        }
+      ]
+    },
+    "backlog": {
+      "observed_at": "2026-12-17T10:07:00Z",
+      "tasks": {
+        "12": {
+          "title": "Issue 12",
+          "number": 12
+        },
+        "13": {
+          "title": "Issue 13",
+          "closing_prs": [
+            {
+              "number": 50,
+              "open": true
+            }
+          ],
+          "number": 13
+        },
+        "14": {
+          "title": "Issue 14",
+          "labels": [
+            "needs-review"
+          ],
+          "number": 14
+        },
+        "34": {
+          "title": "Issue 34",
+          "labels": [
+            "needs-review"
+          ],
+          "number": 34
+        },
+        "35": {
+          "title": "Issue 35",
+          "labels": [
+            "needs-review"
+          ],
+          "number": 35
+        }
+      },
+      "repo": "o/r",
+      "viewer": "me",
+      "open_issues": [
+        12,
+        13,
+        14,
+        34,
+        35
+      ],
+      "scope": [
+        12,
+        13,
+        14,
+        34,
+        35
+      ],
+      "observed": true
+    },
+    "run": {
+      "started_at": "2026-12-17T10:00:00Z",
+      "config": {
+        "repo": "o/r",
+        "permission_mode": "auto",
+        "parallel": 1,
+        "update_every": 10,
+        "idle_exit": 0,
+        "no_merge": true,
+        "triage": true
+      },
+      "started": true,
+      "finished": false
+    }
+  }
+}

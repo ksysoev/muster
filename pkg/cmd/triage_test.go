@@ -77,6 +77,17 @@ func TestReporter_TriageDuplicates(t *testing.T) {
 	assert.Contains(t, r.triaged(), "#40 needs review: #9 is closed. Does it really cover this issue?")
 }
 
+// The user is told once what a duplicate adds to an original that is being worked on.
+func TestReporter_TriageDuplicatesInProgress(t *testing.T) {
+	out, s := reported(t, "triage-duplicate-in-progress")
+	assert.Contains(t, out, "#34 triage: not closed as a duplicate of #12, which is already being worked on\n")
+	assert.Equal(t, 1, strings.Count(out, "#12 is already being worked on. Does that cover this, which is to be checked and "+
+		"not a requirement: It also fails on Linux."), out)
+	assert.Equal(t, 1, strings.Count(out, "#13 is already being worked on in https://github.com/o/r/pull/50. Does that cover this, "+
+		"which is to be checked and not a requirement: It also fails on Windows."), out)
+	assert.Equal(t, "triage: closed as duplicates #36, #37 · to review #34, #35", triageLine(&s, time.Time{}))
+}
+
 // The user is told once whose issue waits, and why triage would accept it.
 func TestReporter_TriageOutsiders(t *testing.T) {
 	out, s := reported(t, "triage-outsiders")

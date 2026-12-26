@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -153,10 +154,10 @@ func (e *Engine) nextVerdict(ctx context.Context) error {
 	e.verdicts = slices.DeleteFunc(e.verdicts, func(o core.ApplyVerdict) bool { return o.Issue == p.Issue })
 
 	return e.spawn(ctx, verdictJob, func(jobCtx context.Context) func(context.Context) error {
-		outcome, err := e.changeIssue(jobCtx, &p)
+		settled, err := e.changeIssue(jobCtx, &p)
 
 		return func(ctx context.Context) error {
-			if err := e.verdictApplied(ctx, &p, started, outcome, err); err != nil {
+			if err := e.verdictApplied(ctx, &settled, p.Issue, started, err); err != nil {
 				return err
 			}
 
@@ -165,10 +166,10 @@ func (e *Engine) nextVerdict(ctx context.Context) error {
 	})
 }
 
-// verdictApplied records what became of p, which was begun at the time started: outcome, or that it failed with err. When
-// GitHub's rate limit was hit, that is a failure of core.CallTriage and none of the verdict.
+// verdictApplied records what became of the verdict on issue, which was begun at the time started: settled, or that it
+// failed with err. When GitHub's rate limit was hit, that is a failure of core.CallTriage and none of the verdict.
 func (e *Engine) verdictApplied(
-	ctx context.Context, p *core.ApplyVerdict, started time.Time, outcome core.VerdictOutcome, err error,
+	ctx context.Context, settled *core.VerdictSettled, issue int, started time.Time, err error,
 ) error {
 	if err != nil && ctx.Err() != nil {
 		return ctx.Err()
@@ -179,91 +180,107 @@ func (e *Engine) verdictApplied(
 	}
 
 	// The backlog may have been read meanwhile and show that the issue is not the run's any more.
-	if !core.VerdictWaits(&e.state, p.Issue) {
+	if !core.VerdictWaits(&e.state, issue) {
 		return nil
 	}
 
 	if err != nil {
-		return e.record(ctx, core.EventVerdictFailed, core.VerdictFailed{Issue: p.Issue, Reason: core.LastLine(err)})
+		return e.record(ctx, core.EventVerdictFailed, core.VerdictFailed{Issue: issue, Reason: core.LastLine(err)})
 	}
 
 	if err := e.recovered(ctx, core.CallTriage); err != nil {
 		return err
 	}
 
-	return e.record(ctx, core.EventVerdictApplied, core.VerdictSettled{Issue: p.Issue, Decision: p.Decision, Outcome: outcome})
+	return e.record(ctx, core.EventVerdictApplied, *settled)
+}
+
+// settledAs returns what is recorded when outcome is what became of p.
+func settledAs(p *core.ApplyVerdict, outcome core.VerdictOutcome) core.VerdictSettled {
+	return core.VerdictSettled{Issue: p.Issue, Decision: p.Decision, Outcome: outcome}
 }
 
 // closeDuplicate closes the issue of p as a duplicate, where state is that issue as it was just read, and waits is true
-// while it has the label that makes it wait. It makes only the steps that were not made yet: the comment on the original,
-// the one on the issue and the close. The label goes last, so that an issue that is reopened is triaged again only when
-// it gets the label again.
+// while it has the label that makes it wait. An issue that is not to be closed any more is left alone.
 func (e *Engine) closeDuplicate(
 	ctx context.Context, p *core.ApplyVerdict, state *core.IssueState, waits bool,
-) (core.VerdictOutcome, error) {
+) (core.VerdictSettled, error) {
 	switch {
 	case !state.Open && state.Commented:
 		// An earlier try got that far and could not record it.
 		if !waits {
-			return core.VerdictClosedDuplicate, nil
+			return settledAs(p, core.VerdictClosedDuplicate), nil
 		}
 
 		if err := e.cfg.TriageTracker.RemoveLabel(ctx, p.Repo, p.Issue, p.RemoveLabel); err != nil {
-			return "", err
+			return core.VerdictSettled{}, err
 		}
 
-		return core.VerdictClosedDuplicate, nil
+		return settledAs(p, core.VerdictClosedDuplicate), nil
 	case !state.Open, !waits, state.HasPR:
-		return core.VerdictLeftAlone, nil
+		return settledAs(p, core.VerdictLeftAlone), nil
 	case state.Reopened:
 		// Whoever reopened it after an earlier try had closed it does not take it for a duplicate. The label is what that
 		// try left over, and would have the issue judged and closed again.
 		if err := e.cfg.TriageTracker.RemoveLabel(ctx, p.Repo, p.Issue, p.RemoveLabel); err != nil {
-			return "", err
+			return core.VerdictSettled{}, err
 		}
 
-		return core.VerdictLeftAlone, nil
+		return settledAs(p, core.VerdictLeftAlone), nil
 	}
 
+	return e.mergeDuplicate(ctx, p, state.Commented)
+}
+
+// mergeDuplicate closes the issue of p, which is open, for its original, unless that does not allow it. It makes only the
+// steps that were not made yet: the comment on the original, the one on the issue, which is there when commented is true,
+// and the close. The label goes last, so that an issue that is reopened is triaged again only when it gets the label again.
+func (e *Engine) mergeDuplicate(ctx context.Context, p *core.ApplyVerdict, commented bool) (core.VerdictSettled, error) {
 	original, err := e.cfg.TriageTracker.ReadIssue(ctx, p.Repo, p.Duplicate.Original, p.Duplicate.Marker)
 
 	switch {
 	case err != nil:
-		return "", err
+		return core.VerdictSettled{}, err
 	case !original.Exists:
-		return core.VerdictOriginalMissing, nil
+		return settledAs(p, core.VerdictOriginalMissing), nil
 	case !original.Open:
-		return core.VerdictOriginalClosed, nil
+		return settledAs(p, core.VerdictOriginalClosed), nil
+	case p.Duplicate.Comment != "" && (p.Duplicate.InProgress || original.HasPR):
+		// Whoever works on it does not look for new comments any more, also not for one that an earlier try wrote.
+		settled := settledAs(p, core.VerdictOriginalInProgress)
+		settled.PullRequest = cmp.Or(original.PRURL, p.Duplicate.PullRequest)
+
+		return settled, nil
 	}
 
 	if p.Duplicate.Comment != "" && !original.Commented {
 		if err := e.cfg.TriageTracker.CommentIssue(ctx, p.Repo, p.Duplicate.Original, p.Duplicate.Comment); err != nil {
-			return "", err
+			return core.VerdictSettled{}, err
 		}
 	}
 
-	if !state.Commented {
+	if !commented {
 		if err := e.cfg.TriageTracker.CommentIssue(ctx, p.Repo, p.Issue, p.Comment); err != nil {
-			return "", err
+			return core.VerdictSettled{}, err
 		}
 	}
 
 	if err := e.cfg.TriageTracker.CloseDuplicate(ctx, p.Repo, p.Issue, p.Duplicate.Original); err != nil {
-		return "", err
+		return core.VerdictSettled{}, err
 	}
 
 	if err := e.cfg.TriageTracker.RemoveLabel(ctx, p.Repo, p.Issue, p.RemoveLabel); err != nil {
-		return "", err
+		return core.VerdictSettled{}, err
 	}
 
-	return core.VerdictClosedDuplicate, nil
+	return settledAs(p, core.VerdictClosedDuplicate), nil
 }
 
 // changeIssue makes the changes of p that were not made yet.
-func (e *Engine) changeIssue(ctx context.Context, p *core.ApplyVerdict) (core.VerdictOutcome, error) {
+func (e *Engine) changeIssue(ctx context.Context, p *core.ApplyVerdict) (core.VerdictSettled, error) {
 	state, err := e.cfg.TriageTracker.ReadIssue(ctx, p.Repo, p.Issue, p.Marker)
 	if err != nil {
-		return "", err
+		return core.VerdictSettled{}, err
 	}
 
 	waits := slices.ContainsFunc(state.Labels, func(l string) bool { return strings.EqualFold(l, p.RemoveLabel) })
@@ -275,26 +292,26 @@ func (e *Engine) changeIssue(ctx context.Context, p *core.ApplyVerdict) (core.Ve
 	switch {
 	case !waits && state.Commented:
 		// An earlier try got to its end and could not record it.
-		return core.VerdictApplied, nil
+		return settledAs(p, core.VerdictApplied), nil
 	case !waits, !state.Open:
-		return core.VerdictLeftAlone, nil
+		return settledAs(p, core.VerdictLeftAlone), nil
 	}
 
 	if !state.Commented {
 		if err := e.cfg.TriageTracker.CommentIssue(ctx, p.Repo, p.Issue, p.Comment); err != nil {
-			return "", err
+			return core.VerdictSettled{}, err
 		}
 	}
 
 	if p.AddLabel != nil {
 		if err := e.cfg.TriageTracker.AddLabel(ctx, p.Repo, p.Issue, *p.AddLabel); err != nil {
-			return "", err
+			return core.VerdictSettled{}, err
 		}
 	}
 
 	if err := e.cfg.TriageTracker.RemoveLabel(ctx, p.Repo, p.Issue, p.RemoveLabel); err != nil {
-		return "", err
+		return core.VerdictSettled{}, err
 	}
 
-	return core.VerdictApplied, nil
+	return settledAs(p, core.VerdictApplied), nil
 }

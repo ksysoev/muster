@@ -190,6 +190,9 @@ const (
 	// VerdictOriginalMissing is one that was not applied, as the repository has no issue with the number of the original. A
 	// person is asked instead.
 	VerdictOriginalMissing VerdictOutcome = "original_missing"
+	// VerdictOriginalInProgress is one that was not applied, as it has a detail and the original is being worked on already.
+	// Nobody would read the detail there, so a person is asked instead.
+	VerdictOriginalInProgress VerdictOutcome = "original_in_progress"
 )
 
 // Triage is what a run knows of the triage of its issues.
@@ -354,8 +357,13 @@ type DuplicateOf struct {
 	Comment string `json:"comment,omitempty"`
 	// Marker is a text that no other comment contains. An original with a comment that does is not commented again.
 	Marker string `json:"marker"`
+	// PullRequest is the URL of the pull request for the original that the run knows of, set only when InProgress is.
+	PullRequest string `json:"pull_request,omitempty"`
 	// Original is the number of the issue that covers the duplicate. The duplicate is only closed while that is open.
 	Original int `json:"original"`
+	// InProgress is true when Comment is not empty and the run is working on the original. The duplicate is not closed then,
+	// and neither is it when Comment is not empty and an open pull request closes the original.
+	InProgress bool `json:"in_progress,omitempty"`
 }
 
 // TriageStarted is the payload of EventTriageStarted.
@@ -398,6 +406,9 @@ type VerdictSettled struct {
 	Outcome VerdictOutcome `json:"outcome"`
 	// Decision is the verdict.
 	Decision TriageDecision `json:"verdict"`
+	// PullRequest is the URL of the open pull request for the original when Outcome is VerdictOriginalInProgress. It is empty
+	// when there is none.
+	PullRequest string `json:"pull_request,omitempty"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`
 }
@@ -562,7 +573,7 @@ func verdictCommands(s *State) ([]Command, error) {
 			continue
 		}
 
-		cmd, err := newCommand("apply_verdict/"+strconv.Itoa(issue), CommandApplyVerdict, t.apply(s.Backlog.Repo))
+		cmd, err := newCommand("apply_verdict/"+strconv.Itoa(issue), CommandApplyVerdict, s.verdictPayload(&t))
 		if err != nil {
 			return nil, err
 		}
@@ -575,6 +586,31 @@ func verdictCommands(s *State) ([]Command, error) {
 	}
 
 	return append(accepts, others...), nil
+}
+
+// verdictPayload returns what applies the verdict of t to its issue.
+func (s *State) verdictPayload(t *TriagedIssue) ApplyVerdict {
+	p := t.apply(s.Backlog.Repo)
+	if p.Duplicate != nil && p.Duplicate.Comment != "" {
+		p.Duplicate.InProgress, p.Duplicate.PullRequest = s.inProgress(p.Duplicate.Original)
+	}
+
+	return p
+}
+
+// inProgress reports whether the run is working on issue, and the pull request that it has for it, if any: its worker is
+// active, or left a pull request that is not known to be merged or closed. A worker that ended without one is done with it.
+func (s *State) inProgress(issue int) (working bool, pr string) {
+	w, ok := s.Workers[issue]
+	if !ok {
+		return false, ""
+	}
+
+	if w.PullRequest.maybeOpen() {
+		pr = w.PRURL()
+	}
+
+	return w.Active() || pr != "", pr
 }
 
 // apply returns what applies the verdict of t to its issue in repo.
@@ -787,9 +823,8 @@ func applyVerdictApplied(s *State, e *Event) error {
 		return err
 	}
 
-	if question, asks := duplicateQuestion(p.Outcome, t.Verdict); asks {
+	if review, asks := reviewInstead(&p, t.Verdict); asks {
 		// The question gets a comment of its own, also when the one about the duplicate was written already.
-		review := t.Verdict.toReview(question)
 		t.Verdict, t.Key, t.Failures, t.Reason = &review, t.Key+" review", 0, ""
 	} else {
 		if err := t.settle(s, p.Outcome); err != nil {
@@ -805,20 +840,35 @@ func applyVerdictApplied(s *State, e *Event) error {
 	return nil
 }
 
-// duplicateQuestion returns what a person is asked about the duplicate v when outcome says that its original does not
-// allow to close it. It returns false for any other outcome or verdict.
-func duplicateQuestion(outcome VerdictOutcome, v *TriageVerdict) (string, bool) {
+// reviewInstead returns the verdict that asks a person about the duplicate v when p says that its original does not allow to
+// close it. It returns false for any other outcome or verdict.
+func reviewInstead(p *VerdictSettled, v *TriageVerdict) (TriageVerdict, bool) {
+	if v.Decision != TriageDuplicate {
+		return TriageVerdict{}, false
+	}
+
 	original := issueRef(v.Original)
 
-	switch {
-	case v.Decision != TriageDuplicate:
-		return "", false
-	case outcome == VerdictOriginalClosed:
-		return original + " is closed. Does it really cover this issue?", true
-	case outcome == VerdictOriginalMissing:
-		return "Which issue is this a duplicate of, if any? Triage named " + original + ", which is no issue of this repository.", true
+	switch p.Outcome {
+	case VerdictOriginalClosed:
+		return v.toReview(original + " is closed. Does it really cover this issue?"), true
+	case VerdictOriginalMissing:
+		return v.toReview("Which issue is this a duplicate of, if any? Triage named " + original +
+			", which is no issue of this repository."), true
+	case VerdictOriginalInProgress:
+		where := ""
+		if p.PullRequest != "" {
+			where = " in " + p.PullRequest
+		}
+
+		// The question is all that the user is shown, so it has the detail, and the reason need not repeat it.
+		asked := *v
+		asked.Detail = ""
+
+		return asked.toReview(original + " is already being worked on" + where +
+			". Does that cover this, which is to be checked and not a requirement: " + v.Detail), true
 	default:
-		return "", false
+		return TriageVerdict{}, false
 	}
 }
 

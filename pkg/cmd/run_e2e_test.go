@@ -118,7 +118,7 @@ esac
 // Issue 31 is there, a follow-up of issue 7 that waits for it, while the file labels-31 is, which has one label per line
 // and which adding and removing a label changes. Its author is me, or what the file author-31 says as JSON. The file
 // body-31 replaces its body, for one that names its source and does not wait for it.
-// Comments on it are added to comments-31, those on issue 7 to comments-7.
+// Comments on it are added to comments-31, those on issue 7 to comments-7. The file fields-7 has more JSON fields of issue 7.
 // Closing it as a duplicate is written to closes and makes closed-31, unless the file refuse-close is there.
 const fakeGHScript = `cd '%GITHUB%' || exit 1
 labels_31() { sed 's/.*/{"name":"&"}/' labels-31 | paste -sd, -; }
@@ -175,7 +175,7 @@ case "$1 $2" in
   refs=""
   [ -f pr-40 ] && [ "$(cat pr-40)" = OPEN ] &&
     refs=',"closedByPullRequestsReferences":{"nodes":[{"number":40,"state":"OPEN","repository":{"nameWithOwner":"o/repo"}}]}'
-  [ -f closed-7 ] || nodes="$nodes"',{"number":7,"title":"Seven"'"$refs"'}'
+  [ -f closed-7 ] || nodes="$nodes"',{"number":7,"title":"Seven"'"$refs$(cat fields-7 2>/dev/null)"'}'
   echo '{"data":{"repository":{"nameWithOwner":"o/repo","page":{"nodes":['"${nodes#,}"']}}}}' ;;
 pr\ view)
   [ "$4 $5" = "--repo o/repo" ] || exit 1

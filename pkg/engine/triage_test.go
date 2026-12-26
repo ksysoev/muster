@@ -247,7 +247,7 @@ func TestEngine_Triage_ChangeIssue(t *testing.T) {
 			e := New(Config{TriageTracker: f.changes})
 			got, err := e.changeIssue(t.Context(), &core.ApplyVerdict{Repo: "o/r", Issue: 7, Comment: "text", RemoveLabel: "needs-triage"})
 
-			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.want, got.Outcome)
 
 			if tt.want == "" {
 				require.ErrorIs(t, err, failure)
@@ -429,6 +429,25 @@ func TestEngine_Triage_OriginalWasClosed(t *testing.T) {
 	assert.Equal(t, "#3 is closed. Does it really cover this issue?", f.state.Triage.Verdicts[0].Question)
 }
 
+// The original got a pull request that the backlog did not show yet: a person is asked, and the original is not touched.
+func TestEngine_Triage_OriginalIsInProgress(t *testing.T) {
+	const url = "https://github.com/o/r/pull/40"
+
+	f := newTriageFixture(t)
+	f.labeled("needs-triage").Times(2)
+	f.judges(nil, duplicateSeven)
+	f.looks(waitsForTriage, nil)
+	f.looks(waitsForTriage, nil)
+	f.allows(core.IssueState{Exists: true, Open: true, HasPR: true, PRURL: url})
+	f.labeled("needs-review")
+
+	require.NoError(t, f.run(t.Context()))
+	assert.Equal(t, []string{"CommentIssue 7", "AddLabel 7", "RemoveLabel 7"}, f.changedIssues())
+	assert.Equal(t, "#3 is already being worked on in "+url+". Does that cover this, which is to be checked and not a "+
+		"requirement: On Linux.", f.state.Triage.Verdicts[0].Question)
+	assert.Equal(t, f.state.Triage, f.replayed(t).Triage)
+}
+
 // Wherever a run is stopped, the next one makes the steps that are missing, and no comment twice.
 func TestEngine_Triage_DuplicateSteps(t *testing.T) {
 	failure := errors.New("HTTP 502")
@@ -437,13 +456,15 @@ func TestEngine_Triage_DuplicateSteps(t *testing.T) {
 	labels := []string{"needs-triage"}
 
 	tests := []struct {
-		fails    string
-		name     string
-		want     core.VerdictOutcome
-		calls    []string
-		issue    core.IssueState
-		original core.IssueState
-		noDetail bool
+		fails      string
+		name       string
+		want       core.VerdictOutcome
+		wantPR     string
+		calls      []string
+		issue      core.IssueState
+		original   core.IssueState
+		noDetail   bool
+		inProgress bool
 	}{
 		{
 			name: "from the start", issue: core.IssueState{Exists: true, Open: true, Labels: labels}, original: open,
@@ -481,6 +502,38 @@ func TestEngine_Triage_DuplicateSteps(t *testing.T) {
 			original: core.IssueState{Exists: true, Commented: true}, want: core.VerdictOriginalClosed,
 		},
 		{name: "no original", issue: core.IssueState{Exists: true, Open: true, Labels: labels}, want: core.VerdictOriginalMissing},
+		{
+			name: "original has a worker", issue: core.IssueState{Exists: true, Open: true, Labels: labels}, original: open,
+			inProgress: true, want: core.VerdictOriginalInProgress, wantPR: "the run's",
+		},
+		{
+			name: "original got a pull request", issue: core.IssueState{Exists: true, Open: true, Labels: labels},
+			original: core.IssueState{Exists: true, Open: true, HasPR: true, PRURL: "GitHub's"},
+			want:     core.VerdictOriginalInProgress, wantPR: "GitHub's",
+		},
+		{
+			name: "original has a worker and a pull request", issue: core.IssueState{Exists: true, Open: true, Labels: labels},
+			original: core.IssueState{Exists: true, Open: true, HasPR: true, PRURL: "GitHub's"}, inProgress: true,
+			want: core.VerdictOriginalInProgress, wantPR: "GitHub's",
+		},
+		{
+			name:  "original is worked on after both comments",
+			issue: core.IssueState{Exists: true, Open: true, Commented: true, Labels: labels}, original: commented,
+			inProgress: true, want: core.VerdictOriginalInProgress, wantPR: "the run's",
+		},
+		{
+			name: "nothing new for an original with a pull request", issue: core.IssueState{Exists: true, Open: true, Labels: labels},
+			original: core.IssueState{Exists: true, Open: true, HasPR: true, PRURL: "GitHub's"}, noDetail: true,
+			calls: []string{"CommentIssue 7", "CloseDuplicate 7", "RemoveLabel 7"}, want: core.VerdictClosedDuplicate,
+		},
+		{
+			name: "closed original with a worker", issue: core.IssueState{Exists: true, Open: true, Labels: labels},
+			original: core.IssueState{Exists: true}, inProgress: true, want: core.VerdictOriginalClosed,
+		},
+		{
+			name: "after the close, original has a worker", issue: core.IssueState{Exists: true, Commented: true}, inProgress: true,
+			want: core.VerdictClosedDuplicate,
+		},
 		{
 			name: "not closed", issue: core.IssueState{Exists: true, Open: true, Labels: labels}, original: open, fails: "CloseDuplicate",
 			calls: []string{"CommentIssue 3", "CommentIssue 7", "CloseDuplicate 7"},
@@ -521,10 +574,15 @@ func TestEngine_Triage_DuplicateSteps(t *testing.T) {
 				p.Duplicate.Comment = ""
 			}
 
+			if tt.inProgress {
+				p.Duplicate.InProgress, p.Duplicate.PullRequest = true, "the run's"
+			}
+
 			e := New(Config{TriageTracker: f.changes})
 			got, err := e.changeIssue(t.Context(), &p)
 
-			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.want, got.Outcome)
+			assert.Equal(t, tt.wantPR, got.PullRequest)
 			assert.Equal(t, tt.calls, f.changedIssues())
 
 			if tt.fails == "" {

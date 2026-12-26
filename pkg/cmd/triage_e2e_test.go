@@ -354,18 +354,17 @@ func TestRun_TriageInterrupted(t *testing.T) {
 }
 
 // A duplicate is closed once GitHub lets muster, with one comment on each of the two issues, although the first run does
-// not get to the end.
+// not get to the end. Nobody works on the other issue, which waits for a person.
 func TestRun_TriageClosesADuplicate(t *testing.T) {
 	w := committedWorld(t)
 	w.write(t, "", w.github, "closed-8")
+	w.write(t, `,"labels":{"nodes":[{"name":"needs-review"}]}`, w.github, "fields-7")
 	w.write(t, "", w.github, "refuse-close")
 	w.write(t, "follow-up\nneeds-triage\n", w.github, "labels-31")
 	w.write(t, duplicateAnswer, w.bin, "triage-answer")
 
 	var first output
 
-	first.when(t, func() { _ = os.WriteFile(filepath.Join(w.bin, "result-7"), []byte("status: stopped enough\n"), 0o600) },
-		"#7 working\n", "#31 triage: the verdict duplicate could not be applied (")
 	require.NoError(t, w.muster(t.Context(), &first))
 	assert.Contains(t, first.messages(), "left to you\n")
 	assert.Empty(t, w.onGitHub(t, "closes"))
@@ -386,6 +385,28 @@ func TestRun_TriageClosesADuplicate(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(w.onGitHub(t, "comments-7"),
 		"**Triage: #31 is a duplicate of this issue.** What it adds, to be checked and not a requirement: Only at night."))
 	assert.Len(t, w.calls(t, "triage "), 1, "the verdict is known")
+}
+
+// A duplicate that adds something to an issue with a worker is left to the user, and nothing is written to that issue.
+func TestRun_TriageAsksAboutADuplicateOfOneInProgress(t *testing.T) {
+	w := committedWorld(t)
+	w.write(t, "", w.github, "closed-8")
+	w.write(t, "follow-up\nneeds-triage\n", w.github, "labels-31")
+	w.write(t, duplicateAnswer, w.bin, "triage-answer")
+
+	const question = "#7 is already being worked on. Does that cover this, which is to be checked and not a requirement: Only at night."
+
+	var out output
+
+	out.when(t, func() { _ = os.WriteFile(filepath.Join(w.bin, "result-7"), []byte("status: stopped enough\n"), 0o600) },
+		"#7 working\n", question)
+	require.NoError(t, w.muster(t.Context(), &out))
+
+	assert.Contains(t, out.messages(), "#31 triage: not closed as a duplicate of #7, which is already being worked on\n")
+	assert.Empty(t, w.onGitHub(t, "closes"))
+	assert.Empty(t, w.onGitHub(t, "comments-7"))
+	assert.Equal(t, 1, strings.Count(w.onGitHub(t, "comments-31"), "**Triage: needs review.** "+question))
+	assert.Equal(t, "follow-up\nneeds-review\n", w.onGitHub(t, "labels-31"))
 }
 
 // A triage follows the skill that the user chose, with the limits and the rules for the answer that muster's own has. The
