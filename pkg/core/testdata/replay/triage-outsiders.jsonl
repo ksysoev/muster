@@ -1,0 +1,38 @@
+{"v":1,"seq":1,"time":"2026-12-17T10:00:00Z","type":"run_started","payload":{"config":{"repo":"o/r","parallel":1,"update_every":10,"idle_exit":0,"permission_mode":"auto","no_merge":true,"triage":true}}}
+{"v":1,"seq":2,"time":"2026-12-17T10:01:00Z","type":"task_observed","payload":{"number":1,"title":"Issue 1","author":{"login":"ann","relation":"none"},"labels":["needs-triage"]}}
+{"v":1,"seq":3,"time":"2026-12-17T10:01:00Z","type":"task_observed","payload":{"number":2,"title":"Issue 2","author":{"login":"bob","relation":"member"},"labels":["needs-triage"]}}
+{"v":1,"seq":4,"time":"2026-12-17T10:01:00Z","type":"task_observed","payload":{"number":3,"title":"Issue 3","author":{"login":"olga","relation":"owner"},"labels":["needs-triage"]}}
+{"v":1,"seq":5,"time":"2026-12-17T10:01:00Z","type":"task_observed","payload":{"number":4,"title":"Issue 4","author":{"login":"me","relation":"none"},"labels":["needs-triage"]}}
+{"v":1,"seq":6,"time":"2026-12-17T10:01:00Z","type":"task_observed","payload":{"number":5,"title":"Issue 5","author":{"relation":"none"},"labels":["needs-triage"]}}
+{"v":1,"seq":7,"time":"2026-12-17T10:01:00Z","type":"task_observed","payload":{"number":6,"title":"Issue 6","author":{"login":"carl","relation":"collaborator"},"labels":["needs-triage"]}}
+{"v":1,"seq":8,"time":"2026-12-17T10:01:00Z","type":"task_observed","payload":{"number":7,"title":"Issue 7","author":{"login":"dan","relation":"contributor"},"labels":["needs-triage"]}}
+{"v":1,"seq":9,"time":"2026-12-17T10:01:00Z","type":"backlog_observed","payload":{"repo":"o/r","viewer":"me","open_issues":[1,2,3,4,5,6,7],"tasks":[1,2,3,4,5,6,7]}}
+{"v":1,"seq":10,"time":"2026-12-17T10:01:00Z","type":"triage_started","payload":{"authors":{"1":{"login":"ann","relation":"none"},"2":{"login":"bob","relation":"member"},"3":{"login":"olga","relation":"owner"},"4":{"login":"me","relation":"none"},"5":{"relation":"none"},"6":{"login":"carl","relation":"collaborator"},"7":{"login":"dan","relation":"contributor"}},"issues":[1,2,3,4,5,6,7]}}
+{"v":1,"seq":11,"time":"2026-12-17T10:04:00Z","type":"triage_finished","payload":{"verdicts":[{"issue":1,"verdict":"accept","reason":"A real bug."},{"issue":2,"verdict":"duplicate","duplicate_of":1,"reason":"Same concern."},{"issue":3,"verdict":"accept","reason":"A real bug."},{"issue":4,"verdict":"accept","reason":"A real bug."},{"issue":5,"verdict":"accept","reason":"A real bug."},{"issue":6,"verdict":"accept","reason":"A real bug."},{"issue":7,"verdict":"duplicate","duplicate_of":3,"reason":"Same concern."}]}}
+{"v":1,"seq":12,"time":"2026-12-17T10:04:00Z","type":"task_observed","payload":{"number":1,"title":"Issue 1","author":{"login":"ann","relation":"none"},"labels":["needs-triage"]}}
+{"v":1,"seq":13,"time":"2026-12-17T10:04:00Z","type":"task_observed","payload":{"number":2,"title":"Issue 2","author":{"login":"bob","relation":"member"},"labels":["needs-triage"]}}
+{"v":1,"seq":14,"time":"2026-12-17T10:04:00Z","type":"task_observed","payload":{"number":3,"title":"Issue 3","author":{"login":"olga","relation":"owner"},"labels":["needs-triage"]}}
+{"v":1,"seq":15,"time":"2026-12-17T10:04:00Z","type":"task_observed","payload":{"number":4,"title":"Issue 4","author":{"login":"me","relation":"none"},"labels":["needs-triage"]}}
+{"v":1,"seq":16,"time":"2026-12-17T10:04:00Z","type":"task_observed","payload":{"number":5,"title":"Issue 5","author":{"relation":"none"},"labels":["needs-triage"]}}
+{"v":1,"seq":17,"time":"2026-12-17T10:04:00Z","type":"task_observed","payload":{"number":6,"title":"Issue 6","author":{"login":"carl","relation":"collaborator"},"labels":["needs-triage"]}}
+{"v":1,"seq":18,"time":"2026-12-17T10:04:00Z","type":"task_observed","payload":{"number":7,"title":"Issue 7","author":{"login":"dan","relation":"contributor"},"labels":["needs-triage"]}}
+{"v":1,"seq":19,"time":"2026-12-17T10:04:00Z","type":"backlog_observed","payload":{"repo":"o/r","viewer":"me","open_issues":[1,2,3,4,5,6,7],"tasks":[1,2,3,4,5,6,7]}}
+{"v":1,"seq":20,"time":"2026-12-17T10:05:00Z","type":"verdict_applied","payload":{"issue":3,"verdict":"accept","outcome":"applied"}}
+{"v":1,"seq":21,"time":"2026-12-17T10:05:00Z","type":"verdict_applied","payload":{"issue":4,"verdict":"accept","outcome":"applied"}}
+{"v":1,"seq":22,"time":"2026-12-17T10:05:00Z","type":"verdict_applied","payload":{"issue":6,"verdict":"accept","outcome":"applied"}}
+{"v":1,"seq":23,"time":"2026-12-17T10:05:00Z","type":"verdict_applied","payload":{"issue":1,"verdict":"review","outcome":"applied"}}
+{"v":1,"seq":24,"time":"2026-12-17T10:05:00Z","type":"verdict_applied","payload":{"issue":2,"verdict":"review","outcome":"applied"}}
+{"v":1,"seq":25,"time":"2026-12-17T10:05:00Z","type":"verdict_applied","payload":{"issue":5,"verdict":"review","outcome":"applied"}}
+{"v":1,"seq":26,"time":"2026-12-17T10:05:00Z","type":"verdict_applied","payload":{"issue":7,"verdict":"duplicate","outcome":"closed"}}
+{"v":1,"seq":27,"time":"2026-12-17T10:06:00Z","type":"task_observed","payload":{"number":1,"title":"Issue 1","author":{"login":"ann","relation":"none"},"labels":["needs-review"]}}
+{"v":1,"seq":28,"time":"2026-12-17T10:06:00Z","type":"task_observed","payload":{"number":2,"title":"Issue 2","author":{"login":"bob","relation":"member"},"labels":["needs-review"]}}
+{"v":1,"seq":29,"time":"2026-12-17T10:06:00Z","type":"task_observed","payload":{"number":3,"title":"Issue 3","author":{"login":"olga","relation":"owner"}}}
+{"v":1,"seq":30,"time":"2026-12-17T10:06:00Z","type":"task_observed","payload":{"number":4,"title":"Issue 4","author":{"login":"me","relation":"none"}}}
+{"v":1,"seq":31,"time":"2026-12-17T10:06:00Z","type":"task_observed","payload":{"number":5,"title":"Issue 5","author":{"relation":"none"},"labels":["needs-review"]}}
+{"v":1,"seq":32,"time":"2026-12-17T10:06:00Z","type":"task_observed","payload":{"number":6,"title":"Issue 6","author":{"login":"carl","relation":"collaborator"}}}
+{"v":1,"seq":33,"time":"2026-12-17T10:06:00Z","type":"backlog_observed","payload":{"repo":"o/r","viewer":"me","open_issues":[1,2,3,4,5,6],"tasks":[1,2,3,4,5,6]}}
+{"v":1,"seq":34,"time":"2026-12-17T10:06:00Z","type":"attention_opened","payload":{"kind":"needs_review","issue":1,"text":"Issue 1","why":"Is this to be worked on? Its author, ann, is not part of the project, so a person has to decide. Triage would accept it: A real bug."}}
+{"v":1,"seq":35,"time":"2026-12-17T10:07:00Z","type":"task_observed","payload":{"number":1,"title":"Issue 1","author":{"login":"ann","relation":"none"}}}
+{"v":1,"seq":36,"time":"2026-12-17T10:07:00Z","type":"task_observed","payload":{"number":2,"title":"Issue 2","author":{"login":"bob","relation":"member"},"labels":["needs-review"]}}
+{"v":1,"seq":37,"time":"2026-12-17T10:07:00Z","type":"task_observed","payload":{"number":5,"title":"Issue 5","author":{"relation":"none"},"labels":["needs-review"]}}
+{"v":1,"seq":38,"time":"2026-12-17T10:07:00Z","type":"backlog_observed","payload":{"repo":"o/r","viewer":"me","open_issues":[1,2,5],"tasks":[1,2,5]}}

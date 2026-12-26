@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -54,11 +55,16 @@ func (f *triageFixture) run(ctx context.Context) error {
 	}).Run(ctx, cfg)
 }
 
-// labeled makes the tracker report issue 7 with labels, for one read.
+// labeled makes the tracker report issue 7, which the user opened, with labels, for one read.
 func (f *triageFixture) labeled(labels ...string) *mock.Call {
+	return f.labeledBy(core.Author{Login: "me", Relation: core.AuthorOwner}, labels...)
+}
+
+// labeledBy makes the tracker report issue 7, which author opened, with labels, for one read.
+func (f *triageFixture) labeledBy(author core.Author, labels ...string) *mock.Call {
 	return f.tracker.EXPECT().ReadBacklog(mock.Anything, "o/r", "", 0).Return(core.BacklogRead{
 		Backlog: core.BacklogObserved{Repo: "o/r", Viewer: "me", OpenIssues: []int{7}, Tasks: []int{7}},
-		Tasks:   []core.TaskObserved{{Number: 7, Title: "Issue", Labels: labels}},
+		Tasks:   []core.TaskObserved{{Number: 7, Title: "Issue", Labels: labels, Author: &author}},
 	}, nil).Once()
 }
 
@@ -119,6 +125,35 @@ func TestEngine_Triage_AcceptedIssueStarts(t *testing.T) {
 	})
 	assert.Equal(t, []string{"CommentIssue", "RemoveLabel"}, f.changed())
 	assert.Equal(t, f.state.Triage, f.replayed(t).Triage)
+}
+
+// An issue of a stranger that the session accepts gets the label for a review, and no worker, before the user removes it.
+func TestEngine_Triage_AcceptedIssueOfAStranger(t *testing.T) {
+	stranger := core.Author{Login: "ann", Relation: "none"}
+
+	f := newTriageFixture(t)
+	f.labeledBy(stranger, "needs-triage")
+	f.judges(nil, acceptSeven)
+	f.looks(waitsForTriage, nil)
+	f.changes.EXPECT().CommentIssue(mock.Anything, "o/r", 7, mock.MatchedBy(func(body string) bool {
+		return strings.Contains(body, "ann, is not part of the project") && strings.Contains(body, acceptSeven.Reason)
+	})).Return(nil).Once()
+	f.changes.EXPECT().AddLabel(mock.Anything, "o/r", 7, mock.MatchedBy(func(l core.Label) bool { return l.Name == "needs-review" })).
+		Return(nil).Once()
+	f.changes.EXPECT().RemoveLabel(mock.Anything, "o/r", 7, "needs-triage").Return(nil).Once()
+	f.labeledBy(stranger, "needs-review")
+
+	require.NoError(t, f.run(t.Context()))
+	assert.Equal(t, core.ReasonNothingReady, f.state.Run.FinishReason)
+	assert.NotContains(t, f.types(), core.EventWorkerStarting)
+	assert.Equal(t, f.state.Triage, f.replayed(t).Triage)
+
+	f.labeledBy(stranger).Times(2)
+	f.starts(7, core.WorkerRef{ID: testID}, nil)
+	f.observes(7, nil, finished(7, core.ResultStopped))
+
+	require.NoError(t, f.run(t.Context()))
+	assert.Contains(t, f.types(), core.EventWorkerStarted, "the user removed the label")
 }
 
 func TestEngine_Triage_ReviewSwapsTheLabelsLast(t *testing.T) {

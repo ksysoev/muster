@@ -83,6 +83,26 @@ func (v *TriageVerdict) toReview(question string) TriageVerdict {
 	return out
 }
 
+// held returns v as it is to be applied to an issue of author: an accept of an issue whose author does not belong to the
+// project becomes a question to a person, as a worker follows what the issue says. viewer is the account muster acts as.
+func (v *TriageVerdict) held(author Author, viewer string) TriageVerdict {
+	out := *v
+	if !v.Accepted() || author.belongs(viewer) {
+		return out
+	}
+
+	who := "Its author, " + author.Login + ", is not part of the project"
+	if author.Login == "" {
+		who = "Its author is not known"
+	}
+
+	// The question is all that the user is shown, so it has the reason, too.
+	out.Decision, out.Reason = TriageReview, ""
+	out.Question = "Is this to be worked on? " + who + ", so a person has to decide. Triage would accept it: " + v.Reason
+
+	return out
+}
+
 // unusable says why v cannot be applied, or returns "" when it can.
 func (v *TriageVerdict) unusable() string {
 	switch v.Decision {
@@ -138,7 +158,10 @@ func (v *TriageVerdict) comment(marker string) string {
 	case TriageDuplicate:
 		text = "**Triage: duplicate of " + issueRef(v.Original) + ".** " + v.Reason
 	default:
-		text = "**Triage: needs review.** " + v.Question + "\n\n" + v.Reason
+		text = "**Triage: needs review.** " + v.Question
+		if v.Reason != "" {
+			text += "\n\n" + v.Reason
+		}
 	}
 
 	return text + "\n\n" + marker
@@ -177,6 +200,8 @@ type Triage struct {
 	Issues map[int]TriagedIssue `json:"issues,omitempty"`
 	// Judging holds the issues that the session which goes on judges, in queue order. It is empty when there is none.
 	Judging []int `json:"judging,omitempty"`
+	// Authors holds who opened the issues in Judging, by number. It is nil in a log from before that was recorded.
+	Authors map[int]Author `json:"authors,omitempty"`
 	// Verdicts holds every verdict of the run that was applied, in that order.
 	Verdicts []TriageVerdict `json:"verdicts,omitempty"`
 }
@@ -252,6 +277,8 @@ func (s *State) closesDuplicate(issue int) bool {
 
 // TriageTask is one issue to judge.
 type TriageTask struct {
+	// Author is who opened the issue, or nil when the log does not say.
+	Author *Author `json:"author,omitempty"`
 	// Issue is the issue number.
 	Issue int `json:"issue"`
 	// Source is the issue that Issue follows up on, 0 when it is no follow-up or names none.
@@ -323,12 +350,27 @@ type DuplicateOf struct {
 
 // TriageStarted is the payload of EventTriageStarted.
 type TriageStarted struct {
+	// Authors holds who opened each of Issues, by number. It is recorded here because an issue may be gone from the backlog
+	// when its verdict comes. It is nil in a log from before it was recorded, whose verdicts are taken as they are.
+	Authors map[int]Author `json:"authors,omitempty"`
 	// Issues are the issues that the session judges.
 	Issues []int `json:"issues"`
 }
 
-// NewTriageStarted returns the payload that records the start of the session cmd asks for.
-func NewTriageStarted(cmd *RunTriage) TriageStarted { return TriageStarted{Issues: cmd.issues()} }
+// NewTriageStarted returns the payload that records the start of the session cmd asks for. An author that cmd does not
+// name is recorded as one that is not known.
+func NewTriageStarted(cmd *RunTriage) TriageStarted {
+	authors := make(map[int]Author, len(cmd.Tasks))
+
+	for _, t := range cmd.Tasks {
+		authors[t.Issue] = Author{}
+		if t.Author != nil {
+			authors[t.Issue] = *t.Author
+		}
+	}
+
+	return TriageStarted{Issues: cmd.issues(), Authors: authors}
+}
 
 // TriageFinished is the payload of EventTriageFinished.
 type TriageFinished struct {
@@ -405,10 +447,15 @@ func (s *State) dropTriaged(match func(issue int, t *TriagedIssue) bool) {
 	}
 }
 
+// endSession forgets the triage session that goes on.
+func (s *State) endSession() {
+	s.Triage.StartedAt, s.Triage.Judging, s.Triage.Authors = time.Time{}, nil, nil
+}
+
 // resumeTriage prepares the triage for a run that goes on at the time at: a session that was cut short is over and was no try, and what
 // failed is tried again.
 func (s *State) resumeTriage(at time.Time) {
-	s.Triage.StartedAt, s.Triage.Judging = time.Time{}, nil
+	s.endSession()
 
 	s.dropTriaged(func(_ int, t *TriagedIssue) bool { return t.Verdict == nil })
 
@@ -442,7 +489,9 @@ func (sc *schedule) untriaged() []TriageTask {
 		}
 
 		if t := sc.state.Triage.Issues[item.Number]; t.Verdict == nil && t.Tries < MaxTriageTries && t.Rounds < MaxTriageRounds {
-			tasks = append(tasks, TriageTask{Issue: item.Number, Source: item.Source})
+			tasks = append(tasks, TriageTask{
+				Issue: item.Number, Source: item.Source, Author: sc.state.Backlog.Tasks[item.Number].Author,
+			})
 		}
 	}
 
@@ -581,7 +630,7 @@ func applyTriageStarted(s *State, e *Event) error {
 		return invalidEvent(e, "no issues")
 	}
 
-	s.Triage.StartedAt, s.Triage.Judging = e.Time, p.Issues
+	s.Triage.StartedAt, s.Triage.Judging, s.Triage.Authors = e.Time, p.Issues, p.Authors
 
 	return nil
 }
@@ -601,7 +650,7 @@ func applyTriageFinished(s *State, e *Event) error {
 	batch := make(map[int]TriageDecision, len(s.Triage.Judging))
 
 	for _, issue := range s.Triage.Judging {
-		if verdict, reason := usableVerdict(&p, issue); reason == "" {
+		if verdict, reason := s.usableVerdict(&p, issue); reason == "" {
 			batch[issue] = verdict.Decision
 		}
 	}
@@ -609,7 +658,7 @@ func applyTriageFinished(s *State, e *Event) error {
 	for _, issue := range s.Triage.Judging {
 		t := s.Triage.Issues[issue]
 
-		verdict, reason := usableVerdict(&p, issue)
+		verdict, reason := s.usableVerdict(&p, issue)
 		if reason == "" {
 			if question := verdict.doubt(batch); question != "" {
 				verdict = verdict.toReview(question)
@@ -625,7 +674,7 @@ func applyTriageFinished(s *State, e *Event) error {
 		s.setTriaged(issue, &t)
 	}
 
-	s.Triage.StartedAt, s.Triage.Judging = time.Time{}, nil
+	s.endSession()
 	s.Backlog.Stale = true
 
 	return nil
@@ -654,8 +703,19 @@ func (v *TriageVerdict) doubt(batch map[int]TriageDecision) string {
 	}
 }
 
-// usableVerdict returns the verdict of p for issue, or why there is none that can be used.
-func usableVerdict(p *TriageFinished, issue int) (verdict TriageVerdict, reason string) {
+// usableVerdict returns the verdict of p for issue as it is to be applied, or why there is none that can be used. An issue
+// of someone outside the project is not accepted, unless the log is from before the authors were recorded.
+func (s *State) usableVerdict(p *TriageFinished, issue int) (verdict TriageVerdict, reason string) {
+	verdict, reason = reportedVerdict(p, issue)
+	if reason == "" && s.Triage.Authors != nil {
+		verdict = verdict.held(s.Triage.Authors[issue], s.Backlog.Viewer)
+	}
+
+	return verdict, reason
+}
+
+// reportedVerdict returns the verdict of p for issue, or why there is none that can be used.
+func reportedVerdict(p *TriageFinished, issue int) (verdict TriageVerdict, reason string) {
 	found := false
 
 	for i := range p.Verdicts {

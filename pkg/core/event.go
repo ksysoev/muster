@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -197,6 +198,8 @@ type RunFinished struct {
 type TaskObserved struct {
 	// Milestone is the issue's milestone, or nil when it has none.
 	Milestone *Milestone `json:"milestone,omitempty"`
+	// Author is who opened the issue, or nil in a log from before it was recorded.
+	Author *Author `json:"author,omitempty"`
 	// Title is the issue's title.
 	Title string `json:"title"`
 	// Body is the issue's body, the source of text blockers and of a follow-up's source issue.
@@ -213,6 +216,43 @@ type TaskObserved struct {
 	Number int `json:"number"`
 	// OpenSubIssues is the number of the issue's sub-issues that are not completed.
 	OpenSubIssues int `json:"open_sub_issues,omitempty"`
+}
+
+// AuthorRelation is what the tracker says the author of an issue is to the repository. An adapter may report others than
+// the constants, which mean that the author does not belong to the project.
+type AuthorRelation string
+
+// The relations of those who belong to the project.
+const (
+	// AuthorOwner is the owner of the repository.
+	AuthorOwner AuthorRelation = "owner"
+	// AuthorMember is a member of the organization that owns the repository.
+	AuthorMember AuthorRelation = "member"
+	// AuthorCollaborator is someone who was invited to the repository.
+	AuthorCollaborator AuthorRelation = "collaborator"
+)
+
+// Author is who opened an issue. The zero Author is one that is not known, for example because the account was deleted.
+type Author struct {
+	// Login is the login of the account, empty when it is not known.
+	Login string `json:"login,omitempty"`
+	// Relation is what the account is to the repository, empty when it is not known.
+	Relation AuthorRelation `json:"relation,omitempty"`
+}
+
+// belongs reports whether a belongs to the project, as its relation says or because it is viewer, the account that muster
+// acts as.
+func (a *Author) belongs(viewer string) bool {
+	if a.Login == "" {
+		return false
+	}
+
+	switch a.Relation {
+	case AuthorOwner, AuthorMember, AuthorCollaborator:
+		return true
+	default:
+		return strings.EqualFold(a.Login, viewer)
+	}
 }
 
 // Milestone is the milestone of an issue.
