@@ -83,8 +83,9 @@ func TestAdvisor_Triage(t *testing.T) {
 	require.Equal(t, "-p", args[0])
 	assert.Contains(t, args[1], "`"+skill.File+"`")
 	assert.Equal(t, []string{
-		"--output-format", "json", "--no-session-persistence", "--restricted", "--strict-mcp-config", "--permission-mode", "dontAsk",
-		"--tools=Read,Grep,Glob", "--disallowedTools=mcp__*", "--add-dir=" + resolved, "--add-dir=" + filepath.Dir(skill.File),
+		"--output-format", "stream-json", "--verbose", "--no-session-persistence", "--restricted", "--strict-mcp-config",
+		"--permission-mode", "dontAsk", "--tools=Read,Grep,Glob", "--disallowedTools=mcp__*",
+		"--add-dir=" + resolved, "--add-dir=" + filepath.Dir(skill.File),
 	}, args[2:], "it can only read")
 }
 
@@ -109,6 +110,11 @@ func TestAdvisor_Triage_Fails(t *testing.T) {
 		{name: "not installed", err: ErrNotFound, wantIs: ErrNotFound},
 		{name: "too slow", err: context.DeadlineExceeded, wantIs: context.DeadlineExceeded},
 		{name: "not JSON", out: "hello", want: "unexpected output of claude -p"},
+		{
+			name: "a stream without a result", out: `{"type":"system","subtype":"init"}`, err: exit,
+			wantIs: errTriageSession, want: "exit status 1 and no result",
+		},
+		{name: "a stream cut short", out: `{"type":"system","subtype":"init"}` + "\n", want: "unexpected output of claude -p: it has no result"},
 		{name: "no verdicts", out: `{"result":"I cannot."}`, wantIs: workfiles.ErrNoVerdicts},
 	}
 
@@ -179,7 +185,7 @@ func TestAdvisor_Triage_ChosenSkill(t *testing.T) {
 					assert.Contains(t, args[1], "Read the file `"+filepath.Join(dir, tt.file)+"` and follow it")
 					assert.Contains(t, args[1], "There are no other verdicts")
 					assert.Equal(t, []string{
-						"--output-format", "json", "--no-session-persistence", "--restricted", "--strict-mcp-config",
+						"--output-format", "stream-json", "--verbose", "--no-session-persistence", "--restricted", "--strict-mcp-config",
 						"--permission-mode", "dontAsk", "--tools=Read,Grep,Glob", "--disallowedTools=mcp__*",
 						"--add-dir=" + filepath.Join(work, "facts"), "--add-dir=" + dir,
 					}, args[2:])

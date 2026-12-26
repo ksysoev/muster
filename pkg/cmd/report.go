@@ -519,7 +519,7 @@ func leftText(s *core.State) string {
 }
 
 // resumed prints that an earlier run goes on at the time now, which workers it still has, what still needs the user and
-// whether it still waits for new work. Nobody is notified again.
+// whether it still waits for a usage limit to reset or for new work. Nobody is notified again.
 func (r *reporter) resumed(s *core.State, now time.Time) {
 	r.line("Resuming the run started at %s", formatTime(s.Run.StartedAt))
 
@@ -541,6 +541,10 @@ func (r *reporter) resumed(s *core.State, now time.Time) {
 
 	for i := range s.Attention {
 		r.line("%s", attentionText(&s.Attention[i], s, r.hints))
+	}
+
+	if l, limited := core.TriageLimited(s); limited {
+		r.line("Triage: %s", limitLine(&l, now.In(r.clock().Location())))
 	}
 
 	if core.WaitsForWork(s) && !core.IdleOver(s, now) {

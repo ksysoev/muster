@@ -30,7 +30,8 @@ const (
 	ActivityPullRequest Activity = "pull_request"
 	// ActivityBlocked is a blocked issue whose blockers are all still moving in this run.
 	ActivityBlocked Activity = "blocked"
-	// ActivityTriage is an issue that is being triaged, waits for its first triage or whose verdict is being applied.
+	// ActivityTriage is an issue that is being triaged, waits for its triage, also until a usage limit resets, or whose
+	// verdict is being applied.
 	ActivityTriage Activity = "triage"
 	// ActivityClosing is a merged pull request whose issue is still open, while GitHub may yet close it.
 	ActivityClosing Activity = "closing"

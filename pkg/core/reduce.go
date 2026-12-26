@@ -163,7 +163,7 @@ func applyRunStarted(run *Run, e *Event) error {
 // facts from before the pause, and so are workers that never got a session: their issues may be tried again. A cleanup
 // that did not come to its end starts again, and the merge gate looks at every pull request anew, except one to give up
 // on. A fix that was being sent is not sent again: nobody knows whether it arrived. What the user knows of the backlog
-// is kept, and so is a wait for new work, see keepsWait.
+// is kept, and so are a wait for new work, see keepsWait, and one for a usage limit to reset, see resumeLimit.
 func applyRunResumed(s *State, e *Event) error {
 	if !s.Run.Started {
 		return invalidEvent(e, "run not started")
@@ -177,6 +177,8 @@ func applyRunResumed(s *State, e *Event) error {
 	if !keepsWait(s, &p.Config) {
 		s.stopWatching(time.Time{})
 	}
+
+	s.resumeLimit(e.Time, &p.Config)
 
 	s.Run = Run{Started: true, StartedAt: s.Run.StartedAt, Config: p.Config}
 	s.Backlog = Backlog{}
@@ -285,6 +287,7 @@ func applyTaskObserved(s *State, e *Event) error {
 // A pull request that the run has to wait for is work, so it ends the wait for new work. While a follow-up is held back the
 // wait goes on, as it does for one that is ready: its start ends the wait, and an older log, whose run started it at once,
 // replays the same.
+// It is also what ends a usage limit of the triage whose time has come.
 func applyBacklogObserved(s *State, e *Event) error {
 	backlog := &s.Backlog
 
@@ -327,6 +330,8 @@ func applyBacklogObserved(s *State, e *Event) error {
 	backlog.ObservedAt = e.Time
 	backlog.Observed = true
 	backlog.Stale = false
+
+	s.endLimit(e.Time)
 
 	sc := newSchedule(s)
 	s.settleSeen(sc.queue, s.followTriage(sc.queue))
