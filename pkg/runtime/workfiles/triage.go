@@ -20,6 +20,9 @@ import (
 // ErrNoVerdicts is wrapped by the error of ParseVerdicts for an answer without verdicts that can be read.
 var ErrNoVerdicts = errors.New("no verdicts found in the answer of the triage session")
 
+// errBadOriginal is wrapped by the error for a verdict whose original is neither a number nor a text.
+var errBadOriginal = errors.New("not an issue")
+
 // The files of a triage, in the directory that WriteFacts writes. Every issue has a file of its own in issuesDir.
 const (
 	tasksFile      = "triage.md"
@@ -223,7 +226,8 @@ func TriagePrompt(skill, facts string) string {
 		`  {"issue": 33, "verdict": "duplicate", "duplicate_of": 12, "reason": "...", "detail": "..."}`,
 		"]}",
 		"Give every issue to judge exactly one verdict, and no other issue any. There are no other verdicts. The reason, the " +
-			"question and the detail are posted on GitHub as you write them: plain Markdown, short, without anything secret.",
+			"question and the detail are posted on GitHub as you write them, the detail on the original: plain " +
+			"Markdown, short, without anything secret.",
 	}, "\n")
 }
 
@@ -250,8 +254,8 @@ func ParseVerdicts(answer string) ([]core.TriageVerdict, error) {
 	verdicts := make([]core.TriageVerdict, 0, len(found.Verdicts))
 
 	for _, raw := range found.Verdicts {
-		var v core.TriageVerdict
-		if err := json.Unmarshal(raw, &v); err != nil {
+		v, err := parseVerdict(raw)
+		if err != nil {
 			slog.Warn("Verdict of the triage session not read", slog.String("verdict", string(raw)), slog.Any("error", err))
 
 			continue
@@ -261,4 +265,44 @@ func ParseVerdicts(answer string) ([]core.TriageVerdict, error) {
 	}
 
 	return verdicts, nil
+}
+
+// parseVerdict returns the verdict raw. The original of a duplicate may be a text: "#12" is taken for the number, and
+// anything else, such as an issue of another repository, is returned as it is in OriginalText.
+func parseVerdict(raw json.RawMessage) (core.TriageVerdict, error) {
+	var parsed struct {
+		Original any `json:"duplicate_of"`
+		core.TriageVerdict
+	}
+
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return core.TriageVerdict{}, fmt.Errorf("failed to read a verdict: %w", err)
+	}
+
+	v := parsed.TriageVerdict
+	v.OriginalText = ""
+
+	switch original := parsed.Original.(type) {
+	case nil:
+	case string:
+		text := strings.TrimSpace(original)
+
+		number, err := strconv.Atoi(strings.TrimPrefix(text, "#"))
+		if err != nil {
+			v.OriginalText = text
+
+			break
+		}
+
+		v.Original = number
+	case float64:
+		v.Original = int(original)
+		if float64(v.Original) != original {
+			return core.TriageVerdict{}, fmt.Errorf("%w: duplicate_of is %v", errBadOriginal, original)
+		}
+	default:
+		return core.TriageVerdict{}, fmt.Errorf("%w: duplicate_of is %v", errBadOriginal, original)
+	}
+
+	return v, nil
 }

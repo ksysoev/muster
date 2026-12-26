@@ -129,6 +129,10 @@ func TestTriagePrompt(t *testing.T) {
 func TestParseVerdicts(t *testing.T) {
 	accept := []core.TriageVerdict{{Issue: 1, Decision: core.TriageAccept, Reason: "a } b"}}
 
+	duplicate := func(original int, text string) []core.TriageVerdict {
+		return []core.TriageVerdict{{Issue: 1, Decision: core.TriageDuplicate, Original: original, OriginalText: text}}
+	}
+
 	tests := []struct {
 		name   string
 		answer string
@@ -145,12 +149,23 @@ func TestParseVerdicts(t *testing.T) {
 			name:   "the last one counts",
 			answer: `First {"verdicts":[]}, no: {"verdicts":[{"issue":1,"verdict":"accept","reason":"a } b"}]}`, want: accept,
 		},
+		{name: "original", answer: `{"verdicts":[{"issue":1,"verdict":"duplicate","duplicate_of":12}]}`, want: duplicate(12, "")},
+		{
+			name: "original as a text", answer: `{"verdicts":[{"issue":1,"verdict":"duplicate","duplicate_of":" #12"}]}`,
+			want: duplicate(12, ""),
+		},
+		{
+			name: "original elsewhere", answer: `{"verdicts":[{"issue":1,"verdict":"duplicate","duplicate_of":"o/other#5"}]}`,
+			want: duplicate(0, "o/other#5"),
+		},
 		{name: "none", answer: "I cannot judge them.", fails: true},
 		{name: "cut short", answer: `{"verdicts":[{"issue":1,`, fails: true},
 		{name: "wrong type", answer: `{"verdicts":"none"}`, fails: true},
 		{
-			name:   "one that cannot be read",
-			answer: `{"verdicts":[{"issue":2,"duplicate_of":"#5"},{"issue":1,"verdict":"accept","reason":"a } b"}]}`, want: accept,
+			name: "one that cannot be read",
+			answer: `{"verdicts":[{"issue":2,"duplicate_of":[5]},{"issue":3,"duplicate_of":1.5},{"issue":"4"},` +
+				`{"issue":1,"verdict":"accept","reason":"a } b"}]}`,
+			want: accept,
 		},
 	}
 
