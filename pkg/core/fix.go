@@ -458,8 +458,9 @@ func (w *Worker) giveUpVerdict() Verdict {
 	}
 }
 
-// prURL returns the pull request that w reported, or the one it was sent back to fix while it reported none since.
-func (w *Worker) prURL() string {
+// PRURL returns the pull request that w reported, or the one it was sent back to fix while it reported none since. It is
+// empty when there is none.
+func (w *Worker) PRURL() string {
 	if w.Result != nil && w.Result.PRURL != "" {
 		return w.Result.PRURL
 	}
@@ -514,7 +515,7 @@ func fixCommands(s *State, w *Worker) ([]Command, error) {
 	case w.Fix.GiveUp && w.Fix.GaveUp == "":
 		verdict := w.giveUpVerdict()
 		cmd, err = newCommand("give_up/"+strconv.Itoa(w.Issue), CommandGiveUp, GaveUp{
-			Issue: w.Issue, Kind: verdict.Kind, Detail: verdict.Detail, URL: w.prURL(),
+			Issue: w.Issue, Kind: verdict.Kind, Detail: verdict.Detail, URL: w.PRURL(),
 		})
 	case w.Fix.Wanted && w.WaitsForMerge():
 		attempt, file, aside := w.Fix.fixNames(w.Gate.Kind)
@@ -630,7 +631,7 @@ func applyFixSettled(s *State, e *Event) error {
 }
 
 // applyGaveUp records that muster gave up on the pull request of a worker. It is the user's now: the worker and its
-// worktree stay, and the run does not wait for the pull request any more.
+// worktree stay, and the run does not wait for the pull request any more, unless a follow-up waits for it.
 func applyGaveUp(s *State, e *Event) error {
 	var p GaveUp
 	if err := decodePayload(e, &p); err != nil {

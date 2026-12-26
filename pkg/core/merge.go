@@ -360,8 +360,9 @@ func mergeAll(s *State) ([]Command, error) {
 	return cmds, nil
 }
 
-// Unblocks returns the issues that closing issue makes ready, in queue order: those that no other open issue blocks. It
-// is the same before and after the backlog shows issue as closed.
+// Unblocks returns the issues that closing issue lets start, in queue order: those that it blocks and no other open issue
+// does, and the ready follow-ups that name it as their source and had no worker yet, which a merge releases. It is the
+// same before and after the backlog shows issue as closed.
 func Unblocks(s *State, issue int) []int {
 	rules := DefaultRules()
 	queue := BuildQueue(&s.Backlog, &rules)
@@ -372,9 +373,11 @@ func Unblocks(s *State, issue int) []int {
 	for i := range queue {
 		item := &queue[i]
 		task := s.Backlog.Tasks[item.Number]
+		_, taken := s.Workers[item.Number]
 
 		switch {
 		case item.Status == StatusBlocked && slices.Equal(item.Blockers, []string{ref}):
+		case item.Status == StatusReady && item.SourceNamed && item.Source == issue && !taken:
 		case item.Status == StatusReady && task.waitsFor(s.Backlog.Repo, issue):
 		default:
 			continue

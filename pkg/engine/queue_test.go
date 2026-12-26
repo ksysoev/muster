@@ -27,6 +27,8 @@ type world struct {
 	core.Forge
 	// blockers are the issues that block each open issue.
 	blockers map[int][]int
+	// followUps are the sources of the issues that are follow-ups, by issue. Their bodies name them.
+	followUps map[int]int
 	// outcome is what the worker of an issue reports, ResultPROpen when there is none.
 	outcome map[int]core.ResultStatus
 	// works is for how many looks a worker works, 2 when not set.
@@ -95,6 +97,10 @@ func (w *world) ReadBacklog(ctx context.Context, repo, _ string, _ int) (core.Ba
 		for _, b := range w.blockers[issue] {
 			_, isOpen := w.blockers[b]
 			task.BlockedBy = append(task.BlockedBy, core.IssueRef{Repo: repo, Number: b, Open: isOpen})
+		}
+
+		if source, ok := w.followUps[issue]; ok {
+			task.Labels, task.Body = []string{"follow-up"}, fmt.Sprintf("<!-- follow-up-of: #%d -->", source)
 		}
 
 		if _, ok := w.prs[issue]; ok {

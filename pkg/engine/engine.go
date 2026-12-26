@@ -935,7 +935,8 @@ func (e *Engine) backlogFailed(ctx context.Context, started time.Time, err error
 	return nil
 }
 
-// observePullRequests looks at the pull requests that wait to be merged, when it is time to, and records what changed.
+// observePullRequests looks at the pull requests that wait to be merged, when it is time to, and records what changed. One
+// that muster gave up on is looked at as well while a follow-up waits for it.
 // One that cannot be read is left as it is; the next look may work. A look in which no read worked, or in which GitHub's
 // rate limit was hit, is recorded as a failure of core.CallPullRequests, and the next one waits for the delay that
 // gives; one in which a read worked is recorded as working. A look ends when its time is over or the rate limit is hit,
@@ -948,7 +949,7 @@ func (e *Engine) observePullRequests(ctx context.Context) error {
 	merges := !e.state.Run.Config.NoMerge
 
 	// A call that is no longer made has no failure to wait for: GitHub is told about by the calls that are made.
-	if !e.waitsForMerge() {
+	if len(core.PullRequestsToRead(&e.state)) == 0 {
 		return e.recovered(ctx, core.CallPullRequests)
 	}
 
@@ -970,7 +971,8 @@ func (e *Engine) observePullRequests(ctx context.Context) error {
 }
 
 // lookThroughPullRequests calls look for every worker whose pull request waits to be merged and records how that went,
-// where started is the time it began. See observePullRequests for when it ends early and where the next one begins.
+// where started is the time it began. Of one that muster gave up on only the state is read. See
+// observePullRequests for when it ends early and where the next one begins.
 func (e *Engine) lookThroughPullRequests(ctx context.Context, started time.Time, look func(context.Context, *core.Worker) error) error {
 	var (
 		unreadable error
@@ -980,14 +982,14 @@ func (e *Engine) lookThroughPullRequests(ctx context.Context, started time.Time,
 	lookCtx, cancel := context.WithTimeout(ctx, e.cfg.PullRequestsTimeout)
 	defer cancel()
 
-	issues := slices.Sorted(maps.Keys(e.state.Workers))
+	issues := core.PullRequestsToRead(&e.state)
 	first, _ := slices.BinarySearch(issues, e.firstPullRequest)
 	e.firstPullRequest = 0
 
 pullRequests:
 	for _, issue := range slices.Concat(issues[first:], issues[:first]) {
 		w := e.state.Workers[issue]
-		if !w.WaitsForMerge() {
+		if !w.WaitsForMerge() && !w.LeftOpen() {
 			continue
 		}
 
@@ -997,7 +999,13 @@ pullRequests:
 			break
 		}
 
-		err := look(lookCtx, &w)
+		lookAt := look
+		if w.LeftOpen() {
+			// It is the user's: whether it is merged or closed is all that matters.
+			lookAt = e.lookAtPullRequest
+		}
+
+		err := lookAt(lookCtx, &w)
 
 		var (
 			unread  *unreadError
@@ -1042,17 +1050,6 @@ pullRequests:
 	return e.settlePullRequests(ctx, started, unreadable, read)
 }
 
-// waitsForMerge reports whether a worker's pull request waits, so that gh pull requests is called.
-func (e *Engine) waitsForMerge() bool {
-	for issue := range e.state.Workers {
-		if w := e.state.Workers[issue]; w.WaitsForMerge() {
-			return true
-		}
-	}
-
-	return false
-}
-
 // settlePullRequests records how a look at the pull requests that began at the time started went: failed is the error
 // of the reads that did not work, and read whether one did. A look in which a read worked is one in which GitHub works;
 // the pull requests that it could not read are left as they are.
@@ -1078,7 +1075,7 @@ func (e *unreadError) Unwrap() error { return e.err }
 // lookAtPullRequest reads the state of the pull request of w and records it when it changed. It returns an *unreadError
 // when the state cannot be read.
 func (e *Engine) lookAtPullRequest(ctx context.Context, w *core.Worker) error {
-	state, err := e.cfg.Forge.PullRequestState(ctx, e.state.Run.Config.Repo, w.Result.PRURL)
+	state, err := e.cfg.Forge.PullRequestState(ctx, e.state.Run.Config.Repo, w.PRURL())
 
 	switch {
 	case ctx.Err() == nil && errors.Is(err, core.ErrNoPullRequest):
@@ -1089,7 +1086,7 @@ func (e *Engine) lookAtPullRequest(ctx context.Context, w *core.Worker) error {
 		return nil
 	}
 
-	return e.record(ctx, core.EventPullRequestObserved, core.PullRequestObserved{Issue: w.Issue, URL: w.Result.PRURL, State: state})
+	return e.record(ctx, core.EventPullRequestObserved, core.PullRequestObserved{Issue: w.Issue, URL: w.PRURL(), State: state})
 }
 
 // lookAtGate reads what the merge gate needs to know about the pull request of w and records it when core finds that it
@@ -1123,7 +1120,7 @@ func (e *Engine) lookAtGate(ctx context.Context, w *core.Worker) error {
 // recordNoPullRequest records that the pull request that w reported does not exist, as err says.
 func (e *Engine) recordNoPullRequest(ctx context.Context, w *core.Worker, err error) error {
 	return e.record(ctx, core.EventPullRequestObserved, core.PullRequestObserved{
-		Issue: w.Issue, URL: w.Result.PRURL, State: core.PullRequestNone, Reason: err.Error(),
+		Issue: w.Issue, URL: w.PRURL(), State: core.PullRequestNone, Reason: err.Error(),
 	})
 }
 

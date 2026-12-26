@@ -85,6 +85,14 @@ func applyIdleStarted(s *State, e *Event) error {
 // applyIdleExpired records that no new work came up in time. An issue may have become ready since the last read of the
 // backlog, so nothing is decided before the next one.
 func applyIdleExpired(s *State, e *Event) error {
+	if s.Idle == nil && s.startFailed() {
+		// An older version did not hold follow-ups back: the wait that ended here for one went on there, and also
+		// when the follow-up could not be started. Such a log must still replay.
+		s.Backlog.Stale = true
+
+		return nil
+	}
+
 	if !WaitsForWork(s) {
 		return invalidEvent(e, "the run does not wait for new work")
 	}
@@ -97,6 +105,17 @@ func applyIdleExpired(s *State, e *Event) error {
 	s.Backlog.Stale = true
 
 	return nil
+}
+
+// startFailed reports whether the worker of an issue could not be started.
+func (s *State) startFailed() bool {
+	for issue := range s.Workers {
+		if s.Workers[issue].Phase == PhaseStartFailed {
+			return true
+		}
+	}
+
+	return false
 }
 
 // keepsWait reports whether a run that is resumed with the configuration cfg goes on with the wait of s. A run that came

@@ -22,7 +22,7 @@ const (
 // mergedText is the merge state of a pull request that was merged, and the phase of its worker.
 const mergedText = "merged"
 
-// maxQueueBlocked is how many blocked issues the queue line names.
+// maxQueueBlocked is how many blocked issues, and how many held ones, the queue line names.
 const maxQueueBlocked = 5
 
 // statusRow is one worker of the status table.
@@ -398,7 +398,7 @@ func answeredText(w *core.Worker, loc *time.Location) string {
 }
 
 // queueLine tells what the backlog of s holds: the issues that are ready, blocked, wait for a merge, need triage or
-// review, and how many appeared during the run.
+// review, and how many appeared during the run. Follow-ups that wait for their source are named only when there are some.
 func queueLine(s *core.State) string {
 	if !s.Backlog.Observed {
 		return "queue: not read yet"
@@ -408,18 +408,22 @@ func queueLine(s *core.State) string {
 
 	var ready, triage, review int
 
-	var blocked, waiting []string
+	var blocked, held, waiting []string
 
+	sources := heldSources(s)
 	queue := core.BuildQueue(&s.Backlog, &rules)
 
 	for i := range queue {
 		item := &queue[i]
 		_, taken := s.Workers[item.Number]
+		source, holds := sources[item.Number]
 
 		switch {
 		case item.Status == core.StatusHasPR:
 			waiting = append(waiting, issueRef(item.Number))
 		case taken:
+		case holds:
+			held = append(held, issueRef(item.Number)+" ← "+issueRef(source))
 		case item.Status == core.StatusReady:
 			ready++
 		case item.Status == core.StatusBlocked:
@@ -432,9 +436,24 @@ func queueLine(s *core.State) string {
 		}
 	}
 
-	return fmt.Sprintf("queue: %d ready · %d blocked%s · %d waiting for merge%s · %d needs triage · %d needs review · %d added this run",
-		ready, len(blocked), listText(blocked, maxQueueBlocked), len(waiting), listText(waiting, len(waiting)), triage, review,
+	heldPart := ""
+	if len(held) > 0 {
+		heldPart = fmt.Sprintf(" · %d held%s", len(held), listText(held, maxQueueBlocked))
+	}
+
+	return fmt.Sprintf("queue: %d ready · %d blocked%s%s · %d waiting for merge%s · %d needs triage · %d needs review · %d added this run",
+		ready, len(blocked), listText(blocked, maxQueueBlocked), heldPart, len(waiting), listText(waiting, len(waiting)), triage, review,
 		len(s.Added))
+}
+
+// heldSources returns the source of each follow-up that waits for it, by the number of the follow-up.
+func heldSources(s *core.State) map[int]int {
+	sources := make(map[int]int)
+	for _, h := range core.HeldFollowUps(s) {
+		sources[h.Issue] = h.Source
+	}
+
+	return sources
 }
 
 // listText returns at most limit of items in parentheses after a space, with "…" when more were left out, or "" when

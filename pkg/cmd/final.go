@@ -36,11 +36,7 @@ func (r *finalReport) print(w io.Writer) {
 
 	for _, issue := range slices.Sorted(maps.Keys(s.Workers)) {
 		w := s.Workers[issue]
-		pr := ""
-
-		if w.Result != nil {
-			pr = w.Result.PRURL
-		}
+		pr := w.PRURL()
 
 		switch {
 		case w.PullRequest == core.PullRequestMerged || w.Merge.State == core.MergeDone:
@@ -134,6 +130,7 @@ func (r *finalReport) issues(w io.Writer) {
 	}
 
 	left := core.Left(s)
+	sources := heldSources(s)
 
 	for i := range left {
 		item := &left[i]
@@ -141,8 +138,13 @@ func (r *finalReport) issues(w io.Writer) {
 			continue
 		}
 
+		reason := leftReason(item)
+		if source, held := sources[item.Number]; held {
+			reason = heldText(source)
+		}
+
 		_, _ = fmt.Fprintf(w, "| %s | %s | %s | - | - |\n",
-			issueRef(item.Number), cell(item.Title, titleWidth), cell(leftReason(item), phaseWidth))
+			issueRef(item.Number), cell(item.Title, titleWidth), cell(reason, phaseWidth))
 		rows++
 	}
 
@@ -166,7 +168,7 @@ func leftReason(item *core.QueueItem) string {
 }
 
 // waiting returns what the run still waits for: the pull requests that are neither merged nor closed, and the issues
-// that wait for merges.
+// that wait for merges, or for their source.
 func (r *finalReport) waiting() []string {
 	s := r.s
 
@@ -179,6 +181,10 @@ func (r *finalReport) waiting() []string {
 		}
 
 		lines = append(lines, fmt.Sprintf("%s %s waits %s", issueRef(pr.Issue), pr.PullRequest, who))
+	}
+
+	for _, h := range core.HeldFollowUps(s) {
+		lines = append(lines, issueRef(h.Issue)+" "+heldText(h.Source))
 	}
 
 	left := core.Left(s)
@@ -306,8 +312,9 @@ func (r *finalReport) worktrees() []string {
 			continue
 		}
 
-		// Its cleanup was cut short, and the next run goes on with it.
-		if (w.PullRequest == core.PullRequestMerged || w.Merge.State == core.MergeDone) && w.NotesFailed == "" {
+		// Its cleanup was cut short, and the next run goes on with it. A worker that muster gave up on is never cleaned up.
+		merged := w.PullRequest == core.PullRequestMerged || w.Merge.State == core.MergeDone
+		if merged && w.NotesFailed == "" && w.Fix.GaveUp == "" {
 			continue
 		}
 
@@ -326,6 +333,8 @@ func worktreeReason(w *core.Worker) string {
 		return "the worker was not started"
 	case w.NotesFailed != "":
 		return "its notes could not be kept"
+	case w.Fix.GaveUp != "" && w.PullRequest == core.PullRequestMerged:
+		return "muster gave up on its pull request before it was merged, remove it when you no longer need it"
 	case w.Fix.GaveUp != "":
 		return "muster gave up on its pull request, it is yours now"
 	case w.Phase == core.PhaseFinished && w.Result.Status != core.ResultPROpen, w.Phase == core.PhaseEnded:

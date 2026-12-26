@@ -112,6 +112,44 @@ func TestRun_TriageStartsAFollowUp(t *testing.T) {
 	assert.Contains(t, status, "triage: accepted #31\n")
 }
 
+// A follow-up that names no blocker waits for the pull request of its source all the same. The issue after it does not
+// wait, and the run says once what the follow-up waits for.
+func TestRun_FollowUpWaitsForItsSource(t *testing.T) {
+	w := committedWorld(t)
+	w.write(t, "<!-- follow-up-of: #7 -->", w.github, "body-31")
+	w.write(t, acceptAnswer, w.bin, "triage-answer")
+	w.write(t, "status: stopped enough\n", w.bin, "result-8")
+	w.write(t, "status: stopped enough\n", w.bin, "result-31")
+
+	var out output
+
+	put := func(data string, elem ...string) func() {
+		return func() { _ = os.WriteFile(filepath.Join(elem...), []byte(data), 0o600) }
+	}
+
+	const waits = "#31 waits for #7, its source\n"
+
+	out.when(t, put("follow-up\nneeds-triage\n", w.github, "labels-31"), "#7 working\n")
+	out.when(t, put("status: pr-open https://github.com/o/repo/pull/40\nfollow-ups: #31\n", w.bin, "result-7"), waits)
+	out.when(t, put("0", w.github, "merge-in"), waits, "#8 stopped", "Waiting for you to merge or close #7")
+
+	require.NoError(t, w.muster(t.Context(), &out))
+
+	messages := out.messages()
+	assert.Equal(t, 1, strings.Count(messages, waits), messages)
+	assert.True(t, strings.HasSuffix(messages, "Run finished: done\n"), messages)
+	assert.Contains(t, out.String(), " · 1 held (#31 ← #7) · ", "the status table")
+
+	_, after, found := strings.Cut(messages, "#7: pull request is merged\n")
+	require.True(t, found, messages)
+	assert.Contains(t, after, "#31 started: ", "after the merge")
+
+	starts := w.starts(t)
+	require.Len(t, starts, 3, messages)
+	assert.Contains(t, starts[1], "--name repo-8 ")
+	assert.Contains(t, starts[2], "--name repo-31 ")
+}
+
 // An issue that a person has to decide on gets the question and the label. When GitHub fails between the two, the next
 // run finishes it without a second comment.
 func TestRun_TriageAsksTheUser(t *testing.T) {

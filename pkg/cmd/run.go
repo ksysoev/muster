@@ -119,6 +119,9 @@ type runConfig struct {
 const runLong = "Work through a repository's backlog: start a Claude Code worker on every ready issue, up to --parallel at\n" +
 	"once, each as a background session in its own git worktree, watch them and merge the pull requests they open.\n" +
 	"A worker whose pull request is open makes room for the next issue.\n\n" +
+	"A ready follow-up, an issue labelled follow-up whose body names the issue it came from, waits while that issue has a\n" +
+	"worker or an open pull request in the run, also one that muster gave up on. It takes no slot meanwhile and starts in\n" +
+	"the same run once the pull request is merged or closed, or the worker ended without one.\n\n" +
 	"muster looks at the pull requests every minute and merges one when its checks passed (the required ones, or all\n" +
 	"of them when none is required), no reviewer requests changes and GitHub does not block it: squashed, else with\n" +
 	"a merge commit, else rebased, as the repository allows, at the commit that passed. Then it deletes the branch\n" +
@@ -129,7 +132,7 @@ const runLong = "Work through a repository's backlog: start a Claude Code worker
 	"that cannot be the worker's own, such as one that someone else opened, is reported and never merged.\n" +
 	"With --no-merge muster merges nothing and waits for you to do it.\n\n" +
 	"The backlog is read every 5 minutes and after each merge. The run ends when no worker is active, no issue is\n" +
-	"ready and no pull request of the run waits to be merged or closed.\n" +
+	"ready, no follow-up waits and no pull request of the run waits to be merged or closed.\n" +
 	"Its last line says why it ended and which issues are left.\n\n" +
 	"Issues labelled needs-triage, such as the ones that workers file, are triaged first: one session of the agent that\n" +
 	"can only read, beside the workers, judges all that wait. An issue that it accepts gets a comment with the reason,\n" +

@@ -254,7 +254,17 @@ func (w *Worker) WaitsForMerge() bool {
 		return false
 	}
 
-	return w.PullRequest == "" || w.PullRequest == PullRequestOpen || w.PullRequest == PullRequestUnknown
+	return w.PullRequest.maybeOpen()
+}
+
+// LeftOpen reports whether muster gave up on the pull request of the worker and nobody saw it merged or closed since. One
+// that cannot be read counts as open.
+func (w *Worker) LeftOpen() bool {
+	if w.Fix.GaveUp == "" || w.Active() || w.PRURL() == "" {
+		return false
+	}
+
+	return w.PullRequest.maybeOpen()
 }
 
 // needsMergedHead reports whether the worker is to be removed now and the head of its merged pull request is to be read

@@ -1,0 +1,102 @@
+{
+  "steps": [
+    {
+      "commands": [
+        {
+          "id": "start_worker/1",
+          "type": "start_worker",
+          "payload": {
+            "repo": "o/r",
+            "name": "r-1",
+            "worktree": "issue-1",
+            "permission_mode": "auto",
+            "issue": 1
+          }
+        }
+      ],
+      "seq": 4
+    },
+    {
+      "commands": [
+        {
+          "id": "start_worker/3",
+          "type": "start_worker",
+          "payload": {
+            "repo": "o/r",
+            "name": "r-3",
+            "worktree": "issue-3",
+            "permission_mode": "auto",
+            "issue": 3
+          }
+        }
+      ],
+      "seq": 10
+    }
+  ],
+  "state": {
+    "workers": {
+      "1": {
+        "requested_at": "2026-12-17T10:01:00Z",
+        "started_at": "2026-12-17T10:01:00Z",
+        "result": {
+          "id": "aaaa0001",
+          "status": "stopped",
+          "reason": "needs a decision",
+          "issue": 1
+        },
+        "id": "aaaa0001",
+        "name": "r-1",
+        "title": "Issue 1",
+        "worktree": "issue-1",
+        "phase": "finished",
+        "issue": 1
+      }
+    },
+    "seen": {
+      "1": "ready",
+      "3": "ready"
+    },
+    "backlog": {
+      "observed_at": "2026-12-17T10:21:00Z",
+      "tasks": {
+        "1": {
+          "title": "Issue 1",
+          "number": 1
+        },
+        "3": {
+          "title": "Issue 3",
+          "body": "Found it.\n\n\u003c!-- follow-up-of: #1 --\u003e",
+          "labels": [
+            "follow-up"
+          ],
+          "number": 3
+        }
+      },
+      "repo": "o/r",
+      "viewer": "me",
+      "open_issues": [
+        1,
+        3
+      ],
+      "scope": [
+        1,
+        3
+      ],
+      "observed": true
+    },
+    "run": {
+      "started_at": "2026-12-17T10:00:00Z",
+      "config": {
+        "repo": "o/r",
+        "permission_mode": "auto",
+        "parallel": 2,
+        "update_every": 10,
+        "idle_exit": 0,
+        "no_merge": false,
+        "triage": true
+      },
+      "started": true,
+      "finished": false
+    }
+  }
+}

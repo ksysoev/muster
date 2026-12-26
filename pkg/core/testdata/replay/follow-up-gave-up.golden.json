@@ -1,0 +1,177 @@
+{
+  "steps": [
+    {
+      "commands": [
+        {
+          "id": "start_worker/1",
+          "type": "start_worker",
+          "payload": {
+            "repo": "o/r",
+            "name": "r-1",
+            "worktree": "issue-1",
+            "permission_mode": "auto",
+            "issue": 1
+          }
+        }
+      ],
+      "seq": 4
+    },
+    {
+      "commands": [
+        {
+          "id": "send_fix/1/1",
+          "type": "send_fix",
+          "payload": {
+            "id": "aaaa0001",
+            "worktree": "issue-1",
+            "repo": "o/r",
+            "url": "https://github.com/o/r/pull/41",
+            "kind": "red",
+            "detail": "tests",
+            "file": "merge-fix-1.md",
+            "aside": "result.1.md",
+            "issue": 1,
+            "attempt": 1,
+            "max": 2
+          }
+        }
+      ],
+      "seq": 11
+    },
+    {
+      "commands": [
+        {
+          "id": "send_fix/1/2",
+          "type": "send_fix",
+          "payload": {
+            "id": "aaaa0001",
+            "worktree": "issue-1",
+            "repo": "o/r",
+            "url": "https://github.com/o/r/pull/41",
+            "kind": "red",
+            "detail": "tests",
+            "file": "merge-fix-2.md",
+            "aside": "result.2.md",
+            "issue": 1,
+            "attempt": 2,
+            "max": 2
+          }
+        }
+      ],
+      "seq": 19
+    },
+    {
+      "commands": [
+        {
+          "id": "give_up/1",
+          "type": "give_up",
+          "payload": {
+            "kind": "red",
+            "detail": "tests",
+            "url": "https://github.com/o/r/pull/41",
+            "issue": 1
+          }
+        }
+      ],
+      "seq": 27
+    },
+    {
+      "commands": [
+        {
+          "id": "start_worker/3",
+          "type": "start_worker",
+          "payload": {
+            "repo": "o/r",
+            "name": "r-3",
+            "worktree": "issue-3",
+            "permission_mode": "auto",
+            "issue": 3
+          }
+        }
+      ],
+      "seq": 36
+    }
+  ],
+  "state": {
+    "workers": {
+      "1": {
+        "requested_at": "2026-12-17T10:01:00Z",
+        "started_at": "2026-12-17T10:01:00Z",
+        "merged_at": "2026-12-17T11:30:00Z",
+        "since": "2026-12-17T10:41:00Z",
+        "gate": {
+          "kind": "red",
+          "detail": "tests"
+        },
+        "result": {
+          "id": "aaaa0001",
+          "status": "pr_open",
+          "pr_url": "https://github.com/o/r/pull/41",
+          "ci": "red",
+          "issue": 1
+        },
+        "id": "aaaa0001",
+        "name": "r-1",
+        "title": "Issue 1",
+        "worktree": "issue-1",
+        "phase": "finished",
+        "pull_request": "merged",
+        "cleanup": "skipped",
+        "fix": {
+          "started_at": "2026-12-17T10:41:00Z",
+          "delivered_at": "2026-12-17T10:41:00Z",
+          "gave_up_at": "2026-12-17T11:01:00Z",
+          "kind": "red",
+          "detail": "tests",
+          "url": "https://github.com/o/r/pull/41",
+          "file": "/home/u/.claude/jobs/aaaa0001/tmp/implement-issue/1/merge-fix-2.md",
+          "text": "PR https://github.com/o/r/pull/41 failed the merge gate (red, attempt 2/2). Details: /home/u/.claude/jobs/aaaa0001/tmp/implement-issue/1/merge-fix-2.md. Fix it, push (no force-push), wait for CI, then write result.md again as your last step.",
+          "gave_up": "red",
+          "gave_up_detail": "tests",
+          "attempts": 2,
+          "attempt": 2
+        },
+        "issue": 1
+      }
+    },
+    "seen": {
+      "3": "ready"
+    },
+    "backlog": {
+      "observed_at": "2026-12-17T11:31:00Z",
+      "tasks": {
+        "3": {
+          "title": "Issue 3",
+          "body": "Found it.\n\n\u003c!-- follow-up-of: #1 --\u003e",
+          "labels": [
+            "follow-up"
+          ],
+          "number": 3
+        }
+      },
+      "repo": "o/r",
+      "viewer": "me",
+      "open_issues": [
+        3
+      ],
+      "scope": [
+        3
+      ],
+      "observed": true
+    },
+    "run": {
+      "started_at": "2026-12-17T10:00:00Z",
+      "config": {
+        "repo": "o/r",
+        "permission_mode": "auto",
+        "parallel": 1,
+        "update_every": 10,
+        "idle_exit": 0,
+        "no_merge": false,
+        "triage": true
+      },
+      "started": true,
+      "finished": false
+    }
+  }
+}

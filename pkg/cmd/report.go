@@ -26,6 +26,8 @@ type reporter struct {
 	notifier *notifier
 	// gates holds what the user was last told about the merge gate, by issue.
 	gates map[int]string
+	// held holds the source of each follow-up that the user was told waits for it, by the number of the follow-up.
+	held map[int]int
 	// shown is what the last table printed said, without the time of the workers' last activity.
 	shown string
 	// hints are the commands the user is told to type.
@@ -706,6 +708,8 @@ func (r *reporter) batch(s *core.State) {
 		return
 	}
 
+	r.holds()
+
 	// A batch that only moved the last activity of workers has nothing to add to what the user saw.
 	if t := buildStatusTable(&r.state, r.clock(), r.hints); r.printed == r.tableAt && t.signature() == r.shown {
 		return
@@ -713,6 +717,25 @@ func (r *reporter) batch(s *core.State) {
 
 	r.table()
 }
+
+// holds prints which follow-ups wait for their source, once for each.
+func (r *reporter) holds() {
+	for _, h := range core.HeldFollowUps(&r.state) {
+		if r.held[h.Issue] == h.Source {
+			continue
+		}
+
+		if r.held == nil {
+			r.held = make(map[int]int)
+		}
+
+		r.held[h.Issue] = h.Source
+		r.line("%s %s", issueRef(h.Issue), heldText(h.Source))
+	}
+}
+
+// heldText says that a follow-up waits for source.
+func heldText(source int) string { return fmt.Sprintf("waits for %s, its source", issueRef(source)) }
 
 // table prints the status table of the state of r and remembers what it said.
 func (r *reporter) table() {

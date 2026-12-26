@@ -41,11 +41,20 @@ With `--no-merge` muster merges nothing, and the pull requests stay open for you
 
 muster reads the backlog again every 5 minutes, after each worker's end and after each merge, so an issue starts once all its blockers are closed.
 
-The run goes on while a worker is active, an issue is ready, or a pull request of the run is neither merged nor closed. After a merge it also waits up to 5 minutes for GitHub to close the issue. When only pull requests are left it says which ones it waits for; Ctrl-C ends the wait. The last line says why the run ended: `done` when no issue is left to work on, or `nothing ready` with the issues that are left, for example those blocked by an issue that failed or is not in the queue.
+A follow-up starts later than that. It is an issue labelled `follow-up` whose body names the issue it came from, its source, for example with `<!-- follow-up-of: #27 -->` or "Found while working on #27". While the source has an active worker or an open pull request in the same run, a ready follow-up waits, whether triage or you accepted it, as it would otherwise start from a default branch without the change it builds on:
+
+- The run says once `#31 waits for #27, its source`, and the status table counts it as held and not as ready. It takes no slot: other ready issues start before it.
+- It starts in the same run once the pull request is merged. It also starts when the pull request is closed without being merged, and when the worker ended without one.
+- With `--no-merge`, and when muster gave up on the pull request, it waits until you merge or close it. muster goes on looking at such a pull request every minute.
+- A follow-up whose source has neither a worker nor an open pull request in the run starts like any other issue. So does one whose body only mentions an issue and does not say that it came from it.
+
+`muster plan` knows no run, so it shows such a follow-up as ready.
+
+The run goes on while a worker is active, an issue is ready, a follow-up waits for its source, or a pull request of the run is neither merged nor closed. After a merge it also waits up to 5 minutes for GitHub to close the issue. When only pull requests are left it says which ones it waits for; Ctrl-C ends the wait. The last line says why the run ended: `done` when no issue is left to work on, or `nothing ready` with the issues that are left, for example those blocked by an issue that failed or is not in the queue.
 
 After each read of the backlog muster prints what changed in it since the one before:
 
-- `new #n <status>`: an issue appeared, or came back. A `ready` one starts when a slot is free.
+- `new #n <status>`: an issue appeared, or came back. A `ready` one starts when a slot is free, a follow-up not before its source is done.
 - `changed #n <status>`: its status is another one, for example because you removed `needs-review` or a blocker was closed.
 - `gone #n`: it was closed or left the milestone before a worker started it.
 - `gone #n <session>`: the same while a worker is on it. The worker keeps running.
@@ -82,7 +91,7 @@ An exported skill has the front matter (`name` and `description`) that Claude Co
 Issues labelled `needs-triage` are not started. That is what workers put on the follow-ups they file, so `muster run` judges these issues itself, and what it accepts is started in the same run:
 
 - One session judges the issues that wait at that moment, up to 20, whoever wrote them, as long as they are in the scope of the run. It runs beside the workers and takes up none of the `--parallel` slots, and there is only one at a time.
-- **Accepted**: muster comments the reason on the issue and removes `needs-triage`. The issue is started like any other, once its blockers are closed and a slot is free. That holds only for issues [of the project](#issues-of-people-outside-the-project); any other goes to you.
+- **Accepted**: muster comments the reason on the issue and removes `needs-triage`. The issue is started like any other, once its blockers are closed and a slot is free, and a follow-up once its source has no worker and no open pull request in the run any more. That holds only for issues [of the project](#issues-of-people-outside-the-project); any other goes to you.
 - **Needs review**: a person has to decide. muster comments the question and the reason, adds `needs-review` (and creates the label if the repository has none), removes `needs-triage` and shows you the question. Answer it on the issue and remove `needs-review` to have it started.
 - **Duplicate** of another open issue: muster adds what only the duplicate says, if anything, as a comment to the other issue (marked as unchecked, as anyone may have written the duplicate; no worker starts on the other issue before), comments the reason on the duplicate, closes it on GitHub as a duplicate and removes `needs-triage`. The run prints `#34 duplicate of #12, closed`. Right before that muster checks that the other issue is open. When it is not, or when the session names an issue that does not exist, is in another repository, or is itself a duplicate or left to you by the same session, nothing is closed: the issue is one that needs review, and the question says why. Of two issues of one session that cover the same concern, the clearer one is accepted first and the other is closed. An issue that a worker is on or that has an open pull request is never closed. When a close was wrong, reopen the issue: it is started like any other, or judged again if you add `needs-triage`.
 - muster looks at the issue again right before it changes it, and leaves it alone when it was closed, left the scope of the run, was assigned to someone else, got an open pull request or lost `needs-triage` meanwhile. It writes nothing else to GitHub: no other labels, no milestones.

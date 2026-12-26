@@ -1,0 +1,265 @@
+{
+  "steps": [
+    {
+      "commands": [
+        {
+          "id": "start_worker/1",
+          "type": "start_worker",
+          "payload": {
+            "repo": "o/r",
+            "name": "r-1",
+            "worktree": "issue-1",
+            "permission_mode": "auto",
+            "issue": 1
+          }
+        }
+      ],
+      "seq": 3
+    },
+    {
+      "commands": [
+        {
+          "id": "run_triage",
+          "type": "run_triage",
+          "payload": {
+            "closed_since": "2026-09-18T10:05:00Z",
+            "repo": "o/r",
+            "tasks": [
+              {
+                "issue": 3,
+                "source": 1
+              }
+            ]
+          }
+        }
+      ],
+      "seq": 8
+    },
+    {
+      "commands": [
+        {
+          "id": "apply_verdict/3",
+          "type": "apply_verdict",
+          "payload": {
+            "repo": "o/r",
+            "verdict": "accept",
+            "comment": "**Triage: accepted.** A real bug.\n\n\u003c!-- muster-triage: 1797502020-10 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797502020-10 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 3
+          }
+        }
+      ],
+      "seq": 13
+    },
+    {
+      "commands": [
+        {
+          "id": "start_worker/2",
+          "type": "start_worker",
+          "payload": {
+            "repo": "o/r",
+            "name": "r-2",
+            "worktree": "issue-2",
+            "permission_mode": "auto",
+            "issue": 2
+          }
+        }
+      ],
+      "seq": 18
+    },
+    {
+      "commands": [
+        {
+          "id": "merge_pull_request/1",
+          "type": "merge_pull_request",
+          "payload": {
+            "repo": "o/r",
+            "url": "https://github.com/o/r/pull/41",
+            "head": "c0ffee",
+            "issue": 1
+          }
+        }
+      ],
+      "seq": 26
+    },
+    {
+      "commands": [
+        {
+          "id": "delete_branch/1",
+          "type": "delete_branch",
+          "payload": {
+            "repo": "o/r",
+            "url": "https://github.com/o/r/pull/41",
+            "issue": 1
+          }
+        },
+        {
+          "id": "keep_notes/1",
+          "type": "keep_notes",
+          "payload": {
+            "requested_at": "2026-12-17T10:01:00Z",
+            "id": "aaaa0001",
+            "worktree": "issue-1",
+            "issue": 1
+          }
+        }
+      ],
+      "seq": 28
+    },
+    {
+      "commands": [
+        {
+          "id": "remove_worker/1",
+          "type": "remove_worker",
+          "payload": {
+            "id": "aaaa0001",
+            "worktree": "issue-1",
+            "merged_head": "c0ffee",
+            "issue": 1
+          }
+        }
+      ],
+      "seq": 30
+    },
+    {
+      "commands": [
+        {
+          "id": "start_worker/3",
+          "type": "start_worker",
+          "payload": {
+            "repo": "o/r",
+            "name": "r-3",
+            "worktree": "issue-3",
+            "permission_mode": "auto",
+            "issue": 3
+          }
+        }
+      ],
+      "seq": 34
+    }
+  ],
+  "state": {
+    "workers": {
+      "1": {
+        "requested_at": "2026-12-17T10:01:00Z",
+        "started_at": "2026-12-17T10:01:00Z",
+        "merged_at": "2026-12-17T10:21:00Z",
+        "gate": {
+          "kind": "merged"
+        },
+        "result": {
+          "id": "aaaa0001",
+          "status": "pr_open",
+          "pr_url": "https://github.com/o/r/pull/41",
+          "ci": "green",
+          "issue": 1
+        },
+        "id": "aaaa0001",
+        "name": "r-1",
+        "title": "Issue 1",
+        "notes_dir": "/r/.git/implement-issue/1",
+        "worktree": "issue-1",
+        "merged_head": "c0ffee",
+        "phase": "finished",
+        "pull_request": "merged",
+        "cleanup": "done",
+        "merge": {
+          "asked_at": "2026-12-17T10:21:00Z",
+          "state": "merged",
+          "branch_settled": true
+        },
+        "issue": 1
+      },
+      "2": {
+        "requested_at": "2026-12-17T10:12:00Z",
+        "started_at": "2026-12-17T10:12:00Z",
+        "id": "aaaa0002",
+        "name": "r-2",
+        "title": "Issue 2",
+        "worktree": "issue-2",
+        "phase": "started",
+        "issue": 2
+      },
+      "3": {
+        "requested_at": "2026-12-17T10:22:00Z",
+        "started_at": "2026-12-17T10:22:00Z",
+        "id": "aaaa0003",
+        "name": "r-3",
+        "title": "Issue 3",
+        "worktree": "issue-3",
+        "phase": "started",
+        "issue": 3
+      }
+    },
+    "seen": {
+      "2": "ready",
+      "3": "ready"
+    },
+    "triage": {
+      "issues": {
+        "3": {
+          "settled_at": "2026-12-17T10:07:00Z",
+          "verdict": {
+            "verdict": "accept",
+            "reason": "A real bug.",
+            "issue": 3
+          },
+          "key": "1797502020-10",
+          "outcome": "applied",
+          "rounds": 1,
+          "unlabeled": true
+        }
+      },
+      "verdicts": [
+        {
+          "verdict": "accept",
+          "reason": "A real bug.",
+          "issue": 3
+        }
+      ]
+    },
+    "backlog": {
+      "observed_at": "2026-12-17T10:22:00Z",
+      "tasks": {
+        "2": {
+          "title": "Issue 2",
+          "number": 2
+        },
+        "3": {
+          "title": "Issue 3",
+          "body": "Found it.\n\n\u003c!-- follow-up-of: #1 --\u003e",
+          "labels": [
+            "follow-up"
+          ],
+          "number": 3
+        }
+      },
+      "repo": "o/r",
+      "viewer": "me",
+      "open_issues": [
+        2,
+        3
+      ],
+      "scope": [
+        2,
+        3
+      ],
+      "observed": true
+    },
+    "run": {
+      "started_at": "2026-12-17T10:00:00Z",
+      "config": {
+        "repo": "o/r",
+        "permission_mode": "auto",
+        "parallel": 2,
+        "update_every": 10,
+        "idle_exit": 0,
+        "no_merge": false,
+        "triage": true
+      },
+      "started": true,
+      "finished": false
+    }
+  }
+}

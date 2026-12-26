@@ -295,8 +295,8 @@ func fixAttention(w *Worker) (AttentionOpened, bool) {
 	item := AttentionOpened{Issue: w.Issue, Worker: w.ID}
 
 	switch {
-	case w.Fix.GaveUp != "":
-		item.Kind, item.Since, item.Text = AttentionGaveUp, w.Fix.GaveUpAt, w.prURL()
+	case w.Fix.GaveUp != "" && w.PullRequest != PullRequestMerged:
+		item.Kind, item.Since, item.Text = AttentionGaveUp, w.Fix.GaveUpAt, w.PRURL()
 	case w.WaitsForMerge() && w.Fix.Failure != "":
 		item.Kind, item.Since, item.Text = AttentionFixUndelivered, w.Fix.StartedAt, w.Fix.Failure
 	default:
@@ -306,13 +306,9 @@ func fixAttention(w *Worker) (AttentionOpened, bool) {
 	return item, true
 }
 
-// mergeAttention returns the item about the pull request of the finished worker w, if it needs the user.
+// mergeAttention returns the item about the pull request of w, which has reached its end, if it needs the user.
 func mergeAttention(s *State, w *Worker) (AttentionOpened, bool) {
-	if w.Result == nil {
-		return AttentionOpened{}, false
-	}
-
-	item := AttentionOpened{Issue: w.Issue, Text: w.Result.PRURL}
+	item := AttentionOpened{Issue: w.Issue, Text: w.PRURL()}
 
 	switch {
 	case w.PullRequest == PullRequestMerged:
