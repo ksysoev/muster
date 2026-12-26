@@ -64,7 +64,9 @@ func committedRepo(t *testing.T) string {
 func TestExportCommitted(t *testing.T) {
 	dir, dest := committedRepo(t), filepath.Join(t.TempDir(), "repo")
 	exported := func() map[string]string {
-		require.NoError(t, ExportCommitted(t.Context(), testGit, dir, dest))
+		commit, err := ExportCommitted(t.Context(), testGit, dir, dest)
+		require.NoError(t, err)
+		assert.Regexp(t, "^[0-9a-f]{40,}$", commit)
 
 		found := make(map[string]string)
 
@@ -95,9 +97,11 @@ func TestExportCommitted(t *testing.T) {
 	assert.Equal(t, want, exported())
 
 	runGit(t, dir, "update-ref", "-d", "refs/remotes/origin/trunk")
-	require.Error(t, ExportCommitted(t.Context(), testGit, dir, dest), "never what is not known to be pushed")
+	_, err := ExportCommitted(t.Context(), testGit, dir, dest)
+	require.Error(t, err, "never what is not known to be pushed")
 
-	require.Error(t, ExportCommitted(t.Context(), testGit, t.TempDir(), dest), "no repository")
+	_, err = ExportCommitted(t.Context(), testGit, t.TempDir(), dest)
+	require.Error(t, err, "no repository")
 }
 
 // A file that cannot be written is left out, and the next ones are still read right.
