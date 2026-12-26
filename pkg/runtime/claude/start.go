@@ -125,7 +125,8 @@ func workerNote(issue int) string {
 	return workfiles.Contract("$CLAUDE_JOB_DIR/tmp/"+skillNotes+"/"+strconv.Itoa(issue)) + "\n\n" +
 		"Claude Code: don't use the AskUserQuestion tool, ask with the QUESTION: line. " +
 		"Permission prompts are handled by the user as usual. " +
-		"Read $CLAUDE_JOB_DIR with a plain echo and write the path out in every command and tool call: a session in a worktree " +
+		"Read $CLAUDE_JOB_DIR with a plain echo and write the path out in every command and tool call. If it is empty, use the " +
+		"job directory that your system prompt names, and if there is none, ask: muster finds no notes elsewhere. A session in a worktree " +
 		"may not write its notes elsewhere, and it refuses compound commands with $(git rev-parse ...) or a cd to the notes in " +
 		"them. Make the directory with a plain mkdir -p and write the notes with the Write and Edit tools. " +
 		"The Bash tool stops a foreground command after at most 10 minutes: run a longer one with run_in_background, " +

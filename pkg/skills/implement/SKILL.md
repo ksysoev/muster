@@ -44,7 +44,9 @@ servers and tmux sessions started for manual testing, and the Phase 8 CI wait.
 
 - **Wrapper:** `timeout -k 10s <limit> <cmd>`, e.g. `timeout -k 10s 10m make test`.
   If `timeout` is missing, use `gtimeout` (GNU coreutils). If neither exists, use the
-  time limit of your shell tool, if it has one, and note that in `log.md`.
+  time limit of your shell tool, if it has one, and note that in `log.md`. Nothing bounds
+  a background command then: keep commands in the foreground, and in Phase 8 don't use
+  `--watch` but call `gh pr checks <pr>` every few minutes until the CI wait limit.
 - **The limit of your shell tool:** many agents stop a command themselves after some
   minutes. For a limit below that, run in the foreground and set the tool's own limit
   a little above yours, so that the wrapper fires first: it also kills the process it

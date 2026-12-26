@@ -263,6 +263,7 @@ func TestSkillTrustWarning(t *testing.T) {
 		{name: "no tool that reads", agent: agentKiro, tools: []string{"execute_bash", "fs_write"}, want: true},
 		{name: "fs_read", agent: agentKiro, tools: []string{"fs_write", "fs_read"}},
 		{name: "a pattern", agent: agentKiro, tools: []string{"fs_*"}},
+		{name: "a pattern for other tools", agent: agentKiro, tools: []string{"fs_w*", "@github/*"}, want: true},
 		{name: "claude", agent: agentClaude, tools: []string{}},
 	}
 

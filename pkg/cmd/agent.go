@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"path"
 	"slices"
 	"strings"
 
@@ -200,8 +201,13 @@ func skillTrustWarning(cfg *runConfig) string {
 		return ""
 	}
 
-	reads := func(tool string) bool {
-		return slices.Contains([]string{"fs_read", "read", "read_file", "@builtin"}, tool) || strings.ContainsAny(tool, "*?")
+	// An entry is a tool's name or a pattern with * and ?.
+	reads := func(entry string) bool {
+		return slices.ContainsFunc([]string{"fs_read", "read", "read_file", "@builtin"}, func(tool string) bool {
+			ok, err := path.Match(entry, tool)
+
+			return ok && err == nil
+		})
 	}
 	if slices.ContainsFunc(cfg.KiroTrustTools, reads) {
 		return ""
