@@ -112,7 +112,7 @@ func TestRuntime_CheckSkill(t *testing.T) {
 
 			for _, want := range []string{
 				"my-skill/SKILL.md", filepath.Join(home, ".kiro", "skills"), filepath.Join(home, ".agents", "skills"),
-				".kiro/skills or .agents/skills of origin/main",
+				".kiro/skills or .agents/skills of origin/main as last fetched",
 			} {
 				require.ErrorContains(t, err, want)
 			}

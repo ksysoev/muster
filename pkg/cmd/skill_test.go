@@ -23,6 +23,9 @@ func TestRun_ImplementSkillSetting(t *testing.T) {
 	dir, err := os.Getwd()
 	require.NoError(t, err)
 
+	dir, err = filepath.EvalSymlinks(dir)
+	require.NoError(t, err)
+
 	const empty = "invalid implement_skill: it is empty"
 
 	env := func(value string) map[string]string { return map[string]string{"MUSTER_IMPLEMENT_SKILL": value} }
@@ -125,7 +128,7 @@ func TestChosenSkill(t *testing.T) {
 		{name: "built-in not written", install: func() (string, error) { return "", errors.New("disk full") }, wantErr: "disk full"},
 		{name: "name", value: "my-skill", want: workfiles.Skill{Name: "my-skill"}},
 		{name: "file", value: file, want: workfiles.Skill{File: file}},
-		{name: "link to a file", value: link, want: workfiles.Skill{File: file}},
+		{name: "link to a file", value: link, want: workfiles.Skill{File: link}},
 		{name: "missing", value: filepath.Join(dir, "gone.md"), wantErr: filepath.Join(dir, "gone.md")},
 		{name: "directory", value: dir, wantErr: dir + " is not a regular file"},
 		{name: "device", value: os.DevNull, wantErr: os.DevNull + " is not a regular file"},
@@ -168,8 +171,14 @@ func TestResumedSkill(t *testing.T) {
 		recorded string
 		want     string
 		wantOut  string
+		moved    string
 		started  bool
 	}{
+		{name: "moved, file of the checkout", started: true, moved: "/old", recorded: "/old/p/x.md", want: "/new/p/x.md"},
+		{name: "moved, same file given", started: true, moved: "/old", recorded: "/old/x.md", given: "/new/x.md", want: "/new/x.md"},
+		{name: "moved, file elsewhere", started: true, moved: "/old", recorded: "/older/x.md", want: "/older/x.md"},
+		{name: "moved, name", started: true, moved: "/old", recorded: "a", want: "a"},
+		{name: "not moved", started: true, recorded: "/old/x.md", want: "/old/x.md"},
 		{name: "new run, unset"},
 		{name: "new run, given", given: "a", want: "a"},
 		{name: "old log", started: true},
@@ -190,7 +199,7 @@ func TestResumedSkill(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			run := &core.Run{Started: tt.started, Config: core.RunConfig{ImplementSkill: tt.recorded}}
 
-			got, change := resumedSkill(&runConfig{ImplementSkill: tt.given}, run)
+			got, change := resumedSkill(&runConfig{ImplementSkill: tt.given, Checkout: "/new"}, run, tt.moved)
 
 			assert.Equal(t, tt.want, got)
 			assert.Equal(t, tt.wantOut, change)
@@ -276,7 +285,7 @@ func TestRun_ImplementSkillRefused(t *testing.T) {
 	}{
 		{
 			name: "claude, not installed", agent: agentClaude, value: "my-skill",
-			want: []string{"%CONFIG%/skills/my-skill", ".claude/skills/my-skill"},
+			want: []string{"my-skill/SKILL.md in %CONFIG%/skills or ", ".claude/skills"},
 		},
 		{
 			name: "kiro, only in the checkout", agent: agentKiro, value: "local",
@@ -366,6 +375,9 @@ func TestRun_ImplementSkillOnResume(t *testing.T) {
 			w.write(t, "x", w.config, "skills", "two", "SKILL.md")
 			w.write(t, "x", w.repo, "x.md")
 
+			repo, err := filepath.EvalSymlinks(w.repo)
+			require.NoError(t, err)
+
 			flag := func(value string) []string {
 				if value == "" {
 					return nil
@@ -392,7 +404,7 @@ func TestRun_ImplementSkillOnResume(t *testing.T) {
 
 			var second output
 
-			err := w.muster(t.Context(), &second, flag(tt.resume)...)
+			err = w.muster(t.Context(), &second, flag(tt.resume)...)
 
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
@@ -405,7 +417,7 @@ func TestRun_ImplementSkillOnResume(t *testing.T) {
 
 			require.NoError(t, err)
 
-			want := strings.ReplaceAll(tt.want, "%REPO%", w.repo)
+			want := strings.ReplaceAll(tt.want, "%REPO%", repo)
 			assert.Contains(t, second.messages(), "\nimplement_skill: "+skillText(want)+"\n")
 
 			if tt.wantChange == "" {

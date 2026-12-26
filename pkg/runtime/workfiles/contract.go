@@ -7,12 +7,15 @@ import (
 	"github.com/ksysoev/muster/pkg/core"
 )
 
+// SkillFile is the file of a skill, in the directory named after it.
+const SkillFile = "SKILL.md"
+
 // Skill is the skill that a worker follows: one that is installed for its agent, or a file. The zero value is none, for
 // a runtime that starts no worker.
 type Skill struct {
 	// Name is the name of an installed skill. It is empty for a file.
 	Name string
-	// File is the absolute path of a skill or prompt file, without symbolic links. It is not used when Name is set.
+	// File is the absolute path of a skill or prompt file. It is not used when Name is set.
 	File string
 }
 

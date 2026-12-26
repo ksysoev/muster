@@ -369,7 +369,7 @@ func settleWithLog(
 	cfg.KiroTrustTools, changes = resumedTrust(cfg, run)
 
 	// The same goes for the skill of the next workers.
-	skill, skillChange := resumedSkill(cfg, run)
+	skill, skillChange := resumedSkill(cfg, run, movedFrom)
 	cfg.ImplementSkill = skill
 	changes += skillChange
 

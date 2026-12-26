@@ -12,23 +12,13 @@ import (
 	"runtime"
 	"strings"
 	"time"
-
-	"github.com/ksysoev/muster/pkg/runtime/workfiles"
 )
 
 // apiKeyEnv is the variable that gives Claude Code an API key.
 const apiKeyEnv = "ANTHROPIC_API_KEY" //nolint:gosec // G101: the name of a variable, not a key
 
-// skillFile is the file of a skill, in the directory named after it.
-const skillFile = "SKILL.md"
-
-// Errors wrapped by the errors of the checks before a run.
-var (
-	// ErrWorktreeHook means a WorktreeCreate hook is defined, see CheckWorktrees.
-	ErrWorktreeHook = errors.New("a WorktreeCreate hook is defined")
-	// ErrNoSkill means Claude Code does not offer a skill to the workers, see CheckSkill.
-	ErrNoSkill = errors.New("skill not found for Claude Code")
-)
+// ErrWorktreeHook is wrapped by the error of CheckWorktrees.
+var ErrWorktreeHook = errors.New("a WorktreeCreate hook is defined")
 
 // Auth is how Claude Code is logged in.
 type Auth struct {
@@ -47,22 +37,6 @@ func (r *Runtime) CheckAgents(ctx context.Context) error {
 	_, err := r.agents(ctx)
 
 	return err
-}
-
-// CheckSkill returns an error wrapping ErrNoSkill, which names the places it looked in, unless the skill called name is
-// installed for the user or in the checkout. A session in a worktree finds a skill that is in the checkout only, too.
-// Skills of plugins are not looked for.
-func (r *Runtime) CheckSkill(_ context.Context, name string) error {
-	user := filepath.Join(r.configDir, "skills", name)
-	project := filepath.Join(r.dir, ".claude", "skills", name)
-
-	for _, dir := range []string{user, project} {
-		if workfiles.IsFile(filepath.Join(dir, skillFile)) {
-			return nil
-		}
-	}
-
-	return fmt.Errorf("%w: there is no %s of %q in %s or %s", ErrNoSkill, skillFile, name, user, project)
 }
 
 // Auth returns how Claude Code is logged in. Being logged out is not an error.

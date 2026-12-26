@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -32,7 +31,7 @@ func skillSetting(key, raw string) (string, error) {
 	case value == "":
 		return "", fmt.Errorf("invalid %s: it is empty, give the name of an installed skill or the path of a file", key)
 	case isSkillPath(value):
-		path, err := filepath.Abs(value)
+		path, err := absolutePath(value)
 		if err != nil {
 			return "", fmt.Errorf("invalid %s %q: %w", key, value, err)
 		}
@@ -46,6 +45,25 @@ func skillSetting(key, raw string) (string, error) {
 	}
 }
 
+// absolutePath returns path as an absolute one. A relative path is taken from the current directory without its symbolic
+// links, as the checkout of a run is recorded, so that a file of the checkout is known as one.
+func absolutePath(path string) (string, error) {
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path), nil
+	}
+
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("failed to find the current directory: %w", err)
+	}
+
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		return "", fmt.Errorf("failed to resolve the current directory: %w", err)
+	}
+
+	return filepath.Join(dir, path), nil
+}
+
 // chosenSkill returns the skill that value names, the setting key as skillSetting returns it. An empty value means the
 // built-in skill, which install writes to disk. It returns an error that names the file when value is a path and there is
 // no regular file that can be read. Whether an installed skill is there is for the agent to check.
@@ -56,12 +74,11 @@ func chosenSkill(key, value string, install func() (string, error)) (workfiles.S
 
 		return workfiles.Skill{File: path}, err
 	case isSkillPath(value):
-		path, err := skillFile(value)
-		if err != nil {
+		if err := checkSkillFile(value); err != nil {
 			return workfiles.Skill{}, fmt.Errorf("invalid %s: %w", key, err)
 		}
 
-		return workfiles.Skill{File: path}, nil
+		return workfiles.Skill{File: value}, nil
 	default:
 		return workfiles.Skill{Name: value}, nil
 	}
@@ -77,38 +94,44 @@ func implementSkill(value, stateHome string) (workfiles.Skill, error) {
 	return skill, nil
 }
 
-// skillFile returns path without symbolic links, which Claude Code needs in a permission rule. It returns an error that
-// names path unless it is a regular file that can be read.
-func skillFile(path string) (string, error) {
+// checkSkillFile returns an error that names path unless it is a regular file that can be read, or a link to one.
+func checkSkillFile(path string) error {
 	// The kind of the file comes first: opening a named pipe would wait for a writer.
 	info, err := os.Stat(path)
 	if err != nil {
-		return "", fmt.Errorf("failed to find the skill file: %w", err)
+		return fmt.Errorf("failed to find the skill file: %w", err)
 	}
 
 	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("%s is not a regular file: give the path of the skill or prompt file itself", path)
+		return fmt.Errorf("%s is not a regular file: give the path of the skill or prompt file itself", path)
 	}
 
 	f, err := os.Open(path)
 	if err != nil {
-		return "", fmt.Errorf("failed to read the skill file: %w", err)
+		return fmt.Errorf("failed to read the skill file: %w", err)
 	}
 
-	resolved, err := filepath.EvalSymlinks(path)
-	if err := errors.Join(err, f.Close()); err != nil {
-		return "", fmt.Errorf("failed to read the skill file %s: %w", path, err)
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("failed to read the skill file: %w", err)
 	}
 
-	return resolved, nil
+	return nil
 }
 
 // resumedSkill returns the skill that the run's next workers follow, given the run as its log has it. A new run uses
-// cfg.ImplementSkill. A started run keeps the skill that its log records, unless one is given now. change is the line that
+// cfg.ImplementSkill. A started run keeps the skill that its log records, unless one is given now. A recorded file of the
+// checkout movedFrom, which the run was moved from and which is empty when it was not, is that file of cfg.Checkout now.
+// change is the line that
 // says that the skill changes, for the caller to print once the run goes on, and empty when it does not.
-func resumedSkill(cfg *runConfig, run *core.Run) (skill, change string) {
+func resumedSkill(cfg *runConfig, run *core.Run, movedFrom string) (skill, change string) {
 	// A skill that is given is never empty.
 	given, recorded := cfg.ImplementSkill, run.Config.ImplementSkill
+
+	if movedFrom != "" && isSkillPath(recorded) {
+		if rel, err := filepath.Rel(movedFrom, recorded); err == nil && filepath.IsLocal(rel) {
+			recorded = filepath.Join(cfg.Checkout, rel)
+		}
+	}
 
 	switch {
 	case !run.Started || given == recorded:

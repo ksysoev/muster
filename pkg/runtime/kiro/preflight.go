@@ -87,13 +87,13 @@ func (r *Runtime) CheckSkill(ctx context.Context, name string) error {
 
 	// Where Kiro finds skills, in the home directory and in a repository, with "/".
 	roots := []string{".kiro/skills", ".agents/skills"}
-	file := name + "/SKILL.md"
+	file := name + "/" + workfiles.SkillFile
 
 	var userRoots []string
 
 	for _, root := range roots {
 		dir := filepath.Join(home, filepath.FromSlash(root))
-		if workfiles.IsFile(filepath.Join(dir, filepath.FromSlash(file))) {
+		if workfiles.HasSkill(dir, name) {
 			return nil
 		}
 
@@ -116,12 +116,12 @@ func (r *Runtime) CheckSkill(ctx context.Context, name string) error {
 			return nil
 		}
 
-		if path := filepath.Join(r.dir, filepath.FromSlash(rel)); workfiles.IsFile(path) {
-			checkoutOnly = append(checkoutOnly, path)
+		if dir := filepath.Join(r.dir, filepath.FromSlash(root)); workfiles.HasSkill(dir, name) {
+			checkoutOnly = append(checkoutOnly, filepath.Join(dir, filepath.FromSlash(file)))
 		}
 	}
 
-	missing = fmt.Errorf("%w, nor in %s of %s", missing, strings.Join(roots, " or "), branch)
+	missing = fmt.Errorf("%w, nor in %s of %s as last fetched (git fetch origin updates it)", missing, strings.Join(roots, " or "), branch)
 
 	if len(checkoutOnly) > 0 {
 		return fmt.Errorf("%w (%s is only in the checkout, and the workers run in worktrees made from %s: commit it and push it there)",

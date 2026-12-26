@@ -110,25 +110,12 @@ func (r *Runtime) launch(ctx context.Context, cmd *core.StartWorker) (Output, er
 
 	args := []string{"--bg", "--worktree", cmd.Worktree, "--name", cmd.Name, "--permission-mode", cmd.PermissionMode}
 
-	// Claude Code finds and reads an installed skill itself.
-	if r.skill.Name == "" {
-		args = append(args, "--allowedTools="+readRule(r.skill.File))
+	if path := r.skillPath(); path != "" {
+		args = append(args, "--allowedTools="+readRules(path))
 	}
 
 	return r.runner.Run(ctx, r.dir,
 		append(args, "--append-system-prompt", workerNote(cmd.Issue), workfiles.Prompt(cmd, r.skill))...)
-}
-
-// readRule returns the permission rule that lets a worker read the skill file at the path file without asking, in every
-// permission mode: it is outside its worktree. A file named SKILL.md has a directory of its own, whose other files the
-// rule covers too. Any other file may be next to files that have nothing to do with it, so the rule is for it alone.
-// A path in a rule is absolute when it begins with two slashes.
-func readRule(file string) string {
-	if filepath.Base(file) == skillFile {
-		return "Read(/" + filepath.ToSlash(filepath.Dir(file)) + "/**)"
-	}
-
-	return "Read(/" + filepath.ToSlash(file) + ")"
 }
 
 // workerNote returns what a worker is told about working under muster: the contract for every agent, then what only

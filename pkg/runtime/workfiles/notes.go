@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -33,11 +34,24 @@ func IsGone(path string) bool {
 	return errors.Is(err, fs.ErrNotExist)
 }
 
-// IsFile reports whether path is a regular file, or a link to one.
-func IsFile(path string) bool {
+// isFile reports whether path is a regular file, or a link to one.
+func isFile(path string) bool {
 	info, err := os.Stat(path)
 
 	return err == nil && info.Mode().IsRegular()
+}
+
+// HasSkill reports whether the skill called name is in the directory root: its SkillFile in a directory of exactly that
+// name, also on a file system that does not tell upper from lower case, since the agents do.
+func HasSkill(root, name string) bool {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return false
+	}
+
+	named := func(entry fs.DirEntry) bool { return entry.Name() == name }
+
+	return slices.ContainsFunc(entries, named) && isFile(filepath.Join(root, name, SkillFile))
 }
 
 // HasFiles reports whether dir has a file at any depth that was not written before since. A missing dir has none.

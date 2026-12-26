@@ -188,9 +188,9 @@ func TestRuntime_StartWorker_Skill(t *testing.T) {
 			prompt: "Read the file `/skills/mine/SKILL.md` and follow it ",
 		},
 		{
-			name: "a prompt file alone", skill: workfiles.Skill{File: "/home/u/implement.md"},
-			wantRule: "--allowedTools=Read(//home/u/implement.md)",
-			prompt:   "Read the file `/home/u/implement.md` and follow it ",
+			name: "a prompt file alone", skill: workfiles.Skill{File: "/gone/implement.md"},
+			wantRule: "--allowedTools=Read(//gone/implement.md)",
+			prompt:   "Read the file `/gone/implement.md` and follow it ",
 		},
 	}
 

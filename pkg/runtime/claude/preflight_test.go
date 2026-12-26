@@ -178,6 +178,7 @@ func TestRuntime_CheckSkill(t *testing.T) {
 		{name: "for the user", where: func(r *Runtime) []string { return []string{r.configDir, "skills", name, "SKILL.md"} }, want: true},
 		{name: "in the checkout", where: func(r *Runtime) []string { return []string{r.dir, ".claude", "skills", name, "SKILL.md"} }, want: true},
 		{name: "another one", where: func(r *Runtime) []string { return []string{r.configDir, "skills", "other", "SKILL.md"} }},
+		{name: "in another case", where: func(r *Runtime) []string { return []string{r.configDir, "skills", "My-Skill", "SKILL.md"} }},
 		{name: "no skill file", where: func(r *Runtime) []string { return []string{r.configDir, "skills", name, "README.md"} }},
 		{name: "a directory", where: func(r *Runtime) []string { return []string{r.configDir, "skills", name, "SKILL.md", "x"} }},
 	}
@@ -196,9 +197,9 @@ func TestRuntime_CheckSkill(t *testing.T) {
 			}
 
 			require.ErrorIs(t, err, ErrNoSkill)
-			require.ErrorContains(t, err, `"my-skill"`)
-			require.ErrorContains(t, err, filepath.Join(r.configDir, "skills", name))
-			assert.ErrorContains(t, err, filepath.Join(r.dir, ".claude", "skills", name))
+			require.ErrorContains(t, err, filepath.Join(name, "SKILL.md"))
+			require.ErrorContains(t, err, filepath.Join(r.configDir, "skills"))
+			assert.ErrorContains(t, err, filepath.Join(r.dir, ".claude", "skills"))
 		})
 	}
 }
