@@ -118,6 +118,26 @@ func checkSkillFile(path string) error {
 	return nil
 }
 
+// checkoutFile returns the path of a file in checkout, which has no symbolic links, without links in its directory, so
+// that it is known as a file of the checkout when the run moves to another one. Any other value is returned as it is.
+func checkoutFile(value, checkout string) string {
+	if !isSkillPath(value) {
+		return value
+	}
+
+	dir, err := filepath.EvalSymlinks(filepath.Dir(value))
+	if err != nil {
+		return value
+	}
+
+	resolved := filepath.Join(dir, filepath.Base(value))
+	if rel, err := filepath.Rel(checkout, resolved); err != nil || !filepath.IsLocal(rel) {
+		return value
+	}
+
+	return resolved
+}
+
 // resumedSkill returns the skill that the run's next workers follow, given the run as its log has it. A new run uses
 // cfg.ImplementSkill. A started run keeps the skill that its log records, unless one is given now. A recorded file of the
 // checkout movedFrom, which the run was moved from and which is empty when it was not, is that file of cfg.Checkout now.
@@ -125,7 +145,7 @@ func checkSkillFile(path string) error {
 // says that the skill changes, for the caller to print once the run goes on, and empty when it does not.
 func resumedSkill(cfg *runConfig, run *core.Run, movedFrom string) (skill, change string) {
 	// A skill that is given is never empty.
-	given, recorded := cfg.ImplementSkill, run.Config.ImplementSkill
+	given, recorded := checkoutFile(cfg.ImplementSkill, cfg.Checkout), run.Config.ImplementSkill
 
 	if movedFrom != "" && isSkillPath(recorded) {
 		if rel, err := filepath.Rel(movedFrom, recorded); err == nil && filepath.IsLocal(rel) {

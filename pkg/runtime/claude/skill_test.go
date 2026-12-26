@@ -18,6 +18,13 @@ func TestReadRules(t *testing.T) {
 	writeFile(t, "x", base, "real", "SKILL.md")
 	writeFile(t, "x", base, "store", "abc.md")
 	writeFile(t, "x", base, "mine", "review.md")
+	writeFile(t, "x", base, "store", "docs", "a.md")
+	writeFile(t, "x", base, "each", "sub", "own.md")
+	require.NoError(t, os.Symlink(filepath.Join(base, "real", "SKILL.md"), filepath.Join(base, "each", "SKILL.md")))
+	require.NoError(t, os.Symlink(filepath.Join(base, "store", "abc.md"), filepath.Join(base, "each", "sub", "review.md")))
+	require.NoError(t, os.Symlink(filepath.Join(base, "store", "docs"), filepath.Join(base, "each", "sub", "z")))
+	require.NoError(t, os.Symlink("own.md", filepath.Join(base, "each", "sub", "inside.md")))
+	require.NoError(t, os.Symlink(filepath.Join(base, "gone"), filepath.Join(base, "each", "sub", "dangling")))
 	require.NoError(t, os.Symlink(filepath.Join(base, "real"), filepath.Join(base, "link")))
 	require.NoError(t, os.Symlink(filepath.Join(base, "store", "abc.md"), filepath.Join(base, "mine", "SKILL.md")))
 	require.NoError(t, os.Symlink(filepath.Join(base, "store", "abc.md"), filepath.Join(base, "prompt.md")))
@@ -30,6 +37,10 @@ func TestReadRules(t *testing.T) {
 		{name: "skill directory", path: base + "/real/SKILL.md", want: "Read(/" + base + "/real/**)"},
 		{name: "linked directory", path: base + "/link/SKILL.md", want: "Read(/" + base + "/link/**),Read(/" + base + "/real/**)"},
 		{name: "linked skill file", path: base + "/mine/SKILL.md", want: "Read(/" + base + "/mine/**),Read(/" + base + "/store/abc.md)"},
+		{
+			name: "every file linked", path: base + "/each/SKILL.md",
+			want: "Read(/" + base + "/each/**),Read(/" + base + "/real/SKILL.md),Read(/" + base + "/store/abc.md),Read(/" + base + "/store/docs/**)",
+		},
 		{name: "file alone", path: base + "/store/abc.md", want: "Read(/" + base + "/store/abc.md)"},
 		{name: "linked file", path: base + "/prompt.md", want: "Read(/" + base + "/prompt.md),Read(/" + base + "/store/abc.md)"},
 		{name: "pattern characters", path: "/gone/[a]*?/x.md", want: `Read(//gone/\[a\]\*\?/x.md)`},

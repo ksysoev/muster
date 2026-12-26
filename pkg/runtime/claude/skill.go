@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -48,34 +50,73 @@ func (r *Runtime) skillPath() string {
 	return ""
 }
 
+// maxSkillEntries limits how many files and directories of a skill are looked at for links.
+const maxSkillEntries = 1000
+
 // readRules returns the permission rules, separated by commas, that let a worker read the skill whose file is at path
 // without asking, in every permission mode: it is outside its worktree. A file named SKILL.md has a directory of its
 // own, whose other files the rules cover too. Any other file may be next to files that have nothing to do with it, so
 // the rules are for it alone. Claude Code wants a rule for the path as it is named and for what its links lead to.
 func readRules(path string) string {
-	paths := []string{path}
+	rules := []string{readRule(path, ""), readRule(resolvePath(path), "")}
+
 	if filepath.Base(path) == workfiles.SkillFile {
-		paths = []string{filepath.Dir(path), path}
+		dir := filepath.Dir(path)
+		rules = append([]string{readRule(dir, "/**"), readRule(resolvePath(dir), "/**")}, linkRules(resolvePath(dir))...)
 	}
 
-	var rules []string
+	var unique []string
 
-	for i, p := range paths {
-		suffix := ""
-		if i < len(paths)-1 {
-			suffix = "/**"
-		}
-
-		for _, target := range []string{p, resolvePath(p)} {
-			// The rule of a directory covers the file in it.
-			covered := slices.ContainsFunc(rules, func(rule string) bool { return rule == readRule(filepath.Dir(target), "/**") })
-			if rule := readRule(target, suffix); !covered && !slices.Contains(rules, rule) {
-				rules = append(rules, rule)
-			}
+	for _, rule := range rules {
+		if !slices.Contains(unique, rule) {
+			unique = append(unique, rule)
 		}
 	}
 
-	return strings.Join(rules, ",")
+	return strings.Join(unique, ",")
+}
+
+// linkRules returns the rules for what the links in the skill directory dir lead to outside it, as when a dotfiles
+// manager links every file of a skill. What cannot be read is skipped: the worker has to ask for it.
+func linkRules(dir string) []string {
+	var (
+		rules []string
+		seen  int
+	)
+
+	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		seen++
+		if seen > maxSkillEntries {
+			return fs.SkipAll
+		}
+
+		if err == nil && entry.Type()&fs.ModeSymlink != 0 {
+			rules = append(rules, linkRule(dir, path)...)
+		}
+
+		return nil
+	})
+
+	return rules
+}
+
+// linkRule returns the rule for what the link at path leads to, or none when that is in the directory dir or is not there.
+func linkRule(dir, path string) []string {
+	target := resolvePath(path)
+	if rel, err := filepath.Rel(dir, target); err == nil && filepath.IsLocal(rel) {
+		return nil
+	}
+
+	info, err := os.Stat(target)
+
+	switch {
+	case err != nil:
+		return nil
+	case info.IsDir():
+		return []string{readRule(target, "/**")}
+	default:
+		return []string{readRule(target, "")}
+	}
 }
 
 // readRule returns the rule for reading path, followed by the pattern suffix. A path in a rule is absolute when it

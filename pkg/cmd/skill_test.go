@@ -207,6 +207,24 @@ func TestResumedSkill(t *testing.T) {
 	}
 }
 
+func TestCheckoutFile(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	checkout := filepath.Join(base, "repo")
+	link := filepath.Join(base, "link")
+
+	require.NoError(t, os.MkdirAll(filepath.Join(checkout, "p"), 0o750))
+	require.NoError(t, os.Mkdir(filepath.Join(base, "other"), 0o750))
+	require.NoError(t, os.Symlink(base, link))
+
+	assert.Empty(t, checkoutFile("", checkout))
+	assert.Equal(t, "my-skill", checkoutFile("my-skill", checkout))
+	assert.Equal(t, filepath.Join(checkout, "p", "x.md"), checkoutFile(filepath.Join(link, "repo", "p", "x.md"), checkout))
+	assert.Equal(t, filepath.Join(link, "other", "x.md"), checkoutFile(filepath.Join(link, "other", "x.md"), checkout), "not of the checkout")
+	assert.Equal(t, filepath.Join(link, "gone", "x.md"), checkoutFile(filepath.Join(link, "gone", "x.md"), checkout))
+}
+
 // prompt returns the prompt of the worker for issue 7, with all that the agent was started with for claude.
 func (w *world) prompt(t *testing.T, agent string) string {
 	t.Helper()
