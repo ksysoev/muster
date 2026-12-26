@@ -120,23 +120,30 @@ func TestTracker_ReadBacklog_Duplicates(t *testing.T) {
 	}
 }
 
-// Many closed blockers are read with few requests.
+// Many closed blockers are read with few requests, and of those that one body names only the first ones.
 func TestTracker_ReadBacklog_DuplicatesInBatches(t *testing.T) {
-	var body strings.Builder
-
 	f := &fakeGitHub{viewer: "me", nameWithOwner: "o/r", blockers: map[string]string{}}
 
-	for n := 100; n < 250; n++ {
-		fmt.Fprintf(&body, "Blocked by: #%d\n", n)
-		f.blockers[fmt.Sprintf("o/r/issues/%d", n)] = duplicateOf("o/r", n, openIssue("o/r", 12))
-	}
+	// Three issues name 60 closed blockers each.
+	for i := range 3 {
+		var body strings.Builder
 
-	f.issues = []map[string]any{waiting(body.String())}
+		for n := 100 * (i + 1); n < 100*(i+1)+60; n++ {
+			fmt.Fprintf(&body, "Blocked by: #%d\n", n)
+			f.blockers[fmt.Sprintf("o/r/issues/%d", n)] = duplicateOf("o/r", n, openIssue("o/r", 12))
+		}
+
+		issue := waiting(body.String())
+		issue["number"] = 40 + i
+		f.issues = append(f.issues, issue)
+	}
 
 	got, err := New(f.runner(t)).ReadBacklog(t.Context(), "o/r", "", 0)
 
 	require.NoError(t, err)
-	assert.Len(t, got.Backlog.Duplicates, 150)
+	require.Len(t, got.Backlog.Duplicates, 150)
+	assert.Equal(t, 149, got.Backlog.Duplicates[49].Number)
+	assert.Equal(t, 200, got.Backlog.Duplicates[50].Number)
 	assert.Equal(t, 2, f.graphQLCalls("resource("))
 }
 

@@ -22,6 +22,10 @@ const reasonDuplicate = "DUPLICATE"
 // maxBlockers is how many issues one query for blockers reads at most.
 const maxBlockers = 100
 
+// maxNamedBlockers is how many closed blockers that one body names are read at most, as many as native ones. Anyone may write
+// a body that names thousands, which would hold up every read and use up the rate limit.
+const maxNamedBlockers = 50
+
 // blockerNode is an issue as blockerFields returns it.
 type blockerNode struct {
 	// DuplicateOf is the original, nil when GitHub knows none. A reopened issue may still have one.
@@ -72,12 +76,7 @@ func (r *repoQuery) duplicates(ctx context.Context, issues []issueNode, backlog 
 			known[node.id()] = node
 		}
 
-		for _, n := range core.TextBlockers(issues[i].Body) {
-			// GitHub has no greater number, which a text may well have.
-			if _, open := slices.BinarySearch(backlog.OpenIssues, n); !open && n > 0 && n <= math.MaxInt32 {
-				ask = append(ask, issueID{repo: backlog.Repo, number: n})
-			}
-		}
+		ask = append(ask, closedNamed(issues[i].Body, backlog)...)
 	}
 
 	for {
@@ -92,6 +91,26 @@ func (r *repoQuery) duplicates(ctx context.Context, issues []issueNode, backlog 
 			}
 		}
 	}
+}
+
+// closedNamed returns the blockers that body names and that are not open, the first maxNamedBlockers of them by number.
+func closedNamed(body string, backlog *core.BacklogObserved) []issueID {
+	var ids []issueID
+
+	for _, n := range core.TextBlockers(body) {
+		// GitHub has no number above MaxInt32, which a text may well have.
+		if _, open := slices.BinarySearch(backlog.OpenIssues, n); open || n <= 0 || n > math.MaxInt32 {
+			continue
+		}
+
+		if len(ids) == maxNamedBlockers {
+			break
+		}
+
+		ids = append(ids, issueID{repo: backlog.Repo, number: n})
+	}
+
+	return ids
 }
 
 // unknown returns, each once, those of ask and of the originals in known that are closed as a duplicate which are not in
