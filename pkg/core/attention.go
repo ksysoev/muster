@@ -35,7 +35,7 @@ const (
 	AttentionStalled AttentionKind = "stalled"
 	// AttentionNoResult is an idle worker that has no result while an open pull request closes its issue.
 	AttentionNoResult AttentionKind = "no_result"
-	// AttentionNeedsTriage is an issue that waits for triage.
+	// AttentionNeedsTriage is an issue that waits for triage by a person, as muster does not triage or could not.
 	AttentionNeedsTriage AttentionKind = "needs_triage"
 	// AttentionNeedsReview is an issue that waits for review.
 	AttentionNeedsReview AttentionKind = "needs_review"
@@ -91,7 +91,8 @@ type AttentionOpened struct {
 	// error, by kind. It is empty
 	// when there is nothing to say or it is not known. In State.Attention it is added once it is known.
 	Text string `json:"text,omitempty"`
-	// Why says what a worker that waits for a permission is doing. It may be empty.
+	// Why says what a worker that waits for a permission is doing, or what triage asked about an issue that waits for
+	// review. It may be empty.
 	Why string `json:"why,omitempty"`
 	// Issue is the issue number, 0 when the item is about all workers.
 	Issue int `json:"issue,omitempty"`
@@ -350,17 +351,21 @@ func issueAttention(s *State) []AttentionOpened {
 
 	var items []AttentionOpened
 
-	rules := DefaultRules()
-	queue := BuildQueue(&s.Backlog, &rules)
+	sc := newSchedule(s)
 
-	for i := range queue {
-		item := AttentionOpened{Issue: queue[i].Number, Text: queue[i].Title}
+	for i := range sc.queue {
+		item := AttentionOpened{Issue: sc.queue[i].Number, Text: sc.queue[i].Title}
 
-		switch queue[i].Status {
+		switch sc.queue[i].Status {
 		case StatusNeedsTriage:
+			// The user hears of it once muster is done with it.
+			if sc.triageHolds(item.Issue) {
+				continue
+			}
+
 			item.Kind = AttentionNeedsTriage
 		case StatusNeedsReview:
-			item.Kind = AttentionNeedsReview
+			item.Kind, item.Why = AttentionNeedsReview, s.triageQuestion(item.Issue)
 		default:
 			continue
 		}

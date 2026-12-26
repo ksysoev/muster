@@ -1,0 +1,168 @@
+{
+  "steps": [
+    {
+      "commands": [
+        {
+          "id": "run_triage",
+          "type": "run_triage",
+          "payload": {
+            "closed_since": "2026-09-18T10:01:00Z",
+            "repo": "o/r",
+            "tasks": [
+              {
+                "issue": 1
+              }
+            ]
+          }
+        }
+      ],
+      "seq": 3
+    },
+    {
+      "commands": [
+        {
+          "id": "apply_verdict/1",
+          "type": "apply_verdict",
+          "payload": {
+            "add_label": {
+              "name": "needs-review",
+              "color": "d93f0b",
+              "description": "Waits for a person to decide"
+            },
+            "repo": "o/r",
+            "verdict": "review",
+            "comment": "**Triage: needs review.** Do we want it?\n\nA product decision.\n\n\u003c!-- muster-triage: 1797501780-5 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501780-5 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 1
+          }
+        }
+      ],
+      "seq": 5
+    },
+    {
+      "commands": [
+        {
+          "id": "apply_verdict/1",
+          "type": "apply_verdict",
+          "payload": {
+            "add_label": {
+              "name": "needs-review",
+              "color": "d93f0b",
+              "description": "Waits for a person to decide"
+            },
+            "repo": "o/r",
+            "verdict": "review",
+            "comment": "**Triage: needs review.** Do we want it?\n\nA product decision.\n\n\u003c!-- muster-triage: 1797501780-5 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501780-5 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 1
+          }
+        }
+      ],
+      "seq": 8
+    },
+    {
+      "commands": [
+        {
+          "id": "apply_verdict/1",
+          "type": "apply_verdict",
+          "payload": {
+            "add_label": {
+              "name": "needs-review",
+              "color": "d93f0b",
+              "description": "Waits for a person to decide"
+            },
+            "repo": "o/r",
+            "verdict": "review",
+            "comment": "**Triage: needs review.** Do we want it?\n\nA product decision.\n\n\u003c!-- muster-triage: 1797501780-5 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501780-5 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 1
+          }
+        }
+      ],
+      "seq": 11
+    },
+    {
+      "commands": [
+        {
+          "id": "finish_run",
+          "type": "finish_run",
+          "payload": {
+            "reason": "nothing ready"
+          }
+        }
+      ],
+      "seq": 14
+    },
+    {
+      "commands": [
+        {
+          "id": "run_triage",
+          "type": "run_triage",
+          "payload": {
+            "closed_since": "2026-09-18T11:10:00Z",
+            "repo": "o/r",
+            "tasks": [
+              {
+                "issue": 1
+              }
+            ]
+          }
+        }
+      ],
+      "seq": 16
+    }
+  ],
+  "state": {
+    "seen": {
+      "1": "needs-review"
+    },
+    "triage": {
+      "verdicts": [
+        {
+          "verdict": "review",
+          "reason": "A product decision.",
+          "question": "Do we want it?",
+          "issue": 1
+        }
+      ]
+    },
+    "backlog": {
+      "observed_at": "2026-12-17T11:10:00Z",
+      "tasks": {
+        "1": {
+          "title": "Issue 1",
+          "labels": [
+            "needs-triage"
+          ],
+          "number": 1
+        }
+      },
+      "repo": "o/r",
+      "viewer": "me",
+      "open_issues": [
+        1
+      ],
+      "scope": [
+        1
+      ],
+      "observed": true
+    },
+    "run": {
+      "started_at": "2026-12-17T10:00:00Z",
+      "config": {
+        "repo": "o/r",
+        "permission_mode": "auto",
+        "parallel": 1,
+        "update_every": 10,
+        "idle_exit": 0,
+        "no_merge": true,
+        "triage": true
+      },
+      "started": true,
+      "finished": false
+    }
+  }
+}

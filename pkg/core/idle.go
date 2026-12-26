@@ -28,7 +28,8 @@ type WaitForWork struct {
 func WaitsForWork(s *State) bool { return s.Idle != nil && !s.Idle.Expired }
 
 // IdleOver reports whether the time in which the run waits for new work has run out at the time now, which is not
-// recorded yet. It does not while a worker is being started, as that ends the wait once the session is known.
+// recorded yet. It does not while a worker is being started, as that ends the wait once the session is known,
+// nor while issues are being triaged, as one that is accepted does.
 func IdleOver(s *State, now time.Time) bool {
 	if !WaitsForWork(s) || now.Before(s.Idle.Until) {
 		return false
@@ -36,7 +37,7 @@ func IdleOver(s *State, now time.Time) bool {
 
 	active, _, _ := countWorkers(s)
 
-	return active == 0
+	return active == 0 && len(s.Triage.Judging) == 0
 }
 
 // waitOrFinish returns what a run that has nothing left to do does: wait for new work, for as long as its configuration

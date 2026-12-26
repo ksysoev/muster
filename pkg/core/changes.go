@@ -88,8 +88,8 @@ func BacklogChanges(s *State) []IssueChanged {
 
 // settleSeen brings s.Seen up to date with queue, the backlog that was just read, as far as nobody is told: the first
 // read of a run is what later ones are compared with, and what becomes of an issue that had a worker is followed
-// silently.
-func (s *State) settleSeen(queue []QueueItem) {
+// silently, and so is what became of triaged, the issues that muster itself took the triage label from.
+func (s *State) settleSeen(queue []QueueItem, triaged []int) {
 	if !s.Run.Started {
 		return
 	}
@@ -114,6 +114,12 @@ func (s *State) settleSeen(queue []QueueItem) {
 			s.Seen[issue] = status
 		} else if !w.Active() {
 			delete(s.Seen, issue)
+		}
+	}
+
+	for _, issue := range triaged {
+		if status, ok := statuses[issue]; ok {
+			s.Seen[issue] = status
 		}
 	}
 }

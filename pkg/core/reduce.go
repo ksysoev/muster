@@ -60,6 +60,8 @@ func Reduce(s State, e Event) (State, []Command, error) {
 		err = applyAttentionResolved(&next, &e)
 	case EventAnswerGiven, EventAnswerDelivered, EventAnswerFailed, EventAnswerRefused:
 		err = applyAnswerEvent(&next, &e)
+	case EventTriageStarted, EventTriageFinished, EventVerdictApplied, EventVerdictFailed:
+		err = applyTriageEvent(&next, &e)
 	default:
 		err = unknownEvent(&e)
 	}
@@ -216,6 +218,7 @@ func applyRunResumed(s *State, e *Event) error {
 	}
 
 	s.forgetDegraded()
+	s.resumeTriage()
 
 	return nil
 }
@@ -324,7 +327,7 @@ func applyBacklogObserved(s *State, e *Event) error {
 	backlog.Stale = false
 
 	sc := newSchedule(s)
-	s.settleSeen(sc.queue)
+	s.settleSeen(sc.queue, s.followTriage(sc.queue))
 
 	if s.Idle != nil && sc.remaining() == ActivityPullRequest {
 		s.stopWatching(e.Time)

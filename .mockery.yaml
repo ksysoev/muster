@@ -22,9 +22,11 @@ packages:
       dir: "{{.InterfaceDir}}/mocks"
       outpkg: mocks
     interfaces:
+      Advisor:
       Forge:
       Runtime:
       Tracker:
+      TriageTracker:
   github.com/ksysoev/muster/pkg/tracker/github:
     interfaces:
       Runner:

@@ -28,7 +28,9 @@ func commands(s *State, e *Event) ([]Command, error) {
 	switch e.Type {
 	case EventRunResumed:
 		return resume(s)
-	case EventBacklogObserved, EventWorkerStarted, EventWorkerStartFailed:
+	case EventBacklogObserved, EventTriageFinished:
+		return withVerdicts(s)
+	case EventWorkerStarted, EventWorkerStartFailed, EventVerdictApplied, EventVerdictFailed:
 		return decide(s)
 	case EventWorkerObserved:
 		return fixGivenUp(s, e, func(s *State, _ *Event) ([]Command, error) { return decide(s) })
@@ -92,7 +94,8 @@ func findStarting(s *State) ([]Command, error) {
 	return cmds, nil
 }
 
-// decide returns what a run does next: start a worker for the first ready issue that had none while a slot is free,
+// decide returns what a run does next: have the issues that wait for triage judged, which takes no slot, and start a
+// worker for the first ready issue that had none while a slot is free,
 // go on as it is, or, when the stop rule holds, wait for new work or finish. It asks for one start at a time, as the
 // event that records the start leads to the next decision. Nothing is decided on a backlog that may have changed since
 // it was read.
@@ -111,7 +114,7 @@ func decide(s *State) ([]Command, error) {
 
 			return !pr.ByUser && w.passesAlone()
 		})
-		if active > 0 || cleaning || merging {
+		if active > 0 || cleaning || merging || s.triaging() {
 			return nil, nil
 		}
 
@@ -124,11 +127,20 @@ func decide(s *State) ([]Command, error) {
 
 	sc := newSchedule(s)
 
+	triage, err := sc.triageCommands()
+	if err != nil {
+		return nil, err
+	}
+
 	if issue, ok := sc.next(); ok && active < max(1, s.Run.Config.Parallel) {
-		return startCommand(s, issue)
+		start, err := startCommand(s, issue)
+
+		return append(triage, start...), err
 	}
 
 	switch {
+	case len(triage) > 0:
+		return triage, nil
 	case sc.remaining() != ActivityNone:
 		return nil, nil
 	case len(sc.left()) > 0:

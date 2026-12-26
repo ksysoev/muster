@@ -37,6 +37,108 @@ type Tracker interface {
 	ReadBacklog(ctx context.Context, repo, milestone string, number int) (BacklogRead, error)
 }
 
+// TriageTracker is what the triage needs of a tracker: to read what issues are judged by, and to change an issue as its
+// verdict says. A run that triages nothing does without it.
+type TriageTracker interface {
+	// ReadTriageFacts reads everything that is needed to judge the issues of cmd. Issues that are not there are left out.
+	ReadTriageFacts(ctx context.Context, cmd RunTriage) (TriageFacts, error)
+	// ReadIssue returns what applying a verdict needs to know about an issue now, where marker is as in ApplyVerdict. An
+	// issue that is not there is not open.
+	ReadIssue(ctx context.Context, repo string, issue int, marker string) (IssueState, error)
+	// CommentIssue adds a comment to an issue.
+	CommentIssue(ctx context.Context, repo string, issue int, body string) error
+	// AddLabel adds label to an issue, and creates it in the repository first when that has none of its name.
+	AddLabel(ctx context.Context, repo string, issue int, label Label) error
+	// RemoveLabel removes the label called name from an issue. It returns nil when the issue does not have it.
+	RemoveLabel(ctx context.Context, repo string, issue int, name string) error
+}
+
+// Advisor asks a model for advice. It reports what the model said; what follows from that is decided by Reduce.
+type Advisor interface {
+	// Triage has one session judge the issues of cmd from facts and returns its verdicts as they are, also ones that make
+	// no sense. The session can read facts and the checkout, and can neither change anything nor reach the network. It
+	// returns an error when the session fails, takes too long or its answer cannot be read. Canceling ctx ends the session.
+	Triage(ctx context.Context, cmd RunTriage, facts *TriageFacts) ([]TriageVerdict, error)
+}
+
+// IssueState is what applying a verdict needs to know about an issue.
+type IssueState struct {
+	// Labels are the issue's label names.
+	Labels []string
+	// Open is true while the issue is open.
+	Open bool
+	// Commented is true when a comment that muster's user wrote contains the marker of the verdict.
+	Commented bool
+}
+
+// TriageFacts is what a triage session gets to read. None of it is recorded.
+type TriageFacts struct {
+	// Issues holds the issues to judge and the issues they follow up on, with their comments, by number.
+	Issues map[int]IssueFacts
+	// Milestones holds the milestones of the issues to judge.
+	Milestones []MilestoneFacts
+	// Open holds the open issues of the repository, without comments.
+	Open []IssueFacts
+	// Closed holds the recently closed ones, the last one first, without comments.
+	Closed []IssueFacts
+}
+
+// IssueFacts is an issue as a triage session reads it.
+type IssueFacts struct {
+	// CreatedAt is when it was opened.
+	CreatedAt time.Time
+	// ClosedAt is when it was closed, zero while it is open.
+	ClosedAt time.Time
+	// Title is its title.
+	Title string
+	// Body is its body.
+	Body string
+	// Author is the login of who opened it.
+	Author string
+	// Milestone is the title of its milestone, empty for none.
+	Milestone string
+	// Labels are its label names.
+	Labels []string
+	// Comments are its last comments, oldest first.
+	Comments []CommentFacts
+	// PullRequests are the pull requests that close it, merged and closed ones too.
+	PullRequests []PullRequestFacts
+	// Number is the issue number.
+	Number int
+	// Open is true while it is open.
+	Open bool
+}
+
+// CommentFacts is a comment on an issue.
+type CommentFacts struct {
+	// At is when it was written.
+	At time.Time
+	// Author is the login of who wrote it.
+	Author string
+	// Body is its text.
+	Body string
+}
+
+// PullRequestFacts is a pull request as a triage session reads it.
+type PullRequestFacts struct {
+	// Title is its title.
+	Title string
+	// Body is its body.
+	Body string
+	// State is its state, such as "MERGED".
+	State string
+	// URL is its address.
+	URL string
+}
+
+// MilestoneFacts is a milestone as a triage session reads it.
+type MilestoneFacts struct {
+	// Title is its title.
+	Title string
+	// Description is its description.
+	Description string
+}
+
 // Runtime starts and observes workers. It reports facts; what follows from them is decided by Reduce.
 type Runtime interface {
 	// StartWorker starts a worker and returns its session. It returns a *WorktreeExistsError, possibly wrapped, when
