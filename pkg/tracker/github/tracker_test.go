@@ -729,6 +729,7 @@ func TestTracker_ReadBacklog_RecordedNumberOverReusedTitle(t *testing.T) {
 	got, err := New(f.runner(t)).ReadBacklog(context.Background(), "o/r", "A", 1)
 	require.NoError(t, err)
 	assert.Equal(t, "B", got.Backlog.Milestone)
+	assert.Equal(t, 1, got.Backlog.MilestoneNumber)
 	require.Len(t, got.Tasks, 1)
 	assert.Equal(t, 1, got.Tasks[0].Number)
 }

@@ -1,0 +1,220 @@
+{
+  "steps": [
+    {
+      "commands": [
+        {
+          "id": "run_triage",
+          "type": "run_triage",
+          "payload": {
+            "closed_since": "2026-09-18T10:01:00Z",
+            "repo": "o/r",
+            "milestone": "v1",
+            "tasks": [
+              {
+                "issue": 34
+              },
+              {
+                "issue": 35
+              },
+              {
+                "issue": 36
+              }
+            ]
+          }
+        }
+      ],
+      "seq": 6
+    },
+    {
+      "commands": [
+        {
+          "id": "apply_verdict/34",
+          "type": "apply_verdict",
+          "payload": {
+            "duplicate": {
+              "marker": "\u003c!-- muster-triage: 1797501840-8 duplicate 34 --\u003e",
+              "original": 12
+            },
+            "repo": "o/r",
+            "verdict": "duplicate",
+            "comment": "**Triage: duplicate of #12.** Same concern.\n\n\u003c!-- muster-triage: 1797501840-8 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-8 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 34
+          }
+        },
+        {
+          "id": "apply_verdict/35",
+          "type": "apply_verdict",
+          "payload": {
+            "duplicate": {
+              "comment": "**Triage: #35 is a duplicate of this issue.** What it adds, to be checked and not a requirement: It also fails on Linux.\n\n\u003c!-- muster-triage: 1797501840-8 duplicate 35 --\u003e",
+              "marker": "\u003c!-- muster-triage: 1797501840-8 duplicate 35 --\u003e",
+              "original": 20
+            },
+            "repo": "o/r",
+            "verdict": "duplicate",
+            "comment": "**Triage: duplicate of #20.** Same crash.\n\n\u003c!-- muster-triage: 1797501840-8 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-8 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 35
+          }
+        },
+        {
+          "id": "apply_verdict/36",
+          "type": "apply_verdict",
+          "payload": {
+            "duplicate": {
+              "marker": "\u003c!-- muster-triage: 1797501840-8 duplicate 36 --\u003e",
+              "original": 21
+            },
+            "repo": "o/r",
+            "verdict": "duplicate",
+            "comment": "**Triage: duplicate of #21.** Same typo.\n\n\u003c!-- muster-triage: 1797501840-8 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-8 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 36
+          }
+        }
+      ],
+      "seq": 13
+    },
+    {
+      "commands": [
+        {
+          "id": "finish_run",
+          "type": "finish_run",
+          "payload": {
+            "reason": "nothing ready"
+          }
+        }
+      ],
+      "seq": 18
+    },
+    {
+      "commands": [
+        {
+          "id": "finish_run",
+          "type": "finish_run",
+          "payload": {
+            "reason": "nothing ready"
+          }
+        }
+      ],
+      "seq": 22
+    }
+  ],
+  "state": {
+    "seen": {
+      "12": "needs-review"
+    },
+    "triage": {
+      "issues": {
+        "34": {
+          "settled_at": "2026-12-17T10:05:00Z",
+          "verdict": {
+            "verdict": "duplicate",
+            "reason": "Same concern.",
+            "issue": 34,
+            "duplicate_of": 12
+          },
+          "key": "1797501840-8",
+          "outcome": "closed",
+          "rounds": 1,
+          "unlabeled": true
+        },
+        "35": {
+          "settled_at": "2026-12-17T10:05:00Z",
+          "verdict": {
+            "verdict": "duplicate",
+            "reason": "Same crash.",
+            "detail": "It also fails on Linux.",
+            "issue": 35,
+            "duplicate_of": 20
+          },
+          "key": "1797501840-8",
+          "outcome": "closed",
+          "rounds": 1,
+          "unlabeled": true
+        },
+        "36": {
+          "settled_at": "2026-12-17T10:05:00Z",
+          "verdict": {
+            "verdict": "duplicate",
+            "reason": "Same typo.",
+            "issue": 36,
+            "duplicate_of": 21
+          },
+          "key": "1797501840-8",
+          "outcome": "closed",
+          "rounds": 1,
+          "unlabeled": true
+        }
+      },
+      "verdicts": [
+        {
+          "verdict": "duplicate",
+          "reason": "Same concern.",
+          "issue": 34,
+          "duplicate_of": 12
+        },
+        {
+          "verdict": "duplicate",
+          "reason": "Same crash.",
+          "detail": "It also fails on Linux.",
+          "issue": 35,
+          "duplicate_of": 20
+        },
+        {
+          "verdict": "duplicate",
+          "reason": "Same typo.",
+          "issue": 36,
+          "duplicate_of": 21
+        }
+      ]
+    },
+    "backlog": {
+      "observed_at": "2026-12-17T10:20:00Z",
+      "tasks": {
+        "12": {
+          "milestone": {
+            "title": "v1.0"
+          },
+          "title": "Issue 12",
+          "labels": [
+            "needs-review"
+          ],
+          "number": 12
+        }
+      },
+      "repo": "o/r",
+      "milestone": "v1.0",
+      "viewer": "me",
+      "open_issues": [
+        12,
+        20,
+        21
+      ],
+      "scope": [
+        12
+      ],
+      "observed": true
+    },
+    "run": {
+      "started_at": "2026-12-17T10:00:00Z",
+      "config": {
+        "repo": "o/r",
+        "milestone": "v1",
+        "permission_mode": "auto",
+        "milestone_number": 1,
+        "parallel": 1,
+        "update_every": 10,
+        "idle_exit": 0,
+        "no_merge": true,
+        "triage": true
+      },
+      "started": true,
+      "finished": false
+    }
+  }
+}
