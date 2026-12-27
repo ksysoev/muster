@@ -47,6 +47,8 @@ Give each issue exactly one verdict:
   When two of the issues you judge cover the same concern, accept the clearer one and
   mark the other a duplicate of it. Never mark an issue a duplicate of itself or of one
   that you mark `duplicate` or `review`.
+  A duplicate of an open issue that waits for a person itself (labelled `needs-review`) is not
+  closed either: muster leaves it to a person, so you may still name that issue.
 - **`review`**: a person has to decide. It doesn't fit the project's goals or its milestone,
   it needs a product or design decision, or you can't tell whether it is real.
 

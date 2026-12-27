@@ -354,11 +354,12 @@ func TestRun_TriageInterrupted(t *testing.T) {
 }
 
 // A duplicate is closed once GitHub lets muster, with one comment on each of the two issues, although the first run does
-// not get to the end. Nobody works on the other issue, which waits for a person.
+// not get to the end.
 func TestRun_TriageClosesADuplicate(t *testing.T) {
 	w := committedWorld(t)
 	w.write(t, "", w.github, "closed-8")
-	w.write(t, `,"labels":{"nodes":[{"name":"needs-review"}]}`, w.github, "fields-7")
+	// The label keeps a worker off the other issue, which does not wait for a person.
+	w.write(t, `,"labels":{"nodes":[{"name":"question"}]}`, w.github, "fields-7")
 	w.write(t, "", w.github, "refuse-close")
 	w.write(t, "follow-up\nneeds-triage\n", w.github, "labels-31")
 	w.write(t, duplicateAnswer, w.bin, "triage-answer")
@@ -385,6 +386,27 @@ func TestRun_TriageClosesADuplicate(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(w.onGitHub(t, "comments-7"),
 		"**Triage: #31 is a duplicate of this issue.** What it adds, to be checked and not a requirement: Only at night."))
 	assert.Len(t, w.calls(t, "triage "), 1, "the verdict is known")
+}
+
+// A duplicate of an issue that waits for a person is left to the user, whatever it adds, and nothing is written to that issue.
+func TestRun_TriageAsksAboutADuplicateOfOneThatWaits(t *testing.T) {
+	w := committedWorld(t)
+	w.write(t, "", w.github, "closed-8")
+	w.write(t, `,"labels":{"nodes":[{"name":"needs-review"}]}`, w.github, "fields-7")
+	w.write(t, "follow-up\nneeds-triage\n", w.github, "labels-31")
+	w.write(t, duplicateAnswer, w.bin, "triage-answer")
+
+	var out output
+
+	require.NoError(t, w.muster(t.Context(), &out))
+
+	question := "Is this a duplicate of #7, which waits for a decision itself? Triage would close this one: It leaks there, too."
+
+	assert.Contains(t, out.messages(), question)
+	assert.Empty(t, w.onGitHub(t, "closes"))
+	assert.Empty(t, w.onGitHub(t, "comments-7"))
+	assert.Equal(t, 1, strings.Count(w.onGitHub(t, "comments-31"), "**Triage: needs review.** "+question))
+	assert.Equal(t, "follow-up\nneeds-review\n", w.onGitHub(t, "labels-31"))
 }
 
 // A duplicate that adds something to an issue with a worker is left to the user, and nothing is written to that issue.
@@ -447,7 +469,7 @@ func TestRun_TriageClosesADuplicateInARenamedMilestone(t *testing.T) {
 	w := committedWorld(t)
 	w.write(t, `[{"number":1,"title":"A","dueOn":null}]`, w.github, "milestones")
 	w.write(t, "", w.github, "closed-8")
-	w.write(t, `,"labels":{"nodes":[{"name":"needs-review"}]},"milestone":{"number":1,"title":"A"}`, w.github, "fields-7")
+	w.write(t, `,"labels":{"nodes":[{"name":"question"}]},"milestone":{"number":1,"title":"A"}`, w.github, "fields-7")
 	w.write(t, `,"milestone":{"number":1,"title":"A"}`, w.github, "fields-31")
 	w.write(t, "", w.github, "refuse-close")
 	w.write(t, "follow-up\nneeds-triage\n", w.github, "labels-31")
@@ -459,7 +481,7 @@ func TestRun_TriageClosesADuplicateInARenamedMilestone(t *testing.T) {
 	assert.Empty(t, w.onGitHub(t, "closes"))
 
 	w.write(t, `[{"number":1,"title":"B","dueOn":null}]`, w.github, "milestones")
-	w.write(t, `,"labels":{"nodes":[{"name":"needs-review"}]},"milestone":{"number":1,"title":"B"}`, w.github, "fields-7")
+	w.write(t, `,"labels":{"nodes":[{"name":"question"}]},"milestone":{"number":1,"title":"B"}`, w.github, "fields-7")
 	w.write(t, `,"milestone":{"number":1,"title":"B"}`, w.github, "fields-31")
 	require.NoError(t, os.Remove(filepath.Join(w.github, "refuse-close")))
 

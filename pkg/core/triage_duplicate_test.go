@@ -452,3 +452,39 @@ func TestTriage_OriginalOutsideTheMilestone(t *testing.T) {
 		})
 	}
 }
+
+func TestTriage_OriginalThatWaitsForAPerson(t *testing.T) {
+	v := duplicate(2, 9)
+	v.Detail = "On Linux."
+
+	s, _ := triagingRun(t, untriagedIssue(2), TaskObserved{Number: 9, Labels: []string{"needs-review"}})
+	s.judged(2*time.Minute, []int{2}, TriageFinished{Verdicts: []TriageVerdict{v}})
+	s.reads(4*time.Minute, untriagedIssue(2), TaskObserved{Number: 9, Labels: []string{"needs-review"}})
+
+	s.do(5*time.Minute, EventVerdictApplied, VerdictSettled{Issue: 2, Decision: TriageDuplicate, Outcome: VerdictOriginalWaits})
+	assert.Empty(t, s.state.Triage.Verdicts, "nothing was applied yet")
+	assert.Contains(t, s.reads(6*time.Minute, untriagedIssue(2)), "apply_verdict/2")
+
+	p := payload[ApplyVerdict](t, &s.state, "apply_verdict/2")
+	assert.Nil(t, p.Duplicate, "nothing is written to the original")
+	require.NotNil(t, p.AddLabel)
+	assert.Equal(t, "needs-review", p.AddLabel.Name)
+	assert.Equal(t, "**Triage: needs review.** Is this a duplicate of #9, which waits for a decision itself? "+
+		"Triage would close this one: Same crash.\n\nWhat this issue adds: On Linux.\n\n"+p.Marker, p.Comment)
+}
+
+// An original that an earlier session left to a person is known to the command, though GitHub has no label for it yet.
+func TestTriage_OriginalLeftToAPersonByAnEarlierSession(t *testing.T) {
+	s, _ := triagingRun(t, untriagedIssue(1), untriagedIssue(2))
+	s.judged(2*time.Minute, []int{1}, TriageFinished{Verdicts: []TriageVerdict{review(1)}})
+	s.reads(4*time.Minute, untriagedIssue(1), untriagedIssue(2))
+	s.judged(5*time.Minute, []int{2}, TriageFinished{Verdicts: []TriageVerdict{duplicate(2, 1)}})
+	s.reads(7*time.Minute, untriagedIssue(1), untriagedIssue(2))
+
+	assert.True(t, payload[ApplyVerdict](t, &s.state, "apply_verdict/2").Duplicate.Waits)
+}
+
+func TestTriage_OriginalThatDoesNotWaitIsNotMarked(t *testing.T) {
+	s := duplicateRun(t)
+	assert.False(t, payload[ApplyVerdict](t, &s.state, "apply_verdict/2").Duplicate.Waits, "its label is read by the engine")
+}
