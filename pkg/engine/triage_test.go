@@ -467,6 +467,7 @@ func TestEngine_Triage_DuplicateSteps(t *testing.T) {
 		original      core.IssueState
 		milestone     int
 		noDetail      bool
+		outsider      bool
 		inProgress    bool
 		waits         bool
 	}{
@@ -573,6 +574,18 @@ func TestEngine_Triage_DuplicateSteps(t *testing.T) {
 			calls:    []string{"CommentIssue 3", "CommentIssue 7", "CloseDuplicate 7", "RemoveLabel 7"}, want: core.VerdictClosedDuplicate,
 		},
 		{
+			name: "author outside the project", issue: core.IssueState{Exists: true, Open: true, Labels: labels}, original: open,
+			outsider: true, want: core.VerdictAuthorOutside,
+		},
+		{
+			name: "author outside the project, original closed", issue: core.IssueState{Exists: true, Open: true, Labels: labels},
+			original: core.IssueState{Exists: true}, outsider: true, want: core.VerdictOriginalClosed,
+		},
+		{
+			name: "author outside the project, after the close", issue: core.IssueState{Exists: true, Commented: true},
+			original: open, outsider: true, want: core.VerdictClosedDuplicate,
+		},
+		{
 			name: "original has the review label", issue: core.IssueState{Exists: true, Open: true, Labels: labels, Milestone: "v1"},
 			original: core.IssueState{Exists: true, Open: true, Labels: []string{"Needs-Review"}}, noDetail: true,
 			want: core.VerdictOriginalWaits,
@@ -656,6 +669,7 @@ func TestEngine_Triage_DuplicateSteps(t *testing.T) {
 			}
 
 			p.Duplicate.Waits = tt.waits
+			p.Duplicate.Outsider = tt.outsider
 
 			e := New(Config{TriageTracker: f.changes})
 			got, err := e.changeIssue(t.Context(), &p, &scope)

@@ -91,10 +91,7 @@ func (v *TriageVerdict) held(author Author, viewer string) TriageVerdict {
 		return out
 	}
 
-	who := "Its author, " + author.Login + ", is not part of the project"
-	if author.Login == "" {
-		who = "Its author is not known"
-	}
+	who := author.outsider()
 
 	// The question is all that the user is shown, so it has the reason, too.
 	out.Decision, out.Reason = TriageReview, ""
@@ -202,6 +199,9 @@ const (
 	// VerdictOriginalWaits is one that was not applied, as the original waits for a person itself. A person is asked about
 	// both, so that the work does not wait for a decision that this issue would not have needed.
 	VerdictOriginalWaits VerdictOutcome = "original_waits"
+	// VerdictAuthorOutside is one that was not applied, as the duplicate has a detail and its author is not part of the
+	// project. The detail would be commented on the original under the user's account, so a person is asked instead.
+	VerdictAuthorOutside VerdictOutcome = "author_outside"
 )
 
 // Triage is what a run knows of the triage of its issues.
@@ -232,6 +232,9 @@ type TriagedIssue struct {
 	Outcome VerdictOutcome `json:"outcome,omitempty"`
 	// Reason says why the last session gave no usable verdict, or why applying it failed last.
 	Reason string `json:"reason,omitempty"`
+	// Outsider says that the author of the duplicate in Verdict is not part of the project, such as "Its author, x, is not
+	// part of the project". It is empty for any other verdict and for a duplicate without a detail.
+	Outsider string `json:"outsider,omitempty"`
 	// Tries is the number of sessions that gave no usable verdict.
 	Tries int `json:"tries,omitempty"`
 	// Failures is the number of times applying the verdict failed.
@@ -313,7 +316,8 @@ func (v *VerdictScope) InMilestone(issue *IssueState) bool {
 func (s *State) awaitsDetail(issue int) bool {
 	for duplicate := range s.Triage.Issues {
 		t := s.Triage.Issues[duplicate]
-		if s.closesDuplicate(duplicate) && VerdictWaits(s, duplicate) && t.Verdict.Original == issue && t.Verdict.Detail != "" {
+		if s.closesDuplicate(duplicate) && VerdictWaits(s, duplicate) && t.Verdict.Original == issue && t.Verdict.Detail != "" &&
+			t.Outsider == "" {
 			return true
 		}
 	}
@@ -402,6 +406,9 @@ type DuplicateOf struct {
 	PullRequest string `json:"pull_request,omitempty"`
 	// Original is the number of the issue that covers the duplicate. The duplicate is only closed while that is open.
 	Original int `json:"original"`
+	// Outsider is true when the author of the duplicate is not part of the project and Comment is not empty. Comment is
+	// never written then: the duplicate is not closed and a person is asked instead, once the original allows to close it.
+	Outsider bool `json:"outsider,omitempty"`
 	// Waits is true when an earlier session of the run left the original to a person and that verdict is not on GitHub yet.
 	// The duplicate is not closed then, and neither is it when the original has the review label as it is read.
 	Waits bool `json:"waits,omitempty"`
@@ -683,7 +690,9 @@ func (t *TriagedIssue) apply(repo string) ApplyVerdict {
 		p.AddLabel = &Label{Name: rules.ReviewLabel, Color: "d93f0b", Description: "Waits for a person to decide"}
 	case TriageDuplicate:
 		// The verdicts of a session share their key, and the original may have a comment about its own.
-		p.Duplicate = &DuplicateOf{Original: v.Original, Marker: triageMarker(t.Key + " duplicate " + strconv.Itoa(v.Issue))}
+		p.Duplicate = &DuplicateOf{
+			Original: v.Original, Marker: triageMarker(t.Key + " duplicate " + strconv.Itoa(v.Issue)), Outsider: t.Outsider != "",
+		}
 		if v.Detail != "" {
 			p.Duplicate.Comment = "**Triage: " + issueRef(v.Issue) + " is a duplicate of this issue.** What it adds, to be " +
 				"checked and not a requirement: " + v.Detail + "\n\n" + p.Duplicate.Marker
@@ -780,11 +789,14 @@ func applyTriageFinished(s *State, e *Event) error {
 			continue
 		}
 
+		t := s.Triage.Issues[issue]
+		t.Outsider = s.outsiderOf(&verdict, issue)
+
 		if question := verdict.doubt(batch); question != "" {
-			verdict = verdict.toReview(question)
+			verdict = verdict.toReview(verdict.withOutsider(question, t.Outsider))
+			t.Outsider = ""
 		}
 
-		t := s.Triage.Issues[issue]
 		t.Verdict, t.Reason = &verdict, ""
 		t.Key = strconv.FormatInt(e.Time.Unix(), 10) + "-" + strconv.FormatUint(e.Seq, 10)
 		s.setTriaged(issue, &t)
@@ -794,6 +806,36 @@ func applyTriageFinished(s *State, e *Event) error {
 	s.Backlog.Stale = true
 
 	return nil
+}
+
+// outsiderOf returns who says that the author of issue is not part of the project when v is a duplicate with a detail, or "".
+// A log from before the authors were recorded has none, and its duplicates are closed as they were.
+func (s *State) outsiderOf(v *TriageVerdict, issue int) string {
+	if v.Decision != TriageDuplicate || v.Detail == "" || s.Triage.Authors == nil {
+		return ""
+	}
+
+	author := s.Triage.Authors[issue]
+	if author.belongs(s.Backlog.Viewer) {
+		return ""
+	}
+
+	return author.outsider()
+}
+
+// withOutsider returns question, which is asked about the duplicate v, with what the duplicate adds and who, a text from
+// TriagedIssue.Outsider, says about its author. It is question as it is when who is empty.
+func (v *TriageVerdict) withOutsider(question, who string) string {
+	if who == "" {
+		return question
+	}
+
+	question += " " + who + "."
+	if !strings.Contains(question, v.Detail) {
+		question += " It adds, which is to be checked and not a requirement: " + v.Detail
+	}
+
+	return question
 }
 
 // doubt returns what a person is asked about v when it is a duplicate that cannot be closed whatever GitHub says, or "".
@@ -880,9 +922,9 @@ func applyVerdictApplied(s *State, e *Event) error {
 		return err
 	}
 
-	if review, asks := reviewInstead(&p, t.Verdict); asks {
+	if review, asks := reviewInstead(&p, t.Verdict, t.Outsider); asks {
 		// The question gets a comment of its own, also when the one about the duplicate was written already.
-		t.Verdict, t.Key, t.Failures, t.Reason = &review, t.Key+" review", 0, ""
+		t.Verdict, t.Key, t.Failures, t.Reason, t.Outsider = &review, t.Key+" review", 0, "", ""
 	} else {
 		if err := t.settle(s, p.Outcome); err != nil {
 			return invalidEvent(e, err.Error())
@@ -899,7 +941,19 @@ func applyVerdictApplied(s *State, e *Event) error {
 
 // reviewInstead returns the verdict that asks a person about the duplicate v when p says that its original does not allow to
 // close it. It returns false for any other outcome or verdict.
-func reviewInstead(p *VerdictSettled, v *TriageVerdict) (TriageVerdict, bool) {
+func reviewInstead(p *VerdictSettled, v *TriageVerdict, outsider string) (TriageVerdict, bool) {
+	review, asks := reviewOf(p, v, outsider)
+	if asks && p.Outcome != VerdictAuthorOutside {
+		// The question is all that the user is shown, so it has the detail, too.
+		review.Question = v.withOutsider(review.Question, outsider)
+	}
+
+	return review, asks
+}
+
+// reviewOf returns the verdict that asks a person about the duplicate v, as reviewInstead does, without what v adds when its
+// author is not part of the project.
+func reviewOf(p *VerdictSettled, v *TriageVerdict, outsider string) (TriageVerdict, bool) {
 	if v.Decision != TriageDuplicate {
 		return TriageVerdict{}, false
 	}
@@ -924,6 +978,13 @@ func reviewInstead(p *VerdictSettled, v *TriageVerdict) (TriageVerdict, bool) {
 
 		return asked.toReview(original + " is already being worked on" + where +
 			". Does that cover this, which is to be checked and not a requirement: " + v.Detail), true
+	case VerdictAuthorOutside:
+		// The question is all that the user is shown, so it has the reason, too.
+		asked := *v
+		asked.Reason, asked.Detail = "", ""
+
+		return asked.toReview("Is this a duplicate of " + original + "? " + outsider + ", and it adds: " + v.Detail +
+			" Triage would close this one: " + v.Reason), true
 	case VerdictOriginalOutside:
 		where := "and has none"
 		if p.Milestone != "" {

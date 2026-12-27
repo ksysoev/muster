@@ -1,0 +1,130 @@
+{
+  "steps": [
+    {
+      "commands": [
+        {
+          "id": "run_triage",
+          "type": "run_triage",
+          "payload": {
+            "closed_since": "2026-09-18T10:01:00Z",
+            "repo": "o/r",
+            "tasks": [
+              {
+                "author": {
+                  "login": "ann",
+                  "relation": "none"
+                },
+                "issue": 34
+              }
+            ]
+          }
+        }
+      ],
+      "seq": 4
+    },
+    {
+      "commands": [
+        {
+          "id": "apply_verdict/34",
+          "type": "apply_verdict",
+          "payload": {
+            "duplicate": {
+              "comment": "**Triage: #34 is a duplicate of this issue.** What it adds, to be checked and not a requirement: It also fails on Linux.\n\n\u003c!-- muster-triage: 1797501840-6 duplicate 34 --\u003e",
+              "marker": "\u003c!-- muster-triage: 1797501840-6 duplicate 34 --\u003e",
+              "original": 12,
+              "outsider": true
+            },
+            "repo": "o/r",
+            "verdict": "duplicate",
+            "comment": "**Triage: duplicate of #12.** Same concern.\n\n\u003c!-- muster-triage: 1797501840-6 --\u003e",
+            "marker": "\u003c!-- muster-triage: 1797501840-6 --\u003e",
+            "remove_label": "needs-triage",
+            "issue": 34
+          }
+        }
+      ],
+      "seq": 9
+    }
+  ],
+  "state": {
+    "seen": {
+      "12": "skipped"
+    },
+    "triage": {
+      "issues": {
+        "34": {
+          "settled_at": "2026-12-17T10:05:00Z",
+          "verdict": {
+            "verdict": "duplicate",
+            "reason": "Same concern.",
+            "detail": "It also fails on Linux.",
+            "issue": 34,
+            "duplicate_of": 12
+          },
+          "key": "1797501840-6",
+          "outcome": "closed",
+          "outsider": "Its author, ann, is not part of the project",
+          "rounds": 1
+        }
+      },
+      "verdicts": [
+        {
+          "verdict": "duplicate",
+          "reason": "Same concern.",
+          "detail": "It also fails on Linux.",
+          "issue": 34,
+          "duplicate_of": 12
+        }
+      ]
+    },
+    "backlog": {
+      "observed_at": "2026-12-17T10:04:00Z",
+      "tasks": {
+        "12": {
+          "title": "Issue 12",
+          "labels": [
+            "question"
+          ],
+          "number": 12
+        },
+        "34": {
+          "author": {
+            "login": "ann",
+            "relation": "none"
+          },
+          "title": "Issue 34",
+          "labels": [
+            "needs-triage"
+          ],
+          "number": 34
+        }
+      },
+      "repo": "o/r",
+      "viewer": "me",
+      "open_issues": [
+        12,
+        34
+      ],
+      "scope": [
+        12,
+        34
+      ],
+      "observed": true,
+      "stale": true
+    },
+    "run": {
+      "started_at": "2026-12-17T10:00:00Z",
+      "config": {
+        "repo": "o/r",
+        "permission_mode": "auto",
+        "parallel": 1,
+        "update_every": 10,
+        "idle_exit": 0,
+        "no_merge": true,
+        "triage": true
+      },
+      "started": true,
+      "finished": false
+    }
+  }
+}

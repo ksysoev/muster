@@ -240,6 +240,15 @@ type Author struct {
 	Relation AuthorRelation `json:"relation,omitempty"`
 }
 
+// outsider returns the sentence that says that a is not part of the project.
+func (a *Author) outsider() string {
+	if a.Login == "" {
+		return "Its author is not known"
+	}
+
+	return "Its author, " + a.Login + ", is not part of the project"
+}
+
 // belongs reports whether a belongs to the project, as its relation says or because it is viewer, the account that muster
 // acts as.
 func (a *Author) belongs(viewer string) bool {
