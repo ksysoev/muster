@@ -161,9 +161,10 @@ func applyRunStarted(run *Run, e *Event) error {
 
 // applyRunResumed continues the run with a new configuration. The backlog is forgotten, so that nothing is decided on
 // facts from before the pause, and so are workers that never got a session: their issues may be tried again. A cleanup
-// that did not come to its end starts again, and the merge gate looks at every pull request anew, except one to give up
-// on. A fix that was being sent is not sent again: nobody knows whether it arrived. What the user knows of the backlog
-// is kept, and so are a wait for new work, see keepsWait, and one for a usage limit to reset, see resumeLimit.
+// that did not come to its end starts again, and the merge gate looks at every pull request anew, except one that is
+// being given up on or already was. A fix that was being sent is not sent again: nobody knows whether it arrived. What
+// the user knows of the backlog is kept, and so are a wait for new work, see keepsWait, and one for a usage limit to
+// reset, see resumeLimit.
 func applyRunResumed(s *State, e *Event) error {
 	if !s.Run.Started {
 		return invalidEvent(e, "run not started")
@@ -195,8 +196,8 @@ func applyRunResumed(s *State, e *Event) error {
 			w.Fix.GiveUp = false
 		}
 
-		// A pull request to give up on is not looked at again: it may be closed.
-		if !w.Fix.GiveUp {
+		// A pull request being given up on or already given up on is not looked at again: it may be closed.
+		if !w.Fix.GiveUp && w.Fix.GaveUp == "" {
 			w.Gate = Verdict{}
 		}
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ksysoev/muster/pkg/core"
+	"github.com/ksysoev/muster/pkg/runtime/claude"
 	"github.com/ksysoev/muster/pkg/store"
 )
 
@@ -250,6 +252,44 @@ func TestEngine_Run_FixCanceled(t *testing.T) {
 	for _, line := range withoutTimes(mergeStory(t, s)) {
 		assert.NotContains(t, line, "fix")
 	}
+}
+
+// A run resumed after muster gave up on a pull request keeps the CI the gate saw and does not look at the pull
+// request again: no read, merge or fix call is made for it.
+func TestEngine_Run_GivenUpResumed(t *testing.T) {
+	events, err := store.Load(filepath.Join("..", "core", "testdata", "replay", "fix-gave-up-resumed.jsonl"))
+	require.NoError(t, err)
+
+	s := store.NewMemory(fixedClock{})
+
+	for _, e := range events {
+		if e.Type == core.EventRunFinished {
+			continue
+		}
+
+		_, err := s.Append(t.Context(), e.Type, e.Payload)
+		require.NoError(t, err)
+	}
+
+	f := newFixture(t, s)
+	f.backlog()
+
+	cfg := testConfig()
+	cfg.NoMerge = false
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	engine := New(Config{
+		Store: f.store, Tracker: f.tracker, Forge: f.forge, Runtime: f.runtime, PollInterval: time.Millisecond,
+		PullRequestInterval: time.Nanosecond, Clock: &tickingClock{}, Hints: claude.Hints{}, inline: true,
+	})
+	require.NoError(t, engine.Run(ctx, cfg))
+
+	w := f.replayed(t).Workers[7]
+	assert.Equal(t, core.VerdictRed, w.Fix.GaveUp)
+	assert.Equal(t, core.VerdictRed, w.Gate.Kind)
+	assert.Equal(t, "green", w.Result.CI)
 }
 
 // withoutTimes returns the lines of a story without their minutes.
