@@ -468,6 +468,7 @@ func TestEngine_Triage_DuplicateSteps(t *testing.T) {
 		milestone     int
 		noDetail      bool
 		inProgress    bool
+		waits         bool
 	}{
 		{
 			name: "from the start", issue: core.IssueState{Exists: true, Open: true, Labels: labels}, original: open,
@@ -572,6 +573,38 @@ func TestEngine_Triage_DuplicateSteps(t *testing.T) {
 			calls:    []string{"CommentIssue 3", "CommentIssue 7", "CloseDuplicate 7", "RemoveLabel 7"}, want: core.VerdictClosedDuplicate,
 		},
 		{
+			name: "original has the review label", issue: core.IssueState{Exists: true, Open: true, Labels: labels, Milestone: "v1"},
+			original: core.IssueState{Exists: true, Open: true, Labels: []string{"Needs-Review"}}, noDetail: true,
+			want: core.VerdictOriginalWaits,
+		},
+		{
+			name: "original has the review label and a worker", inProgress: true, issue: core.IssueState{Exists: true, Open: true, Labels: labels},
+			original: core.IssueState{Exists: true, Open: true, Labels: []string{"needs-review"}}, want: core.VerdictOriginalWaits,
+		},
+		{
+			name: "original was left to a person by an earlier session", waits: true, noDetail: true,
+			issue: core.IssueState{Exists: true, Open: true, Labels: labels}, original: open, want: core.VerdictOriginalWaits,
+		},
+		{
+			name: "original has the review label and is outside the milestone", milestone: 1,
+			issue:    core.IssueState{Exists: true, Open: true, Labels: labels},
+			original: core.IssueState{Exists: true, Open: true, Labels: []string{"needs-review"}, Milestone: "v2", MilestoneNumber: 2},
+			want:     core.VerdictOriginalOutside, wantMilestone: "v2",
+		},
+		{
+			name: "original had the review label removed since", issue: core.IssueState{Exists: true, Open: true, Labels: labels},
+			original: core.IssueState{Exists: true, Open: true, Labels: []string{"bug"}},
+			calls:    []string{"CommentIssue 3", "CommentIssue 7", "CloseDuplicate 7", "RemoveLabel 7"}, want: core.VerdictClosedDuplicate,
+		},
+		{
+			name: "closed original has the review label", issue: core.IssueState{Exists: true, Open: true, Labels: labels},
+			original: core.IssueState{Exists: true, Labels: []string{"needs-review"}}, want: core.VerdictOriginalClosed,
+		},
+		{
+			name: "after the close, original has the review label", issue: core.IssueState{Exists: true, Commented: true},
+			original: core.IssueState{Exists: true, Open: true, Labels: []string{"needs-review"}}, want: core.VerdictClosedDuplicate,
+		},
+		{
 			name: "not closed", issue: core.IssueState{Exists: true, Open: true, Labels: labels}, original: open, fails: "CloseDuplicate",
 			calls: []string{"CommentIssue 3", "CommentIssue 7", "CloseDuplicate 7"},
 		},
@@ -621,6 +654,8 @@ func TestEngine_Triage_DuplicateSteps(t *testing.T) {
 			if tt.inProgress {
 				p.Duplicate.InProgress, p.Duplicate.PullRequest = true, "the run's"
 			}
+
+			p.Duplicate.Waits = tt.waits
 
 			e := New(Config{TriageTracker: f.changes})
 			got, err := e.changeIssue(t.Context(), &p, &scope)

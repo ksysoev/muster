@@ -261,6 +261,11 @@ func (e *Engine) mergeDuplicate(
 		settled.Milestone = original.Milestone
 
 		return settled, nil
+	case p.Duplicate.Waits || slices.ContainsFunc(original.Labels, func(l string) bool {
+		return strings.EqualFold(l, core.DefaultRules().ReviewLabel)
+	}):
+		// The original is read right now, so a label that was added or removed since the backlog was read counts.
+		return settledAs(p, core.VerdictOriginalWaits), nil
 	case p.Duplicate.Comment != "" && (p.Duplicate.InProgress || original.HasPR):
 		// Whoever works on it does not look for new comments any more, also not for one that an earlier try wrote.
 		settled := settledAs(p, core.VerdictOriginalInProgress)

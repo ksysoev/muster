@@ -199,6 +199,9 @@ const (
 	// VerdictOriginalOutside is one that was not applied, as the run is limited to a milestone and the original is not in it.
 	// The run starts no work on the original, so a person is asked instead.
 	VerdictOriginalOutside VerdictOutcome = "original_outside"
+	// VerdictOriginalWaits is one that was not applied, as the original waits for a person itself. A person is asked about
+	// both, so that the work does not wait for a decision that this issue would not have needed.
+	VerdictOriginalWaits VerdictOutcome = "original_waits"
 )
 
 // Triage is what a run knows of the triage of its issues.
@@ -399,6 +402,9 @@ type DuplicateOf struct {
 	PullRequest string `json:"pull_request,omitempty"`
 	// Original is the number of the issue that covers the duplicate. The duplicate is only closed while that is open.
 	Original int `json:"original"`
+	// Waits is true when an earlier session of the run left the original to a person and that verdict is not on GitHub yet.
+	// The duplicate is not closed then, and neither is it when the original has the review label as it is read.
+	Waits bool `json:"waits,omitempty"`
 	// InProgress is true when Comment is not empty and the run is working on the original. The duplicate is not closed then,
 	// and neither is it when Comment is not empty and an open pull request closes the original.
 	InProgress bool `json:"in_progress,omitempty"`
@@ -631,7 +637,15 @@ func verdictCommands(s *State) ([]Command, error) {
 // verdictPayload returns what applies the verdict of t to its issue.
 func (s *State) verdictPayload(t *TriagedIssue) ApplyVerdict {
 	p := t.apply(s.Backlog.Repo)
-	if p.Duplicate != nil && p.Duplicate.Comment != "" {
+	if p.Duplicate == nil {
+		return p
+	}
+
+	if original := s.Triage.Issues[p.Duplicate.Original]; original.waits() && original.Verdict.Decision == TriageReview {
+		p.Duplicate.Waits = true
+	}
+
+	if p.Duplicate.Comment != "" {
 		p.Duplicate.InProgress, p.Duplicate.PullRequest = InProgress(s, p.Duplicate.Original)
 	}
 
@@ -922,6 +936,13 @@ func reviewInstead(p *VerdictSettled, v *TriageVerdict) (TriageVerdict, bool) {
 
 		return asked.toReview("Is this a duplicate of " + original + ", which is not in the milestone of this run " + where +
 			"? Triage would close this one: " + v.Reason), true
+	case VerdictOriginalWaits:
+		// The question is all that the user is shown, so it has the reason, too.
+		asked := *v
+		asked.Reason = ""
+
+		return asked.toReview("Is this a duplicate of " + original + ", which waits for a decision itself? Triage would close this one: " +
+			v.Reason), true
 	default:
 		return TriageVerdict{}, false
 	}
