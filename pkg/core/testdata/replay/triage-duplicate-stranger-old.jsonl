@@ -1,0 +1,10 @@
+{"v":1,"seq":1,"time":"2026-12-17T10:00:00Z","type":"run_started","payload":{"config":{"repo":"o/r","parallel":1,"update_every":10,"idle_exit":0,"permission_mode":"auto","no_merge":true,"triage":true}}}
+{"v":1,"seq":2,"time":"2026-12-17T10:01:00Z","type":"task_observed","payload":{"number":12,"title":"Issue 12","labels":["question"]}}
+{"v":1,"seq":3,"time":"2026-12-17T10:01:00Z","type":"task_observed","payload":{"number":34,"title":"Issue 34","author":{"login":"ann","relation":"none"},"labels":["needs-triage"]}}
+{"v":1,"seq":4,"time":"2026-12-17T10:01:00Z","type":"backlog_observed","payload":{"repo":"o/r","viewer":"me","open_issues":[12,34],"tasks":[12,34]}}
+{"v":1,"seq":5,"time":"2026-12-17T10:01:00Z","type":"triage_started","payload":{"issues":[34],"authors":{"34":{"login":"ann","relation":"none"}}}}
+{"v":1,"seq":6,"time":"2026-12-17T10:04:00Z","type":"triage_finished","payload":{"verdicts":[{"issue":34,"verdict":"duplicate","duplicate_of":12,"reason":"Same concern.","detail":"It also fails on Linux."}]}}
+{"v":1,"seq":7,"time":"2026-12-17T10:04:00Z","type":"task_observed","payload":{"number":12,"title":"Issue 12","labels":["question"]}}
+{"v":1,"seq":8,"time":"2026-12-17T10:04:00Z","type":"task_observed","payload":{"number":34,"title":"Issue 34","author":{"login":"ann","relation":"none"},"labels":["needs-triage"]}}
+{"v":1,"seq":9,"time":"2026-12-17T10:04:00Z","type":"backlog_observed","payload":{"repo":"o/r","viewer":"me","open_issues":[12,34],"tasks":[12,34]}}
+{"v":1,"seq":10,"time":"2026-12-17T10:05:00Z","type":"verdict_applied","payload":{"issue":34,"verdict":"duplicate","outcome":"closed"}}

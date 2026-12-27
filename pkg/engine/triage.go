@@ -274,6 +274,12 @@ func (e *Engine) mergeDuplicate(
 		return settled, nil
 	}
 
+	if p.Duplicate.Outsider {
+		// What the duplicate adds comes from someone outside the project, and the original's worker would read it as the
+		// user's own comment. A person is asked instead.
+		return settledAs(p, core.VerdictAuthorOutside), nil
+	}
+
 	if p.Duplicate.Comment != "" && !original.Commented {
 		if err := e.cfg.TriageTracker.CommentIssue(ctx, p.Repo, p.Duplicate.Original, p.Duplicate.Comment); err != nil {
 			return core.VerdictSettled{}, err
