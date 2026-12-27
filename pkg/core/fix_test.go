@@ -498,6 +498,25 @@ func TestReduce_FixResumed(t *testing.T) {
 		assert.Equal(t, []string{"send_fix/1/1"}, s.sees(time.Hour, red))
 	})
 
+	t.Run("after it was given up", func(t *testing.T) {
+		s := merging(t).withFix(func(f *Fix) { f.Attempts = MaxFixes })
+		w := s.state.Workers[1]
+		w.Result.CI = "green"
+		s.state.Workers[1] = w
+
+		require.Equal(t, []string{"give_up/1"}, s.sees(0, red))
+		s.do(0, EventGaveUp, GaveUp{Issue: 1, Kind: VerdictRed, Detail: "test", URL: "https://x/1"})
+
+		assert.Empty(t, s.do(time.Hour, EventRunResumed, RunResumed{Config: s.state.Run.Config}))
+
+		w = s.state.Workers[1]
+		assert.Equal(t, VerdictRed, w.Fix.GaveUp)
+		assert.Equal(t, "green", w.Result.CI)
+		assert.Equal(t, Verdict{Kind: VerdictRed, Detail: "test"}, w.Gate, "the gate the run saw before the resume")
+		assert.False(t, w.WaitsForMerge())
+		assert.NotContains(t, PullRequestsToRead(&s.state), 1)
+	})
+
 	t.Run("before it was given up", func(t *testing.T) {
 		s := merging(t)
 		s.sees(0, closedByUser)

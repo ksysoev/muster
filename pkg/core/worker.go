@@ -181,7 +181,8 @@ type Worker struct {
 	// ActiveAt is when the worker was last seen to do something, as of the last event that said so. It is zero when
 	// unknown.
 	ActiveAt time.Time `json:"active_at,omitzero"`
-	// Gate is what the merge gate said about the reported pull request last. It is forgotten when the run is resumed.
+	// Gate is what the merge gate said about the reported pull request last. It is forgotten when the run is resumed,
+	// except for a pull request that is being given up on or already was.
 	Gate Verdict `json:"gate,omitzero"`
 	// Result is the reported result, or nil.
 	Result *WorkerFinished `json:"result,omitempty"`

@@ -42,6 +42,19 @@ func loadMix(t *testing.T, n int) core.State {
 	return s
 }
 
+// loadReplay replays a log of pkg/core/testdata/replay, as "muster status" replays a run.
+func loadReplay(t *testing.T, name string) core.State {
+	t.Helper()
+
+	events, err := store.Load(filepath.Join("..", "core", "testdata", "replay", name+".jsonl"))
+	require.NoError(t, err)
+
+	s, err := replay(events)
+	require.NoError(t, err)
+
+	return s
+}
+
 // golden compares got with the file testdata/name, or rewrites the file with -update.
 func golden(t *testing.T, name, got string) {
 	t.Helper()
@@ -82,6 +95,31 @@ func TestFinalReport_Golden(t *testing.T) {
 	(&finalReport{s: &s, hints: claude.Hints{}, jobNotes: claudeNotes("/home/u/.claude"), now: mixNow}).print(&out)
 
 	golden(t, "mix.report.golden.txt", out.String())
+}
+
+// A pull request given up on keeps the CI of the last gate verdict when the run is resumed, also when the worker
+// reported green: the table shows what muster saw, not the worker's report.
+func TestStatusTable_GivenUpAfterResume(t *testing.T) {
+	s := loadReplay(t, "fix-gave-up-resumed")
+	require.Equal(t, "green", s.Workers[7].Result.CI)
+	require.Equal(t, core.VerdictRed, s.Workers[7].Gate.Kind)
+
+	table := buildStatusTable(&s, mixNow, claude.Hints{})
+	require.Len(t, table.rows, 1)
+	assert.Equal(t, "#40 red · gave up (red)", table.rows[0].pr)
+}
+
+// The final report shows the same CI and the same reason as before the resume.
+func TestFinalReport_GivenUpAfterResume(t *testing.T) {
+	s := loadReplay(t, "fix-gave-up-resumed")
+	require.Equal(t, "green", s.Workers[7].Result.CI)
+
+	var out bytes.Buffer
+
+	(&finalReport{s: &s, hints: claude.Hints{}, jobNotes: claudeNotes("/home/u/.claude"), now: mixNow}).print(&out)
+
+	assert.Contains(t, out.String(), "| #7 | Issue 7 | #40 | red | gave up (red) |")
+	assert.Contains(t, out.String(), "#7 https://github.com/ksysoev/muster/pull/40: red tests after 2 fixes")
 }
 
 // invalidNames is the state of a run whose log has invalid worktree names for its Kiro workers, but for #12.
