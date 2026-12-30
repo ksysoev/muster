@@ -39,7 +39,7 @@ jobs:
           cat coverage.out | grep -v "_mock.go" > coverage.final.out
           mv coverage.final.out coverage.out
       - name: Upload coverage reports to Codecov
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32
         env:
           CODECOV_TOKEN: ${{secrets.CODECOV_TOKEN}}
       # Last, because a new advisory can fail it without a change in the code.
